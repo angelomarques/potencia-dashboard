@@ -4,6 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:web": "next dev",
+    "dev:mobile": "pnpm --filter @potencia/android start",
+    "android": "pnpm --filter @potencia/android android",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

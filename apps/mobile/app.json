@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Potencia",
+    "slug": "potencia-android",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "potencia",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#2f7a45"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "br.com.potencia.dashboard"
+    },
+    "android": {
+      "package": "br.com.potencia.dashboard",
+      "adaptiveIcon": {
+        "backgroundColor": "#2f7a45",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#2f7a45",
+          "image": "./assets/icon.png"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

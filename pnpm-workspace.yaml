@@ -1,9 +1,14 @@
+packages:
+  - "."
+  - "apps/*"
+
 onlyBuiltDependencies:
   - esbuild
   - workerd
   - sharp
   - "@parcel/watcher"
   - unrs-resolver
+
 allowBuilds:
   esbuild: true
   workerd: true
