@@ -7,6 +7,8 @@ apps/mobile/android/app/build/
 apps/mobile/android/build/
 apps/mobile/*.jks
 apps/mobile/*.keystore
+apps/mobile/google-services.json
+*-firebase-adminsdk*.json
 
 # dependencies
 /node_modules

@@ -160,6 +160,13 @@ export type YoutubeVideo = {
   updated_at: number;
 };
 
+export type PushDevice = {
+  token: string;
+  platform: "android";
+  userId: string;
+  updatedAt: number;
+};
+
 export type ApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; error: string };

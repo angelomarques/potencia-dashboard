@@ -1,7 +1,12 @@
 import { Stack } from "expo-router";
+import { scheduleAndroidPushRegistration } from "../../lib/push-register";
+import { useAuthenticatedSession } from "../../lib/session-context";
 import { colors } from "../../lib/theme";
 
 export default function AppStackLayout() {
+  const { user, cookieHeader } = useAuthenticatedSession();
+  scheduleAndroidPushRegistration(user.id, cookieHeader);
+
   return (
     <Stack
       screenOptions={{
