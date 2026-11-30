@@ -9,13 +9,22 @@ import {
 
 export { slugifyProjectName };
 
-export type DashboardProject = {
+export type ProjectKind = "kanban" | "video_creation";
+
+type DashboardProjectBase = {
   slug: string;
   name: string;
   tagline: string;
   boardId: string;
   appId: string;
 };
+
+export type DashboardProject =
+  | (DashboardProjectBase & { kind: "kanban"; youtubeChannelId: null })
+  | (DashboardProjectBase & {
+      kind: "video_creation";
+      youtubeChannelId: string;
+    });
 
 export class ProjectServiceError extends Error {
   status: 400 | 409;
@@ -46,6 +55,8 @@ type ProjectRow = {
   description: string | null;
   created_at: number;
   board_id: string | null;
+  kind: string | null;
+  youtube_channel_id: string | null;
 };
 
 const SELECT_PROJECT_COLUMNS = `
@@ -54,6 +65,8 @@ const SELECT_PROJECT_COLUMNS = `
   a.name AS name,
   a.description AS description,
   a.created_at AS created_at,
+  a.kind AS kind,
+  a.youtube_channel_id AS youtube_channel_id,
   (
     SELECT b.id
     FROM boards b
@@ -64,13 +77,21 @@ const SELECT_PROJECT_COLUMNS = `
 `;
 
 function mapRowToProject(row: ProjectRow): DashboardProject {
-  return {
+  const base = {
     slug: row.slug,
     name: row.name,
     tagline: row.description?.trim() ?? "",
     boardId: row.board_id || `board_${row.slug}`,
     appId: row.app_id,
   };
+  if (row.kind === "video_creation" && row.youtube_channel_id) {
+    return {
+      ...base,
+      kind: "video_creation",
+      youtubeChannelId: row.youtube_channel_id,
+    };
+  }
+  return { ...base, kind: "kanban", youtubeChannelId: null };
 }
 
 export function validateProjectSlug(slug: string): string {
@@ -220,5 +241,7 @@ export async function createDashboardProject(
     tagline: cleanTagline,
     boardId,
     appId,
+    kind: "kanban",
+    youtubeChannelId: null,
   };
 }

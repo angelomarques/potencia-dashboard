@@ -29,6 +29,8 @@ function createSqliteTestDb() {
   const migrations = [
     ...readMigration("migrations/0001_init.sql"),
     ...readMigration("migrations/0002_add_todo_column.sql"),
+    ...readMigration("migrations/0002_youtube.sql"),
+    ...readMigration("migrations/0007_video_editor.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -94,12 +96,15 @@ describe("dashboard project registry", () => {
     testDb.db.close();
   });
 
-  it("lists Lawa as the initial seeded project", async () => {
+  it("lists Lawa and the YouTube production project", async () => {
     const projects = await listDashboardProjects(deps);
-    expect(projects).toHaveLength(1);
-    expect(projects[0]?.slug).toBe("lawa");
-    expect(projects[0]?.boardId).toBe("board_lawa");
-    expect(projects[0]?.appId).toBe("app_lawa");
+    expect(projects.map((p) => p.slug).sort()).toEqual(["lawa", "youtube"]);
+    const lawa = projects.find((p) => p.slug === "lawa");
+    expect(lawa?.boardId).toBe("board_lawa");
+    expect(lawa?.kind).toBe("kanban");
+    const youtube = projects.find((p) => p.slug === "youtube");
+    expect(youtube?.kind).toBe("video_creation");
+    expect(youtube?.youtubeChannelId).toBe("ytch_empire_oddities");
   });
 
   it("resolves project by slug", async () => {
@@ -132,10 +137,16 @@ describe("dashboard project registry", () => {
       tagline: "Internal sales pipeline",
       boardId: "board_potencia-crm",
       appId: "app_potencia-crm",
+      kind: "kanban",
+      youtubeChannelId: null,
     });
 
     const projects = await listDashboardProjects(deps);
-    expect(projects.map((p) => p.slug)).toEqual(["lawa", "potencia-crm"]);
+    expect(projects.map((p) => p.slug).sort()).toEqual([
+      "lawa",
+      "potencia-crm",
+      "youtube",
+    ]);
 
     const fetched = await getDashboardProjectBySlug("potencia-crm", deps);
     expect(fetched).toEqual(created);

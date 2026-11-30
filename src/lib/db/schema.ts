@@ -5,6 +5,8 @@ export const apps = sqliteTable("apps", {
   slug: text("slug").notNull().unique(),
   name: text("name").notNull(),
   description: text("description"),
+  kind: text("kind").notNull().default("kanban"),
+  youtubeChannelId: text("youtube_channel_id"),
   createdAt: integer("created_at", { mode: "number" }).notNull(),
 });
 
@@ -269,4 +271,55 @@ export const leadOutreachLogs = sqliteTable(
 
 export type LeadRow = typeof leads.$inferSelect;
 export type LeadOutreachLogRow = typeof leadOutreachLogs.$inferSelect;
+
+export const productionGraphs = sqliteTable(
+  "production_graphs",
+  {
+    id: text("id").primaryKey(),
+    appId: text("app_id")
+      .notNull()
+      .references(() => apps.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [index("idx_production_graphs_app").on(t.appId)],
+);
+
+export const productionNodes = sqliteTable(
+  "production_nodes",
+  {
+    id: text("id").primaryKey(),
+    graphId: text("graph_id")
+      .notNull()
+      .references(() => productionGraphs.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    status: text("status").notNull().default("idle"),
+    notes: text("notes"),
+    layoutX: integer("layout_x", { mode: "number" }).notNull().default(0),
+    layoutY: integer("layout_y", { mode: "number" }).notNull().default(0),
+    youtubeVideoId: text("youtube_video_id"),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [index("idx_production_nodes_graph").on(t.graphId)],
+);
+
+export const productionEdges = sqliteTable(
+  "production_edges",
+  {
+    id: text("id").primaryKey(),
+    graphId: text("graph_id")
+      .notNull()
+      .references(() => productionGraphs.id, { onDelete: "cascade" }),
+    fromNodeId: text("from_node_id")
+      .notNull()
+      .references(() => productionNodes.id, { onDelete: "cascade" }),
+    toNodeId: text("to_node_id")
+      .notNull()
+      .references(() => productionNodes.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => [index("idx_production_edges_graph").on(t.graphId)],
+);
 

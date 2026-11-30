@@ -71,7 +71,11 @@ export function ProjectList({ projects }: ProjectListProps) {
                 className="h-8 w-full justify-between text-xs font-medium"
               >
                 <Link href={`/projects/${project.slug}`}>
-                  <span>Open board</span>
+                  <span>
+                    {project.kind === "video_creation"
+                      ? "Open production flow"
+                      : "Open board"}
+                  </span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </Button>

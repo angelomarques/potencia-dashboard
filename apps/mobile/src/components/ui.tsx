@@ -18,8 +18,15 @@ export function Screen({
   return <View style={[styles.screen, style]}>{children}</View>;
 }
 
-export function Heading({ children }: PropsWithChildren) {
-  return <Text style={styles.heading}>{children}</Text>;
+export function Heading({
+  children,
+  testID,
+}: PropsWithChildren<{ testID?: string }>) {
+  return (
+    <Text testID={testID} style={styles.heading}>
+      {children}
+    </Text>
+  );
 }
 
 export function Subcopy({ children }: PropsWithChildren) {

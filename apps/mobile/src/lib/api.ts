@@ -1,8 +1,17 @@
+import { parseLeadOutreachMetrics } from "./home-metrics";
+import { parsePendingDueTasks } from "./pending-tasks";
 import type {
   ApiResult,
+  DashboardProject,
+  EditorSession,
   FullBoard,
   KanbanCard,
+  LeadOutreachMetrics,
+  PendingDueTask,
+  ProductionGraph,
+  ProductionNode,
   SessionUser,
+  VideoComposition,
   YoutubeChannel,
   YoutubeVideo,
 } from "./types";
@@ -243,6 +252,93 @@ export async function signOutRemote(cookieHeader: string): Promise<void> {
     cookieHeader,
     body: JSON.stringify({}),
   });
+}
+
+export function fetchProjects(
+  cookieHeader: string,
+): Promise<ApiResult<{ projects: DashboardProject[] }>> {
+  return request("/api/projects", { cookieHeader });
+}
+
+export async function fetchLeadOutreachMetrics(
+  cookieHeader: string,
+): Promise<ApiResult<LeadOutreachMetrics>> {
+  const result = await request<unknown>("/api/leads/metrics", { cookieHeader });
+  if (!result.ok) {
+    return result;
+  }
+  const metrics = parseLeadOutreachMetrics(result.data);
+  if (!metrics) {
+    return {
+      ok: false,
+      status: 0,
+      error: "Lead metrics response was invalid",
+    };
+  }
+  return { ok: true, data: metrics };
+}
+
+export async function fetchPendingDueTasks(
+  cookieHeader: string,
+  dueFromMs: number,
+  dueToMs: number,
+): Promise<ApiResult<PendingDueTask[]>> {
+  const result = await request<unknown>(
+    `/api/tasks?pending=1&dueFrom=${dueFromMs}&dueTo=${dueToMs}`,
+    { cookieHeader },
+  );
+  if (!result.ok) {
+    return result;
+  }
+  return { ok: true, data: parsePendingDueTasks(result.data) };
+}
+
+export function fetchProductionGraph(
+  cookieHeader: string,
+  slug: string,
+): Promise<ApiResult<{ project: DashboardProject; graph: ProductionGraph }>> {
+  return request(
+    `/api/production-graphs/${encodeURIComponent(slug)}`,
+    { cookieHeader },
+  );
+}
+
+export function patchProductionNode(
+  cookieHeader: string,
+  nodeId: string,
+  input: { status?: string; notes?: string | null },
+): Promise<ApiResult<{ node: ProductionNode }>> {
+  return request(`/api/production-nodes/${encodeURIComponent(nodeId)}`, {
+    method: "PATCH",
+    cookieHeader,
+    body: JSON.stringify(input),
+  });
+}
+
+export function openEditorSession(
+  cookieHeader: string,
+  nodeId: string,
+): Promise<ApiResult<EditorSession>> {
+  return request("/api/video-editor/sessions", {
+    method: "POST",
+    cookieHeader,
+    body: JSON.stringify({ nodeId }),
+  });
+}
+
+export function saveComposition(
+  cookieHeader: string,
+  videoId: string,
+  composition: VideoComposition,
+): Promise<ApiResult<{ composition: VideoComposition }>> {
+  return request(
+    `/api/video-editor/compositions/${encodeURIComponent(videoId)}`,
+    {
+      method: "PATCH",
+      cookieHeader,
+      body: JSON.stringify(composition),
+    },
+  );
 }
 
 export function fetchBoard(
