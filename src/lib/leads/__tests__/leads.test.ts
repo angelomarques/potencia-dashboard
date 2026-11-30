@@ -231,6 +231,7 @@ describe("Lead Outbound Tracker - Report Aggregation", () => {
     expect(report.overdueFollowUps).toBe(1); // only l1
     expect(report.dueTodayOrSoonFollowUps).toBe(1); // l3
     expect(report.leadsApproachedToday).toBe(2); // l1 (lg1 outbound) + l2 (lg3 outbound)
+    expect(report.leadsApproachedLast7Days).toBe(2);
     expect(report.approachesToday).toBe(2); // excludes lg2 (inbound)
     expect(report.replyRatePercent).toBe(100); // 2 engaged out of 2 contacted
     expect(report.byProject).toHaveLength(1);
@@ -290,6 +291,46 @@ describe("Lead Outbound Tracker - Report Aggregation", () => {
 
     expect(report.leadsApproachedToday).toBe(2); // today-multi + no-logs-contacted-today
     expect(report.approachesToday).toBe(2); // a1 + a2
+  });
+
+  it("counts unique leads approached in the last 7 local days", () => {
+    const midday = new Date(2026, 4, 15, 14, 0, 0).getTime();
+    const sixDaysAgo = new Date(2026, 4, 9, 18, 0, 0).getTime();
+    const eightDaysAgo = new Date(2026, 4, 7, 18, 0, 0).getTime();
+
+    const leads: LeadWithStats[] = [
+      { ...sampleLeads[0]!, id: "recent", lastContactedAt: midday },
+      { ...sampleLeads[1]!, id: "six-days", lastContactedAt: sixDaysAgo },
+      { ...sampleLeads[2]!, id: "too-old", lastContactedAt: eightDaysAgo },
+    ];
+
+    const logs: LeadOutreachLog[] = [
+      {
+        ...sampleLogs[0]!,
+        id: "r1",
+        leadId: "recent",
+        direction: "outbound",
+        approachedAt: midday,
+      },
+      {
+        ...sampleLogs[0]!,
+        id: "r2",
+        leadId: "six-days",
+        direction: "outbound",
+        approachedAt: sixDaysAgo,
+      },
+      {
+        ...sampleLogs[0]!,
+        id: "r3",
+        leadId: "too-old",
+        direction: "outbound",
+        approachedAt: eightDaysAgo,
+      },
+    ];
+
+    const report = computeLeadsReport(leads, logs, midday);
+    expect(report.leadsApproachedLast7Days).toBe(2);
+    expect(report.wonLeads).toBe(1);
   });
 });
 

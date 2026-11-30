@@ -10,6 +10,8 @@ Greenfield kanban (Trello/ClickUp-style) for tracking product work. V1 ships the
 - Cloudflare Turnstile on signup
 - shadcn/ui + @dnd-kit
 
+This repository is a **pnpm workspace**. The Next.js dashboard stays at the repo root (so Vercel, Playwright, and existing scripts are unchanged). The Android client lives in `apps/mobile` and calls this app’s `/api/*` routes.
+
 ## Local development
 
 ```bash
@@ -17,6 +19,15 @@ pnpm install
 cp .env.example .env.local   # fill values
 pnpm dev
 ```
+
+### Android app
+
+```bash
+cp apps/mobile/.env.example apps/mobile/.env.local
+pnpm android
+```
+
+See [apps/mobile/README.md](apps/mobile/README.md). The web app is the API; do not point the Android client at a second backend.
 
 ## Scripts
 

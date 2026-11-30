@@ -36,7 +36,9 @@ function createSqliteTestDb() {
   const migrations = [
     ...readMigration("migrations/0001_init.sql"),
     ...readMigration("migrations/0002_add_todo_column.sql"),
+    ...readMigration("migrations/0002_youtube.sql"),
     ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
+    ...readMigration("migrations/0007_video_editor.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -323,9 +325,9 @@ describe("Kanban MCP server (in-memory transport + real SQLite migrations)", () 
   it("list_projects returns lawa with its 5 columns", async () => {
     const res = await call("list_projects");
     expect(res.isError).toBeFalsy();
-    expect(res.json.projects).toHaveLength(1);
-    expect(res.json.projects[0].slug).toBe("lawa");
-    expect(res.json.projects[0].columns.map((c: { name: string }) => c.name)).toEqual([
+    const lawa = res.json.projects.find((p: { slug: string }) => p.slug === "lawa");
+    expect(lawa).toBeDefined();
+    expect(lawa.columns.map((c: { name: string }) => c.name)).toEqual([
       "Backlog",
       "To do",
       "In Progress",

@@ -20,6 +20,12 @@ async function expectRedirect(path, expectedLocationPart, expectedQueryPart) {
 
 await expectRedirect("/projects", "/sign-in", "callbackUrl=%2Fprojects");
 await expectRedirect("/projects/lawa", "/sign-in", "callbackUrl=%2Fprojects%2Flawa");
+await expectRedirect("/projects/youtube", "/sign-in", "callbackUrl=%2Fprojects%2Fyoutube");
+await expectRedirect(
+  "/projects/youtube/nodes/pnode_yt_editing",
+  "/sign-in",
+  "callbackUrl=%2Fprojects%2Fyoutube%2Fnodes%2Fpnode_yt_editing",
+);
 await expectRedirect("/board", "/sign-in", "callbackUrl=%2Fboard");
 
 console.log(fail ? `${fail} FAILED` : "ALL PASS");

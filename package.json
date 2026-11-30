@@ -4,6 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "dev:web": "next dev",
+    "dev:mobile": "pnpm --filter @potencia/android start",
+    "android": "pnpm --filter @potencia/android android",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -11,6 +14,8 @@
     "db:migrate:daisy": "node scripts/apply-daisy-migration.mjs",
     "db:migrate:leads": "node scripts/apply-leads-migration.mjs",
     "db:migrate:kanban-mcp": "node scripts/apply-kanban-mcp-migration.mjs",
+    "db:migrate:video-editor": "node scripts/apply-video-editor-migration.mjs",
+    "test:video-production": "vitest run src/lib/video-production src/lib/video-editor",
     "youtube:import-eo": "node scripts/import-eo-handoffs.mjs",
     "prove:youtube": ".cursor/skills/prove-youtube-manager/scripts/prove.sh",
     "test:daisy": "vitest run src/lib/daisy",
