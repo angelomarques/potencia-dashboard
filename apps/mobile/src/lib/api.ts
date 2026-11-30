@@ -3,6 +3,7 @@ import { parsePendingDueTasks } from "./pending-tasks";
 import type {
   ApiResult,
   DashboardProject,
+  PushDevice,
   EditorSession,
   FullBoard,
   KanbanCard,
@@ -244,6 +245,27 @@ export async function getSession(
       name: typeof user.name === "string" ? user.name : user.email,
     },
   };
+}
+
+export function registerPushDevice(
+  cookieHeader: string,
+  input: { token: string; platform: "android" },
+): Promise<ApiResult<{ device: PushDevice }>> {
+  return request("/api/push/devices", {
+    method: "PUT",
+    cookieHeader,
+    body: JSON.stringify(input),
+  });
+}
+
+export function sendTestPush(
+  cookieHeader: string,
+): Promise<ApiResult<{ sent: number }>> {
+  return request("/api/push/test", {
+    method: "POST",
+    cookieHeader,
+    body: JSON.stringify({}),
+  });
 }
 
 export async function signOutRemote(cookieHeader: string): Promise<void> {
