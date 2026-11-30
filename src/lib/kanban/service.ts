@@ -9,6 +9,10 @@ import {
   defaultColumnsForBoard,
   loadKanbanBoardForProject,
 } from "@/lib/kanban/load-board-data";
+import {
+  selectPendingDueTasks,
+  type PendingDueTask,
+} from "@/lib/kanban/pending-due";
 import type {
   CardPriority,
   KanbanBoardData,
@@ -137,6 +141,25 @@ export type ListTasksInput = {
   search?: string;
   limit?: number;
 };
+
+export async function listPendingDueTasks(
+  input: { dueFromMs: number; dueToMs: number },
+  overrides: Partial<KanbanDbDeps> = {},
+): Promise<PendingDueTask[]> {
+  const deps: KanbanDbDeps = { ...defaultKanbanDbDeps, ...overrides };
+  const projects = await deps.listProjects(projectDepsFromKanban(deps));
+  const boards = await Promise.all(
+    projects.map(async (project) => {
+      const loaded = await deps.loadBoardForProject(project);
+      return {
+        project: { slug: project.slug, name: project.name },
+        columns: loaded.columns,
+        cards: loaded.cards,
+      };
+    }),
+  );
+  return selectPendingDueTasks(boards, input.dueFromMs, input.dueToMs);
+}
 
 export async function listTasks(
   input: ListTasksInput = {},

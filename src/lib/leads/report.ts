@@ -36,6 +36,7 @@ export interface LeadsReportSummary {
   lostLeads: number;
   totalOutreachLogs: number;
   leadsApproachedToday: number;
+  leadsApproachedLast7Days: number;
   approachesToday: number;
   avgTouchesPerContactedLead: number;
   contactRatePercent: number;
@@ -59,6 +60,33 @@ const POSITIVE_OUTCOMES = new Set([
   "interested",
   "meeting_booked",
 ]);
+
+export const LEAD_OUTREACH_WINDOW_DAYS = 7 as const;
+
+export interface LeadOutreachMetrics {
+  windowDays: typeof LEAD_OUTREACH_WINDOW_DAYS;
+  approachedLast7Days: number;
+  convertedToSales: number;
+}
+
+export function leadOutreachMetricsFromReport(
+  report: LeadsReportSummary,
+): LeadOutreachMetrics {
+  return {
+    windowDays: LEAD_OUTREACH_WINDOW_DAYS,
+    approachedLast7Days: report.leadsApproachedLast7Days,
+    convertedToSales: report.wonLeads,
+  };
+}
+
+function startOfLocalDayMs(now: number): number {
+  const nowDate = new Date(now);
+  return new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  ).getTime();
+}
 
 function roundPercent(numerator: number, denominator: number): number {
   if (denominator <= 0) return 0;
@@ -93,17 +121,10 @@ export function computeLeadsReport(
   let totalTouchesAcrossLeads = 0;
 
   const soonHorizonMs = now + 3 * 24 * 60 * 60 * 1000; // next 72 hours
-  const nowDate = new Date(now);
-  const startOfTodayMs = new Date(
-    nowDate.getFullYear(),
-    nowDate.getMonth(),
-    nowDate.getDate(),
-  ).getTime();
-  const startOfTomorrowMs = new Date(
-    nowDate.getFullYear(),
-    nowDate.getMonth(),
-    nowDate.getDate() + 1,
-  ).getTime();
+  const startOfTodayMs = startOfLocalDayMs(now);
+  const startOfTomorrowMs = startOfTodayMs + 24 * 60 * 60 * 1000;
+  const startOfLast7DaysMs =
+    startOfTodayMs - (LEAD_OUTREACH_WINDOW_DAYS - 1) * 24 * 60 * 60 * 1000;
 
   const projectMap = new Map<
     string,
@@ -181,6 +202,7 @@ export function computeLeadsReport(
 
   let approachesToday = 0;
   const leadsApproachedTodaySet = new Set<string>();
+  const leadsApproachedLast7DaysSet = new Set<string>();
   const leadIdsWithLogs = new Set<string>();
 
   for (const log of logs) {
@@ -198,18 +220,31 @@ export function computeLeadsReport(
     if (
       leadProjectById.has(log.leadId) &&
       log.direction === "outbound" &&
-      log.approachedAt >= startOfTodayMs &&
+      log.approachedAt >= startOfLast7DaysMs &&
       log.approachedAt < startOfTomorrowMs
     ) {
-      approachesToday++;
-      leadsApproachedTodaySet.add(log.leadId);
+      leadsApproachedLast7DaysSet.add(log.leadId);
+      if (
+        log.approachedAt >= startOfTodayMs &&
+        log.approachedAt < startOfTomorrowMs
+      ) {
+        approachesToday++;
+        leadsApproachedTodaySet.add(log.leadId);
+      }
     }
   }
 
   for (const lead of leads) {
+    if (leadIdsWithLogs.has(lead.id) || lead.lastContactedAt == null) {
+      continue;
+    }
     if (
-      !leadIdsWithLogs.has(lead.id) &&
-      lead.lastContactedAt != null &&
+      lead.lastContactedAt >= startOfLast7DaysMs &&
+      lead.lastContactedAt < startOfTomorrowMs
+    ) {
+      leadsApproachedLast7DaysSet.add(lead.id);
+    }
+    if (
       lead.lastContactedAt >= startOfTodayMs &&
       lead.lastContactedAt < startOfTomorrowMs
     ) {
@@ -218,6 +253,7 @@ export function computeLeadsReport(
   }
 
   const leadsApproachedToday = leadsApproachedTodaySet.size;
+  const leadsApproachedLast7Days = leadsApproachedLast7DaysSet.size;
 
   const totalLeads = leads.length;
   const uncontactedLeads = Math.max(0, totalLeads - contactedLeads);
@@ -263,6 +299,7 @@ export function computeLeadsReport(
     lostLeads,
     totalOutreachLogs,
     leadsApproachedToday,
+    leadsApproachedLast7Days,
     approachesToday,
     avgTouchesPerContactedLead,
     contactRatePercent: roundPercent(contactedLeads, totalLeads),
