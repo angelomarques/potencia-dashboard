@@ -323,3 +323,114 @@ export const productionEdges = sqliteTable(
   (t) => [index("idx_production_edges_graph").on(t.graphId)],
 );
 
+export const financeCategories = sqliteTable(
+  "finance_categories",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    sortOrder: integer("sort_order", { mode: "number" }).notNull().default(0),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [index("idx_finance_categories_user").on(t.userId, t.sortOrder)],
+);
+
+export const financeInstitutions = sqliteTable(
+  "finance_institutions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    roleNote: text("role_note").notNull().default(""),
+    sortOrder: integer("sort_order", { mode: "number" }).notNull().default(0),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [index("idx_finance_institutions_user").on(t.userId, t.sortOrder)],
+);
+
+export const financeTransactions = sqliteTable(
+  "finance_transactions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    occurredOn: text("occurred_on").notNull(),
+    description: text("description").notNull(),
+    categoryId: text("category_id").references(() => financeCategories.id, {
+      onDelete: "restrict",
+    }),
+    type: text("type").notNull(),
+    amountCents: integer("amount_cents", { mode: "number" }).notNull(),
+    institutionId: text("institution_id").references(() => financeInstitutions.id, {
+      onDelete: "restrict",
+    }),
+    paymentMethod: text("payment_method").notNull(),
+    status: text("status").notNull(),
+    notes: text("notes"),
+    installmentIndex: integer("installment_index", { mode: "number" }),
+    installmentCount: integer("installment_count", { mode: "number" }),
+    recurrence: text("recurrence").notNull().default("none"),
+    recurrenceEndOn: text("recurrence_end_on"),
+    owedBackCents: integer("owed_back_cents", { mode: "number" }).notNull().default(0),
+    owedBackPending: integer("owed_back_pending", { mode: "boolean" }).notNull().default(false),
+    scope: text("scope").notNull().default("personal"),
+    revenueStream: text("revenue_stream"),
+    transferDirection: text("transfer_direction"),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_finance_tx_user_date").on(t.userId, t.occurredOn),
+    index("idx_finance_tx_category").on(t.categoryId),
+    index("idx_finance_tx_institution").on(t.institutionId),
+  ],
+);
+
+export const financeBudgets = sqliteTable(
+  "finance_budgets",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    categoryId: text("category_id")
+      .notNull()
+      .references(() => financeCategories.id, { onDelete: "cascade" }),
+    yearMonth: text("year_month").notNull(),
+    amountCents: integer("amount_cents", { mode: "number" }).notNull(),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [index("idx_finance_budgets_user_month").on(t.userId, t.yearMonth)],
+);
+
+export const financeIncomeGoals = sqliteTable(
+  "finance_income_goals",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    year: integer("year", { mode: "number" }).notNull(),
+    month: integer("month", { mode: "number" }).notNull(),
+    stream: text("stream").notNull(),
+    amountCents: integer("amount_cents", { mode: "number" }).notNull(),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [index("idx_finance_goals_user_year").on(t.userId, t.year, t.month)],
+);
+
+export type FinanceCategoryRow = typeof financeCategories.$inferSelect;
+export type FinanceInstitutionRow = typeof financeInstitutions.$inferSelect;
+export type FinanceTransactionRow = typeof financeTransactions.$inferSelect;
+export type FinanceBudgetRow = typeof financeBudgets.$inferSelect;
+export type FinanceIncomeGoalRow = typeof financeIncomeGoals.$inferSelect;
+

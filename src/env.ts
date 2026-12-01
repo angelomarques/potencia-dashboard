@@ -18,6 +18,8 @@ export const env = createEnv({
     CRON_SECRET: z.string().optional(),
     D1_HTTP_BASE_URL: z.string().url().optional(),
     BETTER_AUTH_TRUSTED_ORIGINS: z.string().optional(),
+    FINANCE_MCP_TOKEN: z.string().min(24).optional(),
+    FINANCE_MCP_OWNER_EMAIL: z.string().email().optional(),
   },
   runtimeEnv: {
     DAISY_WEBHOOK_SECRET: process.env.DAISY_WEBHOOK_SECRET,
@@ -35,6 +37,8 @@ export const env = createEnv({
     CRON_SECRET: process.env.CRON_SECRET,
     D1_HTTP_BASE_URL: process.env.D1_HTTP_BASE_URL,
     BETTER_AUTH_TRUSTED_ORIGINS: process.env.BETTER_AUTH_TRUSTED_ORIGINS,
+    FINANCE_MCP_TOKEN: process.env.FINANCE_MCP_TOKEN,
+    FINANCE_MCP_OWNER_EMAIL: process.env.FINANCE_MCP_OWNER_EMAIL,
   },
   emptyStringAsUndefined: true,
   skipValidation: Boolean(process.env.SKIP_ENV_VALIDATION),
