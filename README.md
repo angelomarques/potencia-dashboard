@@ -35,6 +35,56 @@ See [apps/mobile/README.md](apps/mobile/README.md). The web app is the API; do n
 - `pnpm build` — production build
 - `pnpm start` — start production server
 
+## Finanças
+
+Personal and company ledger at `/financas` (web) and the **Finanças** tab in `apps/mobile`. Amounts are integer centavos. Overview, category budgets, institution activity, and income goals are computed from `finance_transactions`. Nothing in those totals is stored by hand.
+
+Starter categories and institutions are created empty for each user. They are editable. Tests and the UI use example amounts. A real import, if you need one, reads only `finance-import.local.json` (gitignored) via `node scripts/import-finance-local.mjs`. Do not commit figures from a personal sheet.
+
+### Migration
+
+```bash
+pnpm db:migrate:finance
+```
+
+Applies `migrations/0009_finance.sql`. Do not run this against production D1 until Ângelo approves.
+
+### Environment
+
+- `FINANCE_MCP_TOKEN` — bearer token, at least 24 characters
+- `FINANCE_MCP_OWNER_EMAIL` — user whose rows the token can read and write
+- `NEXT_PUBLIC_POSTHOG_KEY` — optional. When set, finance writes schedule a PostHog capture flushed with Next.js `after()`
+
+### MCP
+
+Streamable HTTP, stateless JSON responses:
+
+`POST https://dashboard.potenciaapps.com.br/api/finance/mcp`
+
+```http
+Authorization: Bearer <FINANCE_MCP_TOKEN>
+Content-Type: application/json
+```
+
+Cursor connector (`mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "potencia-finance": {
+      "url": "https://dashboard.potenciaapps.com.br/api/finance/mcp",
+      "headers": { "Authorization": "Bearer <FINANCE_MCP_TOKEN>" }
+    }
+  }
+}
+```
+
+The token is checked in constant time. Every tool uses only the owner email's user id.
+
+Tools: `list_transactions`, `create_transaction`, `update_transaction`, `delete_transaction`, `mark_transaction_paid`, `list_categories`, `create_category`, `update_category`, `delete_category`, `list_institutions`, `create_institution`, `update_institution`, `delete_institution`, `list_budgets`, `set_budget`, `list_income_goals`, `set_income_goal`, `get_overview`, `get_month_summary`, `get_year_summary`.
+
+Amounts in tool arguments are centavos (`R$ 12,34` = `1234`). Responses also include `amountBrl`.
+
 ## License
 
 Private / proprietary unless otherwise noted.

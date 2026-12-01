@@ -1,0 +1,788 @@
+import "server-only";
+import { randomUUID } from "node:crypto";
+import { d1Batch, d1Query } from "@/lib/db/d1-http";
+import { captureServerEvent } from "@/lib/posthog/capture";
+import { addMonths } from "./money";
+import {
+  STARTER_CATEGORIES,
+  STARTER_INSTITUTIONS,
+  starterCategoryId,
+  starterInstitutionId,
+} from "./defaults";
+import { draftFromTransaction } from "./parse";
+import { buildFinanceReport } from "./summary";
+import {
+  FINANCE_SCOPES,
+  FinanceError,
+  PAYMENT_METHODS,
+  RECURRENCES,
+  REVENUE_STREAMS,
+  TRANSFER_DIRECTIONS,
+  TX_STATUSES,
+  TX_TYPES,
+  type FinanceBudget,
+  type FinanceCategory,
+  type FinanceIncomeGoal,
+  type FinanceInstitution,
+  type FinanceQuery,
+  type FinanceScreen,
+  type FinanceTransaction,
+  type Recurrence,
+  type RevenueStream,
+  type TransactionDraft,
+} from "./types";
+
+type TxRow = {
+  id: string;
+  occurred_on: string;
+  description: string;
+  category_id: string | null;
+  type: string;
+  amount_cents: number;
+  institution_id: string | null;
+  payment_method: string;
+  status: string;
+  notes: string | null;
+  installment_index: number | null;
+  installment_count: number | null;
+  recurrence: string;
+  recurrence_end_on: string | null;
+  owed_back_cents: number;
+  owed_back_pending: number;
+  scope: string;
+  revenue_stream: string | null;
+  transfer_direction: string | null;
+  created_at: number;
+  updated_at: number;
+};
+
+export function financeStorageConfigured(): boolean {
+  return Boolean(
+    process.env.CLOUDFLARE_ACCOUNT_ID?.trim() &&
+      process.env.D1_DATABASE_ID?.trim() &&
+      process.env.CLOUDFLARE_API_TOKEN?.trim(),
+  );
+}
+
+function asEnum<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  label: string,
+): T {
+  if (typeof value === "string" && (allowed as readonly string[]).includes(value)) {
+    return value as T;
+  }
+  throw new FinanceError(`${label} inválido`, 500);
+}
+
+function mapTransaction(row: TxRow): FinanceTransaction {
+  return {
+    id: row.id,
+    occurredOn: row.occurred_on,
+    description: row.description,
+    categoryId: row.category_id,
+    type: asEnum(row.type, TX_TYPES, "Tipo"),
+    amountCents: Number(row.amount_cents),
+    institutionId: row.institution_id,
+    paymentMethod: asEnum(row.payment_method, PAYMENT_METHODS, "Forma de pagamento"),
+    status: asEnum(row.status, TX_STATUSES, "Status"),
+    notes: row.notes,
+    installmentIndex: row.installment_index == null ? null : Number(row.installment_index),
+    installmentCount: row.installment_count == null ? null : Number(row.installment_count),
+    recurrence: asEnum(row.recurrence, RECURRENCES, "Recorrência"),
+    recurrenceEndOn: row.recurrence_end_on,
+    owedBackCents: Number(row.owed_back_cents),
+    owedBackPending: Number(row.owed_back_pending) === 1,
+    scope: asEnum(row.scope, FINANCE_SCOPES, "Escopo"),
+    revenueStream:
+      row.revenue_stream == null
+        ? null
+        : asEnum(row.revenue_stream, REVENUE_STREAMS, "Fonte"),
+    transferDirection:
+      row.transfer_direction == null
+        ? null
+        : asEnum(row.transfer_direction, TRANSFER_DIRECTIONS, "Direção"),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+const TX_COLUMNS = `
+  id, occurred_on, description, category_id, type, amount_cents, institution_id,
+  payment_method, status, notes, installment_index, installment_count, recurrence,
+  recurrence_end_on, owed_back_cents, owed_back_pending, scope, revenue_stream,
+  transfer_direction, created_at, updated_at
+`;
+
+async function countForUser(table: string, userId: string): Promise<number> {
+  const { results } = await d1Query<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM ${table} WHERE user_id = ?`,
+    [userId],
+  );
+  return Number(results[0]?.n ?? 0);
+}
+
+export async function ensureFinanceDefaults(userId: string): Promise<void> {
+  const now = Date.now();
+  if ((await countForUser("finance_categories", userId)) === 0) {
+    await d1Batch(
+      STARTER_CATEGORIES.map((category, index) => ({
+        sql: `INSERT OR IGNORE INTO finance_categories
+          (id, user_id, name, sort_order, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)`,
+        params: [starterCategoryId(userId, category.slug), userId, category.name, index, now, now],
+      })),
+    );
+  }
+  if ((await countForUser("finance_institutions", userId)) === 0) {
+    await d1Batch(
+      STARTER_INSTITUTIONS.map((institution, index) => ({
+        sql: `INSERT OR IGNORE INTO finance_institutions
+          (id, user_id, name, role_note, sort_order, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        params: [
+          starterInstitutionId(userId, institution.slug),
+          userId,
+          institution.name,
+          institution.roleNote,
+          index,
+          now,
+          now,
+        ],
+      })),
+    );
+  }
+}
+
+export async function findUserIdByEmail(email: string): Promise<string | null> {
+  const { results } = await d1Query<{ id: string }>(
+    `SELECT id FROM user WHERE lower(email) = lower(?) LIMIT 1`,
+    [email.trim()],
+  );
+  return results[0]?.id ?? null;
+}
+
+export async function listCategories(userId: string): Promise<FinanceCategory[]> {
+  const { results } = await d1Query<{
+    id: string;
+    name: string;
+    sort_order: number;
+    created_at: number;
+    updated_at: number;
+  }>(
+    `SELECT id, name, sort_order, created_at, updated_at
+     FROM finance_categories WHERE user_id = ? ORDER BY sort_order, name`,
+    [userId],
+  );
+  return results.map((row) => ({
+    id: row.id,
+    name: row.name,
+    sortOrder: Number(row.sort_order),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  }));
+}
+
+export async function listInstitutions(userId: string): Promise<FinanceInstitution[]> {
+  const { results } = await d1Query<{
+    id: string;
+    name: string;
+    role_note: string;
+    sort_order: number;
+    created_at: number;
+    updated_at: number;
+  }>(
+    `SELECT id, name, role_note, sort_order, created_at, updated_at
+     FROM finance_institutions WHERE user_id = ? ORDER BY sort_order, name`,
+    [userId],
+  );
+  return results.map((row) => ({
+    id: row.id,
+    name: row.name,
+    roleNote: row.role_note,
+    sortOrder: Number(row.sort_order),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  }));
+}
+
+async function assertOwned(
+  table: "finance_categories" | "finance_institutions",
+  userId: string,
+  id: string | null,
+  missing: string,
+): Promise<void> {
+  if (!id) return;
+  const { results } = await d1Query<{ id: string }>(
+    `SELECT id FROM ${table} WHERE id = ? AND user_id = ?`,
+    [id, userId],
+  );
+  if (!results[0]) throw new FinanceError(missing, 400);
+}
+
+async function assertDraftRefs(userId: string, draft: TransactionDraft): Promise<void> {
+  await assertOwned(
+    "finance_categories",
+    userId,
+    draft.categoryId,
+    "Categoria não encontrada",
+  );
+  await assertOwned(
+    "finance_institutions",
+    userId,
+    draft.institutionId,
+    "Instituição não encontrada",
+  );
+}
+
+function draftsForWrite(draft: TransactionDraft): TransactionDraft[] {
+  if (!draft.expandInstallments || !draft.installmentCount || draft.installmentCount < 2) {
+    return [{ ...draft, expandInstallments: false }];
+  }
+  const count = draft.installmentCount;
+  const end = addMonths(draft.occurredOn, count - 1);
+  return Array.from({ length: count }, (_, index) => ({
+    ...draft,
+    occurredOn: addMonths(draft.occurredOn, index),
+    installmentIndex: index + 1,
+    installmentCount: count,
+    recurrence: "monthly" as Recurrence,
+    recurrenceEndOn: end,
+    expandInstallments: false,
+  }));
+}
+
+async function insertDraft(
+  userId: string,
+  draft: TransactionDraft,
+  now: number,
+): Promise<string> {
+  const id = `txn_${randomUUID()}`;
+  await d1Query(
+    `INSERT INTO finance_transactions (
+      id, user_id, occurred_on, description, category_id, type, amount_cents,
+      institution_id, payment_method, status, notes, installment_index,
+      installment_count, recurrence, recurrence_end_on, owed_back_cents,
+      owed_back_pending, scope, revenue_stream, transfer_direction, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      userId,
+      draft.occurredOn,
+      draft.description,
+      draft.categoryId,
+      draft.type,
+      draft.amountCents,
+      draft.institutionId,
+      draft.paymentMethod,
+      draft.status,
+      draft.notes,
+      draft.installmentIndex,
+      draft.installmentCount,
+      draft.recurrence,
+      draft.recurrenceEndOn,
+      draft.owedBackCents,
+      draft.owedBackPending ? 1 : 0,
+      draft.scope,
+      draft.revenueStream,
+      draft.transferDirection,
+      now,
+      now,
+    ],
+  );
+  return id;
+}
+
+export async function listTransactionsForYear(
+  userId: string,
+  year: string,
+): Promise<FinanceTransaction[]> {
+  const { results } = await d1Query<TxRow>(
+    `SELECT ${TX_COLUMNS} FROM finance_transactions
+     WHERE user_id = ? AND occurred_on >= ? AND occurred_on <= ?
+     ORDER BY occurred_on DESC, created_at DESC`,
+    [userId, `${year}-01-01`, `${year}-12-31`],
+  );
+  return results.map(mapTransaction);
+}
+
+export async function getTransaction(
+  userId: string,
+  id: string,
+): Promise<FinanceTransaction | null> {
+  const { results } = await d1Query<TxRow>(
+    `SELECT ${TX_COLUMNS} FROM finance_transactions WHERE id = ? AND user_id = ?`,
+    [id, userId],
+  );
+  return results[0] ? mapTransaction(results[0]) : null;
+}
+
+export async function createTransactions(
+  userId: string,
+  draft: TransactionDraft,
+): Promise<FinanceTransaction[]> {
+  await assertDraftRefs(userId, draft);
+  const now = Date.now();
+  const ids: string[] = [];
+  for (const row of draftsForWrite(draft)) {
+    ids.push(await insertDraft(userId, row, now));
+  }
+  const created: FinanceTransaction[] = [];
+  for (const id of ids) {
+    const tx = await getTransaction(userId, id);
+    if (tx) created.push(tx);
+  }
+  captureServerEvent("finance_transaction_created", userId, {
+    type: draft.type,
+    scope: draft.scope,
+    count: created.length,
+  });
+  return created;
+}
+
+export async function updateTransaction(
+  userId: string,
+  id: string,
+  draft: TransactionDraft,
+): Promise<FinanceTransaction> {
+  const existing = await getTransaction(userId, id);
+  if (!existing) throw new FinanceError("Lançamento não encontrado", 404);
+  await assertDraftRefs(userId, draft);
+  const now = Date.now();
+  await d1Query(
+    `UPDATE finance_transactions SET
+      occurred_on = ?, description = ?, category_id = ?, type = ?, amount_cents = ?,
+      institution_id = ?, payment_method = ?, status = ?, notes = ?,
+      installment_index = ?, installment_count = ?, recurrence = ?, recurrence_end_on = ?,
+      owed_back_cents = ?, owed_back_pending = ?, scope = ?, revenue_stream = ?,
+      transfer_direction = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`,
+    [
+      draft.occurredOn,
+      draft.description,
+      draft.categoryId,
+      draft.type,
+      draft.amountCents,
+      draft.institutionId,
+      draft.paymentMethod,
+      draft.status,
+      draft.notes,
+      draft.installmentIndex,
+      draft.installmentCount,
+      draft.recurrence,
+      draft.recurrenceEndOn,
+      draft.owedBackCents,
+      draft.owedBackPending ? 1 : 0,
+      draft.scope,
+      draft.revenueStream,
+      draft.transferDirection,
+      now,
+      id,
+      userId,
+    ],
+  );
+  const updated = await getTransaction(userId, id);
+  if (!updated) throw new FinanceError("Lançamento não encontrado", 404);
+  captureServerEvent("finance_transaction_updated", userId, {
+    type: updated.type,
+    scope: updated.scope,
+  });
+  return updated;
+}
+
+export function draftOf(tx: FinanceTransaction): TransactionDraft {
+  return draftFromTransaction({
+    occurredOn: tx.occurredOn,
+    description: tx.description,
+    categoryId: tx.categoryId,
+    type: tx.type,
+    amountCents: tx.amountCents,
+    institutionId: tx.institutionId,
+    paymentMethod: tx.paymentMethod,
+    status: tx.status,
+    notes: tx.notes,
+    installmentIndex: tx.installmentIndex,
+    installmentCount: tx.installmentCount,
+    recurrence: tx.recurrence,
+    recurrenceEndOn: tx.recurrenceEndOn,
+    owedBackCents: tx.owedBackCents,
+    owedBackPending: tx.owedBackPending,
+    scope: tx.scope,
+    revenueStream: tx.revenueStream,
+    transferDirection: tx.transferDirection,
+  });
+}
+
+export async function deleteTransaction(userId: string, id: string): Promise<void> {
+  const existing = await getTransaction(userId, id);
+  if (!existing) throw new FinanceError("Lançamento não encontrado", 404);
+  await d1Query(`DELETE FROM finance_transactions WHERE id = ? AND user_id = ?`, [
+    id,
+    userId,
+  ]);
+  captureServerEvent("finance_transaction_deleted", userId, { type: existing.type });
+}
+
+export async function markTransactionPaid(
+  userId: string,
+  id: string,
+): Promise<FinanceTransaction> {
+  const existing = await getTransaction(userId, id);
+  if (!existing) throw new FinanceError("Lançamento não encontrado", 404);
+  if (existing.status === "completed") return existing;
+  await d1Query(
+    `UPDATE finance_transactions SET status = 'completed', updated_at = ?
+     WHERE id = ? AND user_id = ? AND status = 'pending'`,
+    [Date.now(), id, userId],
+  );
+  const updated = await getTransaction(userId, id);
+  if (!updated) throw new FinanceError("Lançamento não encontrado", 404);
+  captureServerEvent("finance_transaction_paid", userId, { type: updated.type });
+  return updated;
+}
+
+export async function createCategory(userId: string, name: string): Promise<FinanceCategory> {
+  const now = Date.now();
+  const sortOrder = await countForUser("finance_categories", userId);
+  const id = `cat_${randomUUID()}`;
+  await d1Query(
+    `INSERT INTO finance_categories (id, user_id, name, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [id, userId, name, sortOrder, now, now],
+  );
+  captureServerEvent("finance_category_changed", userId, { action: "create" });
+  return { id, name, sortOrder, createdAt: now, updatedAt: now };
+}
+
+export async function updateCategory(
+  userId: string,
+  id: string,
+  name: string,
+): Promise<FinanceCategory> {
+  const { results } = await d1Query<{
+    id: string;
+    name: string;
+    sort_order: number;
+    created_at: number;
+  }>(
+    `SELECT id, name, sort_order, created_at FROM finance_categories WHERE id = ? AND user_id = ?`,
+    [id, userId],
+  );
+  const row = results[0];
+  if (!row) throw new FinanceError("Categoria não encontrada", 404);
+  const now = Date.now();
+  await d1Query(
+    `UPDATE finance_categories SET name = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+    [name, now, id, userId],
+  );
+  captureServerEvent("finance_category_changed", userId, { action: "update" });
+  return {
+    id,
+    name,
+    sortOrder: Number(row.sort_order),
+    createdAt: Number(row.created_at),
+    updatedAt: now,
+  };
+}
+
+export async function deleteCategory(userId: string, id: string): Promise<void> {
+  const { results } = await d1Query<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM finance_transactions WHERE category_id = ? AND user_id = ?`,
+    [id, userId],
+  );
+  if (Number(results[0]?.n ?? 0) > 0) {
+    throw new FinanceError("A categoria ainda tem lançamentos", 409);
+  }
+  const { results: owned } = await d1Query<{ id: string }>(
+    `SELECT id FROM finance_categories WHERE id = ? AND user_id = ?`,
+    [id, userId],
+  );
+  if (!owned[0]) throw new FinanceError("Categoria não encontrada", 404);
+  await d1Query(`DELETE FROM finance_budgets WHERE category_id = ? AND user_id = ?`, [
+    id,
+    userId,
+  ]);
+  await d1Query(`DELETE FROM finance_categories WHERE id = ? AND user_id = ?`, [id, userId]);
+  captureServerEvent("finance_category_changed", userId, { action: "delete" });
+}
+
+export async function createInstitution(
+  userId: string,
+  name: string,
+  roleNote: string,
+): Promise<FinanceInstitution> {
+  const now = Date.now();
+  const sortOrder = await countForUser("finance_institutions", userId);
+  const id = `ins_${randomUUID()}`;
+  await d1Query(
+    `INSERT INTO finance_institutions
+      (id, user_id, name, role_note, sort_order, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [id, userId, name, roleNote, sortOrder, now, now],
+  );
+  captureServerEvent("finance_institution_changed", userId, { action: "create" });
+  return { id, name, roleNote, sortOrder, createdAt: now, updatedAt: now };
+}
+
+export async function updateInstitution(
+  userId: string,
+  id: string,
+  name: string,
+  roleNote: string,
+): Promise<FinanceInstitution> {
+  const { results } = await d1Query<{ sort_order: number; created_at: number }>(
+    `SELECT sort_order, created_at FROM finance_institutions WHERE id = ? AND user_id = ?`,
+    [id, userId],
+  );
+  const row = results[0];
+  if (!row) throw new FinanceError("Instituição não encontrada", 404);
+  const now = Date.now();
+  await d1Query(
+    `UPDATE finance_institutions SET name = ?, role_note = ?, updated_at = ?
+     WHERE id = ? AND user_id = ?`,
+    [name, roleNote, now, id, userId],
+  );
+  captureServerEvent("finance_institution_changed", userId, { action: "update" });
+  return {
+    id,
+    name,
+    roleNote,
+    sortOrder: Number(row.sort_order),
+    createdAt: Number(row.created_at),
+    updatedAt: now,
+  };
+}
+
+export async function deleteInstitution(userId: string, id: string): Promise<void> {
+  const { results } = await d1Query<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM finance_transactions WHERE institution_id = ? AND user_id = ?`,
+    [id, userId],
+  );
+  if (Number(results[0]?.n ?? 0) > 0) {
+    throw new FinanceError("A instituição ainda tem lançamentos", 409);
+  }
+  const { results: owned } = await d1Query<{ id: string }>(
+    `SELECT id FROM finance_institutions WHERE id = ? AND user_id = ?`,
+    [id, userId],
+  );
+  if (!owned[0]) throw new FinanceError("Instituição não encontrada", 404);
+  await d1Query(`DELETE FROM finance_institutions WHERE id = ? AND user_id = ?`, [
+    id,
+    userId,
+  ]);
+  captureServerEvent("finance_institution_changed", userId, { action: "delete" });
+}
+
+export async function listBudgetsForYear(
+  userId: string,
+  year: string,
+): Promise<FinanceBudget[]> {
+  const { results } = await d1Query<{
+    id: string;
+    category_id: string;
+    year_month: string;
+    amount_cents: number;
+  }>(
+    `SELECT id, category_id, year_month, amount_cents
+     FROM finance_budgets WHERE user_id = ? AND year_month LIKE ?`,
+    [userId, `${year}-%`],
+  );
+  return results.map((row) => ({
+    id: row.id,
+    categoryId: row.category_id,
+    yearMonth: row.year_month,
+    amountCents: Number(row.amount_cents),
+  }));
+}
+
+export async function replaceBudgets(
+  userId: string,
+  yearMonth: string,
+  items: { categoryId: string; amountCents: number }[],
+): Promise<void> {
+  for (const item of items) {
+    await assertOwned(
+      "finance_categories",
+      userId,
+      item.categoryId,
+      "Categoria não encontrada",
+    );
+  }
+  const now = Date.now();
+  const statements: { sql: string; params: unknown[] }[] = [
+    {
+      sql: `DELETE FROM finance_budgets WHERE user_id = ? AND year_month = ?`,
+      params: [userId, yearMonth],
+    },
+  ];
+  for (const item of items) {
+    if (item.amountCents === 0) continue;
+    statements.push({
+      sql: `INSERT INTO finance_budgets
+        (id, user_id, category_id, year_month, amount_cents, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      params: [`bud_${randomUUID()}`, userId, item.categoryId, yearMonth, item.amountCents, now, now],
+    });
+  }
+  await d1Batch(statements);
+  captureServerEvent("finance_budget_set", userId, { yearMonth, count: items.length });
+}
+
+export async function upsertBudget(
+  userId: string,
+  categoryId: string,
+  yearMonth: string,
+  amountCents: number,
+): Promise<void> {
+  await assertOwned("finance_categories", userId, categoryId, "Categoria não encontrada");
+  if (amountCents === 0) {
+    await d1Query(
+      `DELETE FROM finance_budgets WHERE user_id = ? AND category_id = ? AND year_month = ?`,
+      [userId, categoryId, yearMonth],
+    );
+  } else {
+    const now = Date.now();
+    await d1Query(
+      `INSERT INTO finance_budgets
+        (id, user_id, category_id, year_month, amount_cents, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, category_id, year_month)
+       DO UPDATE SET amount_cents = excluded.amount_cents, updated_at = excluded.updated_at`,
+      [`bud_${randomUUID()}`, userId, categoryId, yearMonth, amountCents, now, now],
+    );
+  }
+  captureServerEvent("finance_budget_set", userId, { yearMonth });
+}
+
+export async function listGoalsForYear(
+  userId: string,
+  year: number,
+): Promise<FinanceIncomeGoal[]> {
+  const { results } = await d1Query<{
+    id: string;
+    year: number;
+    month: number;
+    stream: string;
+    amount_cents: number;
+  }>(
+    `SELECT id, year, month, stream, amount_cents
+     FROM finance_income_goals WHERE user_id = ? AND year = ?`,
+    [userId, year],
+  );
+  return results.map((row) => ({
+    id: row.id,
+    year: Number(row.year),
+    month: Number(row.month),
+    stream: asEnum(row.stream, REVENUE_STREAMS, "Fonte"),
+    amountCents: Number(row.amount_cents),
+  }));
+}
+
+export async function replaceIncomeGoals(
+  userId: string,
+  year: number,
+  items: { month: number; stream: RevenueStream; amountCents: number }[],
+): Promise<void> {
+  const now = Date.now();
+  const statements: { sql: string; params: unknown[] }[] = [
+    {
+      sql: `DELETE FROM finance_income_goals WHERE user_id = ? AND year = ?`,
+      params: [userId, year],
+    },
+  ];
+  for (const item of items) {
+    if (item.amountCents === 0) continue;
+    statements.push({
+      sql: `INSERT INTO finance_income_goals
+        (id, user_id, year, month, stream, amount_cents, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      params: [
+        `goal_${randomUUID()}`,
+        userId,
+        year,
+        item.month,
+        item.stream,
+        item.amountCents,
+        now,
+        now,
+      ],
+    });
+  }
+  await d1Batch(statements);
+  captureServerEvent("finance_income_goal_set", userId, { year, count: items.length });
+}
+
+export async function upsertIncomeGoal(
+  userId: string,
+  year: number,
+  month: number,
+  stream: RevenueStream,
+  amountCents: number,
+): Promise<void> {
+  if (amountCents === 0) {
+    await d1Query(
+      `DELETE FROM finance_income_goals
+       WHERE user_id = ? AND year = ? AND month = ? AND stream = ?`,
+      [userId, year, month, stream],
+    );
+  } else {
+    const now = Date.now();
+    await d1Query(
+      `INSERT INTO finance_income_goals
+        (id, user_id, year, month, stream, amount_cents, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, year, month, stream)
+       DO UPDATE SET amount_cents = excluded.amount_cents, updated_at = excluded.updated_at`,
+      [`goal_${randomUUID()}`, userId, year, month, stream, amountCents, now, now],
+    );
+  }
+  captureServerEvent("finance_income_goal_set", userId, { year, month, stream });
+}
+
+export async function loadFinanceScreen(
+  userId: string,
+  query: FinanceQuery,
+): Promise<FinanceScreen> {
+  if (!financeStorageConfigured()) {
+    return {
+      storageConfigured: false,
+      categories: [],
+      institutions: [],
+      budgets: [],
+      goals: [],
+      report: buildFinanceReport({
+        categories: [],
+        institutions: [],
+        transactions: [],
+        budgets: [],
+        goals: [],
+        query,
+      }),
+    };
+  }
+  await ensureFinanceDefaults(userId);
+  const year =
+    query.period.kind === "year" ? query.period.year : query.period.yearMonth.slice(0, 4);
+  const [categories, institutions, transactions, budgets, goals] = await Promise.all([
+    listCategories(userId),
+    listInstitutions(userId),
+    listTransactionsForYear(userId, year),
+    listBudgetsForYear(userId, year),
+    listGoalsForYear(userId, Number(year)),
+  ]);
+  return {
+    storageConfigured: true,
+    categories,
+    institutions,
+    budgets,
+    goals,
+    report: buildFinanceReport({
+      categories,
+      institutions,
+      transactions,
+      budgets,
+      goals,
+      query,
+    }),
+  };
+}

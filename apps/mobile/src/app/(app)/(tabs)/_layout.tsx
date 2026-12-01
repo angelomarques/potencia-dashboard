@@ -42,6 +42,15 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="financas"
+        options={{
+          title: "Finanças",
+          tabBarLabel: ({ focused }) => (
+            <TabLabel title="Finanças" focused={focused} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="youtube"
         options={{
           title: "YouTube",

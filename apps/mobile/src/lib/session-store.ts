@@ -1,8 +1,32 @@
 import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 import type { AuthState, SessionUser } from "./types";
 
 const COOKIE_KEY = "potencia.session.cookie";
 const USER_KEY = "potencia.session.user";
+
+function readItem(key: string): string | null {
+  if (Platform.OS === "web") {
+    return globalThis.localStorage?.getItem(key) ?? null;
+  }
+  return SecureStore.getItem(key);
+}
+
+function writeItem(key: string, value: string): void {
+  if (Platform.OS === "web") {
+    globalThis.localStorage?.setItem(key, value);
+    return;
+  }
+  void SecureStore.setItemAsync(key, value);
+}
+
+function deleteItem(key: string): void {
+  if (Platform.OS === "web") {
+    globalThis.localStorage?.removeItem(key);
+    return;
+  }
+  void SecureStore.deleteItemAsync(key);
+}
 
 function readJsonUser(raw: string | null): SessionUser | null {
   if (!raw) {
@@ -35,8 +59,8 @@ function readJsonUser(raw: string | null): SessionUser | null {
 
 export function readStoredAuth(): AuthState {
   try {
-    const cookieHeader = SecureStore.getItem(COOKIE_KEY);
-    const user = readJsonUser(SecureStore.getItem(USER_KEY));
+    const cookieHeader = readItem(COOKIE_KEY);
+    const user = readJsonUser(readItem(USER_KEY));
     if (!cookieHeader || !user) {
       return { status: "anonymous" };
     }
@@ -47,11 +71,11 @@ export function readStoredAuth(): AuthState {
 }
 
 export function persistAuth(user: SessionUser, cookieHeader: string): void {
-  void SecureStore.setItemAsync(COOKIE_KEY, cookieHeader);
-  void SecureStore.setItemAsync(USER_KEY, JSON.stringify(user));
+  writeItem(COOKIE_KEY, cookieHeader);
+  writeItem(USER_KEY, JSON.stringify(user));
 }
 
 export function clearPersistedAuth(): void {
-  void SecureStore.deleteItemAsync(COOKIE_KEY);
-  void SecureStore.deleteItemAsync(USER_KEY);
+  deleteItem(COOKIE_KEY);
+  deleteItem(USER_KEY);
 }

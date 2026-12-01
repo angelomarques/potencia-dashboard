@@ -89,6 +89,7 @@ async function request<T>(
     const response = await fetch(`${API_BASE_URL}${path}`, {
       ...rest,
       headers,
+      credentials: "include",
     });
     if (!response.ok) {
       return {
@@ -130,6 +131,7 @@ export async function signInWithEmail(
     response = await fetch(`${API_BASE_URL}/api/auth/sign-in/email`, {
       method: "POST",
       headers,
+      credentials: "include",
       body: JSON.stringify({ email, password }),
     });
   } catch (error: unknown) {
