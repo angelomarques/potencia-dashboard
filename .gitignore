@@ -25,6 +25,8 @@ apps/*/node_modules
 /coverage
 /playwright-report
 /test-results
+apps/mobile/test-results
+apps/mobile/playwright-report
 /blob-report
 /playwright/.cache
 

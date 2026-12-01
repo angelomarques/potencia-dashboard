@@ -8,7 +8,7 @@
     "scheme": "potencia",
     "userInterfaceStyle": "light",
     "splash": {
-      "image": "./assets/icon.png",
+      "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#2f7a45"
     },
@@ -35,7 +35,7 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#2f7a45",
-          "image": "./assets/icon.png"
+          "image": "./assets/splash-icon.png"
         }
       ]
     ],
