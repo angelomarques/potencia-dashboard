@@ -18,6 +18,10 @@ function readPngDimensions(filePath: string): { width: number; height: number } 
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
+function pngDataUrl(filePath: string): string {
+  return `data:image/png;base64,${readFileSync(filePath).toString("base64")}`;
+}
+
 test.describe("Potencia launcher icons", () => {
   test("icon.png is 1024×1024 official legacy slot", () => {
     const iconPath = join(assetsDir, "icon.png");
@@ -39,9 +43,9 @@ test.describe("Potencia launcher icons", () => {
   test("home-screen mock and PR evidence captures", async ({ page }) => {
     mkdirSync(evidenceDir, { recursive: true });
 
-    const iconUrl = `file://${join(assetsDir, "icon.png")}`;
-    const fgUrl = `file://${join(assetsDir, "android-icon-foreground.png")}`;
-    const bgUrl = `file://${join(assetsDir, "android-icon-background.png")}`;
+    const iconUrl = pngDataUrl(join(assetsDir, "icon.png"));
+    const fgUrl = pngDataUrl(join(assetsDir, "android-icon-foreground.png"));
+    const bgUrl = pngDataUrl(join(assetsDir, "android-icon-background.png"));
 
     await page.setContent(`
       <!DOCTYPE html>
