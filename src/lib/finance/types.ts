@@ -139,13 +139,28 @@ export type ScopeTotals = {
   netCents: number;
 };
 
+export type ScopeBalanceMap = {
+  personal: number;
+  company: number;
+};
+
+export type PriorYearBalance = {
+  estimated: ScopeBalanceMap;
+  realized: ScopeBalanceMap;
+};
+
 export type FinanceOverview = {
   incomeCents: number;
+  receivedIncomeCents: number;
   pendingIncomeCents: number;
   expenseCents: number;
   paidExpenseCents: number;
   pendingExpenseCents: number;
   netCents: number;
+  realizedNetCents: number;
+  priorBalanceCents: number;
+  overallBalanceCents: number;
+  realizedOverallBalanceCents: number;
   savingsRate: number;
   budgetCents: number;
   budgetUsed: number;
@@ -204,6 +219,7 @@ export type FinanceReport = {
   institutions: InstitutionActivityRow[];
   institutionTotal: InstitutionActivityRow & { unattributedCents: number };
   incomeGoals: IncomeGoalReport;
+  pendingBills: FinanceTransaction[];
   ledger: FinanceTransaction[];
 };
 

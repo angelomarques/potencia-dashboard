@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { addMonths, todayInSaoPaulo } from "./money";
+import { addMonths, CENTS_LIMIT, todayInSaoPaulo } from "./money";
 import {
   FINANCE_SCOPES,
   FinanceError,
@@ -210,6 +210,17 @@ export function parseGoalItems(input: unknown): {
     .safeParse(input);
   if (!parsed.success) throw new FinanceError(zodMessage(parsed.error), 400);
   return parsed.data;
+}
+
+export function parsePayAmount(input: unknown): number | undefined {
+  if (input === undefined) return undefined;
+  const parsed = z
+    .object({
+      amountCents: z.number().int().nonnegative().max(CENTS_LIMIT).optional(),
+    })
+    .safeParse(input);
+  if (!parsed.success) throw new FinanceError("Valor inválido", 400);
+  return parsed.data.amountCents;
 }
 
 export function parseFinanceQuery(input: {

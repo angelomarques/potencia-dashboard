@@ -1,4 +1,4 @@
-const CENTS_LIMIT = 1_000_000_000_000;
+export const CENTS_LIMIT = 1_000_000_000_000;
 
 export function formatBrl(cents: number): string {
   const negative = cents < 0;

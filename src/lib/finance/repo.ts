@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { d1Batch, d1Query } from "@/lib/db/d1-http";
 import { captureServerEvent } from "@/lib/posthog/capture";
-import { addMonths } from "./money";
+import { addMonths, CENTS_LIMIT } from "./money";
 import {
   STARTER_CATEGORIES,
   STARTER_INSTITUTIONS,
@@ -27,6 +27,7 @@ import {
   type FinanceQuery,
   type FinanceScreen,
   type FinanceTransaction,
+  type PriorYearBalance,
   type Recurrence,
   type RevenueStream,
   type TransactionDraft,
@@ -306,6 +307,44 @@ export async function listTransactionsForYear(
   return results.map(mapTransaction);
 }
 
+export async function getBalanceBeforeYear(
+  userId: string,
+  year: string,
+): Promise<PriorYearBalance> {
+  const { results } = await d1Query<{
+    scope: string;
+    estimated_cents: number;
+    realized_cents: number;
+  }>(
+    `SELECT scope,
+       COALESCE(SUM(CASE
+         WHEN type = 'income' THEN amount_cents
+         WHEN type = 'opening_balance' AND status = 'completed' THEN amount_cents
+         WHEN type = 'expense' THEN -amount_cents
+         ELSE 0
+       END), 0) AS estimated_cents,
+       COALESCE(SUM(CASE
+         WHEN status = 'completed' AND type IN ('income', 'opening_balance') THEN amount_cents
+         WHEN status = 'completed' AND type = 'expense' THEN -amount_cents
+         ELSE 0
+       END), 0) AS realized_cents
+     FROM finance_transactions
+     WHERE user_id = ? AND occurred_on < ?
+     GROUP BY scope`,
+    [userId, `${year}-01-01`],
+  );
+  const balance: PriorYearBalance = {
+    estimated: { personal: 0, company: 0 },
+    realized: { personal: 0, company: 0 },
+  };
+  for (const row of results) {
+    const scope = asEnum(row.scope, FINANCE_SCOPES, "Escopo");
+    balance.estimated[scope] = Number(row.estimated_cents);
+    balance.realized[scope] = Number(row.realized_cents);
+  }
+  return balance;
+}
+
 export async function getTransaction(
   userId: string,
   id: string,
@@ -426,15 +465,34 @@ export async function deleteTransaction(userId: string, id: string): Promise<voi
 export async function markTransactionPaid(
   userId: string,
   id: string,
+  actualAmountCents?: number,
 ): Promise<FinanceTransaction> {
+  if (actualAmountCents !== undefined) {
+    if (
+      typeof actualAmountCents !== "number" ||
+      !Number.isSafeInteger(actualAmountCents) ||
+      actualAmountCents < 0 ||
+      actualAmountCents > CENTS_LIMIT
+    ) {
+      throw new FinanceError("Valor inválido", 400);
+    }
+  }
   const existing = await getTransaction(userId, id);
   if (!existing) throw new FinanceError("Lançamento não encontrado", 404);
   if (existing.status === "completed") return existing;
-  await d1Query(
-    `UPDATE finance_transactions SET status = 'completed', updated_at = ?
-     WHERE id = ? AND user_id = ? AND status = 'pending'`,
-    [Date.now(), id, userId],
-  );
+  if (actualAmountCents !== undefined) {
+    await d1Query(
+      `UPDATE finance_transactions SET status = 'completed', amount_cents = ?, updated_at = ?
+       WHERE id = ? AND user_id = ? AND status = 'pending'`,
+      [actualAmountCents, Date.now(), id, userId],
+    );
+  } else {
+    await d1Query(
+      `UPDATE finance_transactions SET status = 'completed', updated_at = ?
+       WHERE id = ? AND user_id = ? AND status = 'pending'`,
+      [Date.now(), id, userId],
+    );
+  }
   const updated = await getTransaction(userId, id);
   if (!updated) throw new FinanceError("Lançamento não encontrado", 404);
   captureServerEvent("finance_transaction_paid", userId, { type: updated.type });
@@ -763,13 +821,15 @@ export async function loadFinanceScreen(
   await ensureFinanceDefaults(userId);
   const year =
     query.period.kind === "year" ? query.period.year : query.period.yearMonth.slice(0, 4);
-  const [categories, institutions, transactions, budgets, goals] = await Promise.all([
-    listCategories(userId),
-    listInstitutions(userId),
-    listTransactionsForYear(userId, year),
-    listBudgetsForYear(userId, year),
-    listGoalsForYear(userId, Number(year)),
-  ]);
+  const [categories, institutions, transactions, budgets, goals, priorYearBalance] =
+    await Promise.all([
+      listCategories(userId),
+      listInstitutions(userId),
+      listTransactionsForYear(userId, year),
+      listBudgetsForYear(userId, year),
+      listGoalsForYear(userId, Number(year)),
+      getBalanceBeforeYear(userId, year),
+    ]);
   return {
     storageConfigured: true,
     categories,
@@ -783,6 +843,7 @@ export async function loadFinanceScreen(
       budgets,
       goals,
       query,
+      priorYearBalance,
     }),
   };
 }
