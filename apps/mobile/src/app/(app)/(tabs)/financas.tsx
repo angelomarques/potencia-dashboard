@@ -390,33 +390,82 @@ export default function FinancasScreen() {
               loading={loading}
               onPress={() => void saveTransaction()}
             />
-            {screen?.report.ledger.map((tx) => (
-              <Card key={tx.id}>
-                <Text style={{ fontWeight: "700" }}>{tx.description}</Text>
-                <Subcopy>
-                  {tx.occurredOn.split("-").reverse().join("/")} · {TYPE_LABEL[tx.type]} · {tx.status === "pending" ? "Pending" : "Paid"}
-                  {tx.installmentIndex && tx.installmentCount ? ` · ${tx.installmentIndex}/${tx.installmentCount}` : ""}
-                  {tx.owedBackPending ? ` · owed back ${formatBrl(tx.owedBackCents)}` : ""}
-                </Subcopy>
-                <Text style={{ fontWeight: "700" }}>{formatBrl(tx.type === "expense" ? -tx.amountCents : tx.amountCents)}</Text>
-                <View style={{ flexDirection: "row", gap: space.sm, flexWrap: "wrap" }}>
-                  {tx.status === "pending" ? (
-                    <Button label="Mark paid" variant="ghost" onPress={() => void payFinanceTransaction(cookieHeader, tx.id).then(() => load())} />
-                  ) : null}
-                  <Button
-                    label="Edit"
-                    variant="ghost"
-                    onPress={() => {
-                      setEditing(tx.id);
-                      setDescription(tx.description);
-                      setAmount(centsToInput(tx.amountCents));
-                      setCategoryId(tx.categoryId ?? "");
-                    }}
-                  />
-                  <Button label="Delete" variant="danger" onPress={() => void deleteFinanceTransaction(cookieHeader, tx.id).then(() => load())} />
-                </View>
-              </Card>
-            ))}
+            {(() => {
+              const ledger = screen?.report.ledger ?? [];
+              const billIds = new Set(
+                ledger.filter((tx) => tx.entryKind === "bill").map((tx) => tx.id),
+              );
+              const childrenByParent = new Map<string, typeof ledger>();
+              const topLevel: typeof ledger = [];
+              for (const tx of ledger) {
+                if (tx.entryKind !== "bill" && tx.parentId && billIds.has(tx.parentId)) {
+                  const list = childrenByParent.get(tx.parentId) ?? [];
+                  list.push(tx);
+                  childrenByParent.set(tx.parentId, list);
+                } else {
+                  topLevel.push(tx);
+                }
+              }
+              return topLevel.map((tx) => {
+                const isBill = tx.entryKind === "bill";
+                const billSummary = isBill ? screen?.report.billSummaries?.[tx.id] : undefined;
+                const displayCents = billSummary ? billSummary.effectiveTotalCents : tx.amountCents;
+                const children = isBill ? childrenByParent.get(tx.id) ?? [] : [];
+                return (
+                  <Card key={tx.id}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <Text style={{ fontWeight: "700", color: colors.foreground }}>{tx.description}</Text>
+                      {isBill ? <Badge tone="muted">Bill</Badge> : null}
+                    </View>
+                    <Subcopy>
+                      {tx.occurredOn.split("-").reverse().join("/")} · {TYPE_LABEL[tx.type]} · {tx.status === "pending" ? "Pending" : "Paid"}
+                      {tx.installmentIndex && tx.installmentCount ? ` · ${tx.installmentIndex}/${tx.installmentCount}` : ""}
+                      {tx.recurrence === "yearly" ? " · yearly" : tx.recurrence === "monthly" ? " · monthly" : ""}
+                      {isBill && billSummary && billSummary.childCount > 0
+                        ? ` · ${billSummary.childCount} ${billSummary.childCount === 1 ? "item" : "items"}`
+                        : ""}
+                      {tx.owedBackPending ? ` · owed back ${formatBrl(tx.owedBackCents)}` : ""}
+                    </Subcopy>
+                    <Text style={{ fontWeight: "700", color: colors.foreground }}>
+                      {formatBrl(tx.type === "expense" ? -displayCents : displayCents)}
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: space.sm, flexWrap: "wrap" }}>
+                      {tx.status === "pending" && !tx.parentId ? (
+                        <Button label="Mark paid" variant="ghost" onPress={() => void payFinanceTransaction(cookieHeader, tx.id).then(() => load())} />
+                      ) : null}
+                      <Button
+                        label="Edit"
+                        variant="ghost"
+                        onPress={() => {
+                          setEditing(tx.id);
+                          setDescription(tx.description);
+                          setAmount(centsToInput(tx.amountCents));
+                          setCategoryId(tx.categoryId ?? "");
+                        }}
+                      />
+                      <Button label="Delete" variant="danger" onPress={() => void deleteFinanceTransaction(cookieHeader, tx.id).then(() => load())} />
+                    </View>
+                    {children.length > 0 ? (
+                      <View style={{ marginTop: space.sm, paddingLeft: space.sm, borderLeftWidth: 2, borderLeftColor: colors.border, gap: space.xs }}>
+                        {children.map((child) => (
+                          <View key={child.id} style={{ gap: 2 }}>
+                            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>
+                              <Text style={{ fontWeight: "600", flex: 1, color: colors.foreground }}>{child.description}</Text>
+                              <Text style={{ fontWeight: "600", color: colors.foreground }}>{formatBrl(-child.amountCents)}</Text>
+                            </View>
+                            <Subcopy>
+                              {child.scope === "company" ? "Company" : "Personal"}
+                              {child.installmentIndex && child.installmentCount ? ` · ${child.installmentIndex}/${child.installmentCount}` : ""}
+                              {child.recurrence === "yearly" ? " · yearly" : ""}
+                            </Subcopy>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                  </Card>
+                );
+              });
+            })()}
             {screen && screen.report.ledger.length === 0 ? <Subcopy>No transactions in this month.</Subcopy> : null}
           </View>
         ) : null}
