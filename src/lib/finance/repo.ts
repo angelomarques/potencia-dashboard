@@ -12,6 +12,7 @@ import {
 import { draftFromTransaction } from "./parse";
 import { buildFinanceReport } from "./summary";
 import {
+  ENTRY_KINDS,
   FINANCE_SCOPES,
   FinanceError,
   PAYMENT_METHODS,
@@ -52,6 +53,8 @@ type TxRow = {
   scope: string;
   revenue_stream: string | null;
   transfer_direction: string | null;
+  entry_kind: string;
+  parent_id: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -102,6 +105,8 @@ function mapTransaction(row: TxRow): FinanceTransaction {
       row.transfer_direction == null
         ? null
         : asEnum(row.transfer_direction, TRANSFER_DIRECTIONS, "Direção"),
+    entryKind: asEnum(row.entry_kind, ENTRY_KINDS, "Tipo de registro"),
+    parentId: row.parent_id,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
@@ -111,7 +116,7 @@ const TX_COLUMNS = `
   id, occurred_on, description, category_id, type, amount_cents, institution_id,
   payment_method, status, notes, installment_index, installment_count, recurrence,
   recurrence_end_on, owed_back_cents, owed_back_pending, scope, revenue_stream,
-  transfer_direction, created_at, updated_at
+  transfer_direction, entry_kind, parent_id, created_at, updated_at
 `;
 
 async function countForUser(table: string, userId: string): Promise<number> {
@@ -220,7 +225,11 @@ async function assertOwned(
   if (!results[0]) throw new FinanceError(missing, 400);
 }
 
-async function assertDraftRefs(userId: string, draft: TransactionDraft): Promise<void> {
+async function assertDraftRefs(
+  userId: string,
+  draft: TransactionDraft,
+  existingId?: string,
+): Promise<{ status: FinanceTransaction["status"] } | null> {
   await assertOwned(
     "finance_categories",
     userId,
@@ -233,6 +242,20 @@ async function assertDraftRefs(userId: string, draft: TransactionDraft): Promise
     draft.institutionId,
     "Instituição não encontrada",
   );
+  if (!draft.parentId) return null;
+  if (existingId && draft.parentId === existingId) {
+    throw new FinanceError("Um lançamento não pode pertencer a si mesmo", 400);
+  }
+  const { results } = await d1Query<{ entry_kind: string; status: string }>(
+    `SELECT entry_kind, status FROM finance_transactions WHERE id = ? AND user_id = ?`,
+    [draft.parentId, userId],
+  );
+  const parent = results[0];
+  if (!parent) throw new FinanceError("Fatura pai não encontrada", 400);
+  if (parent.entry_kind !== "bill") {
+    throw new FinanceError("O lançamento pai precisa ser uma fatura", 400);
+  }
+  return { status: asEnum(parent.status, TX_STATUSES, "Status") };
 }
 
 function draftsForWrite(draft: TransactionDraft): TransactionDraft[] {
@@ -263,8 +286,9 @@ async function insertDraft(
       id, user_id, occurred_on, description, category_id, type, amount_cents,
       institution_id, payment_method, status, notes, installment_index,
       installment_count, recurrence, recurrence_end_on, owed_back_cents,
-      owed_back_pending, scope, revenue_stream, transfer_direction, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      owed_back_pending, scope, revenue_stream, transfer_direction,
+      entry_kind, parent_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       userId,
@@ -286,6 +310,8 @@ async function insertDraft(
       draft.scope,
       draft.revenueStream,
       draft.transferDirection,
+      draft.entryKind,
+      draft.parentId,
       now,
       now,
     ],
@@ -297,11 +323,20 @@ export async function listTransactionsForYear(
   userId: string,
   year: string,
 ): Promise<FinanceTransaction[]> {
+  const start = `${year}-01-01`;
+  const end = `${year}-12-31`;
   const { results } = await d1Query<TxRow>(
     `SELECT ${TX_COLUMNS} FROM finance_transactions
-     WHERE user_id = ? AND occurred_on >= ? AND occurred_on <= ?
+     WHERE user_id = ?
+       AND (
+         (parent_id IS NULL AND occurred_on >= ? AND occurred_on <= ?)
+         OR parent_id IN (
+           SELECT id FROM finance_transactions
+           WHERE user_id = ? AND entry_kind = 'bill' AND occurred_on >= ? AND occurred_on <= ?
+         )
+       )
      ORDER BY occurred_on DESC, created_at DESC`,
-    [userId, `${year}-01-01`, `${year}-12-31`],
+    [userId, start, end, userId, start, end],
   );
   return results.map(mapTransaction);
 }
@@ -321,10 +356,11 @@ export async function createTransactions(
   userId: string,
   draft: TransactionDraft,
 ): Promise<FinanceTransaction[]> {
-  await assertDraftRefs(userId, draft);
+  const parent = await assertDraftRefs(userId, draft);
+  const effectiveDraft = parent ? { ...draft, status: parent.status } : draft;
   const now = Date.now();
   const ids: string[] = [];
-  for (const row of draftsForWrite(draft)) {
+  for (const row of draftsForWrite(effectiveDraft)) {
     ids.push(await insertDraft(userId, row, now));
   }
   const created: FinanceTransaction[] = [];
@@ -333,8 +369,8 @@ export async function createTransactions(
     if (tx) created.push(tx);
   }
   captureServerEvent("finance_transaction_created", userId, {
-    type: draft.type,
-    scope: draft.scope,
+    type: effectiveDraft.type,
+    scope: effectiveDraft.scope,
     count: created.length,
   });
   return created;
@@ -347,40 +383,64 @@ export async function updateTransaction(
 ): Promise<FinanceTransaction> {
   const existing = await getTransaction(userId, id);
   if (!existing) throw new FinanceError("Lançamento não encontrado", 404);
-  await assertDraftRefs(userId, draft);
+  const parent = await assertDraftRefs(userId, draft, id);
+  if (existing.entryKind === "bill" && draft.entryKind === "transaction") {
+    const { results } = await d1Query<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM finance_transactions WHERE parent_id = ? AND user_id = ?`,
+      [id, userId],
+    );
+    if (Number(results[0]?.n ?? 0) > 0) {
+      throw new FinanceError("A fatura ainda possui itens vinculados", 409);
+    }
+  }
+  const nextDraft = parent ? { ...draft, status: parent.status } : draft;
   const now = Date.now();
-  await d1Query(
-    `UPDATE finance_transactions SET
+  const updateStmt = {
+    sql: `UPDATE finance_transactions SET
       occurred_on = ?, description = ?, category_id = ?, type = ?, amount_cents = ?,
       institution_id = ?, payment_method = ?, status = ?, notes = ?,
       installment_index = ?, installment_count = ?, recurrence = ?, recurrence_end_on = ?,
       owed_back_cents = ?, owed_back_pending = ?, scope = ?, revenue_stream = ?,
-      transfer_direction = ?, updated_at = ?
+      transfer_direction = ?, entry_kind = ?, parent_id = ?, updated_at = ?
      WHERE id = ? AND user_id = ?`,
-    [
-      draft.occurredOn,
-      draft.description,
-      draft.categoryId,
-      draft.type,
-      draft.amountCents,
-      draft.institutionId,
-      draft.paymentMethod,
-      draft.status,
-      draft.notes,
-      draft.installmentIndex,
-      draft.installmentCount,
-      draft.recurrence,
-      draft.recurrenceEndOn,
-      draft.owedBackCents,
-      draft.owedBackPending ? 1 : 0,
-      draft.scope,
-      draft.revenueStream,
-      draft.transferDirection,
+    params: [
+      nextDraft.occurredOn,
+      nextDraft.description,
+      nextDraft.categoryId,
+      nextDraft.type,
+      nextDraft.amountCents,
+      nextDraft.institutionId,
+      nextDraft.paymentMethod,
+      nextDraft.status,
+      nextDraft.notes,
+      nextDraft.installmentIndex,
+      nextDraft.installmentCount,
+      nextDraft.recurrence,
+      nextDraft.recurrenceEndOn,
+      nextDraft.owedBackCents,
+      nextDraft.owedBackPending ? 1 : 0,
+      nextDraft.scope,
+      nextDraft.revenueStream,
+      nextDraft.transferDirection,
+      nextDraft.entryKind,
+      nextDraft.parentId,
       now,
       id,
       userId,
     ],
-  );
+  };
+  if (nextDraft.entryKind === "bill") {
+    await d1Batch([
+      updateStmt,
+      {
+        sql: `UPDATE finance_transactions SET status = ?, updated_at = ?
+              WHERE parent_id = ? AND user_id = ? AND status <> ?`,
+        params: [nextDraft.status, now, id, userId, nextDraft.status],
+      },
+    ]);
+  } else {
+    await d1Query(updateStmt.sql, updateStmt.params);
+  }
   const updated = await getTransaction(userId, id);
   if (!updated) throw new FinanceError("Lançamento não encontrado", 404);
   captureServerEvent("finance_transaction_updated", userId, {
@@ -410,6 +470,8 @@ export function draftOf(tx: FinanceTransaction): TransactionDraft {
     scope: tx.scope,
     revenueStream: tx.revenueStream,
     transferDirection: tx.transferDirection,
+    entryKind: tx.entryKind,
+    parentId: tx.parentId,
   });
 }
 
@@ -429,12 +491,34 @@ export async function markTransactionPaid(
 ): Promise<FinanceTransaction> {
   const existing = await getTransaction(userId, id);
   if (!existing) throw new FinanceError("Lançamento não encontrado", 404);
-  if (existing.status === "completed") return existing;
-  await d1Query(
-    `UPDATE finance_transactions SET status = 'completed', updated_at = ?
-     WHERE id = ? AND user_id = ? AND status = 'pending'`,
-    [Date.now(), id, userId],
-  );
+  if (existing.parentId != null) {
+    throw new FinanceError(
+      "Este lançamento faz parte de uma fatura. Marque a fatura como paga.",
+      400,
+    );
+  }
+  const now = Date.now();
+  if (existing.entryKind === "bill") {
+    await d1Batch([
+      {
+        sql: `UPDATE finance_transactions SET status = 'completed', updated_at = ?
+              WHERE id = ? AND user_id = ? AND status = 'pending'`,
+        params: [now, id, userId],
+      },
+      {
+        sql: `UPDATE finance_transactions SET status = 'completed', updated_at = ?
+              WHERE parent_id = ? AND user_id = ? AND status = 'pending'`,
+        params: [now, id, userId],
+      },
+    ]);
+  } else {
+    if (existing.status === "completed") return existing;
+    await d1Query(
+      `UPDATE finance_transactions SET status = 'completed', updated_at = ?
+       WHERE id = ? AND user_id = ? AND status = 'pending'`,
+      [now, id, userId],
+    );
+  }
   const updated = await getTransaction(userId, id);
   if (!updated) throw new FinanceError("Lançamento não encontrado", 404);
   captureServerEvent("finance_transaction_paid", userId, { type: updated.type });

@@ -25,7 +25,10 @@ export type FinanceScope = (typeof FINANCE_SCOPES)[number];
 export const REVENUE_STREAMS = ["salary", "freelance", "investments"] as const;
 export type RevenueStream = (typeof REVENUE_STREAMS)[number];
 
-export const RECURRENCES = ["none", "monthly"] as const;
+export const ENTRY_KINDS = ["transaction", "bill"] as const;
+export type EntryKind = (typeof ENTRY_KINDS)[number];
+
+export const RECURRENCES = ["none", "monthly", "yearly"] as const;
 export type Recurrence = (typeof RECURRENCES)[number];
 
 export const TRANSFER_DIRECTIONS = ["in", "out"] as const;
@@ -82,6 +85,8 @@ export type FinanceTransaction = {
   scope: FinanceScope;
   revenueStream: RevenueStream | null;
   transferDirection: TransferDirection | null;
+  entryKind: EntryKind;
+  parentId: string | null;
   createdAt: number;
   updatedAt: number;
 };
@@ -130,6 +135,8 @@ export type TransactionDraft = {
   scope: FinanceScope;
   revenueStream: RevenueStream | null;
   transferDirection: TransferDirection | null;
+  entryKind: EntryKind;
+  parentId: string | null;
   expandInstallments: boolean;
 };
 
@@ -195,6 +202,14 @@ export type IncomeGoalReport = {
   annual: IncomeMonthRow;
 };
 
+export type BillSummary = {
+  billId: string;
+  childrenTotalCents: number;
+  effectiveTotalCents: number;
+  unitemizedCents: number;
+  childCount: number;
+};
+
 export type FinanceReport = {
   query: FinanceQuery;
   overview: FinanceOverview;
@@ -204,6 +219,7 @@ export type FinanceReport = {
   institutions: InstitutionActivityRow[];
   institutionTotal: InstitutionActivityRow & { unattributedCents: number };
   incomeGoals: IncomeGoalReport;
+  billSummaries: Record<string, BillSummary>;
   ledger: FinanceTransaction[];
 };
 

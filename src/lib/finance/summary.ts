@@ -1,5 +1,6 @@
 import { monthKey } from "./money";
 import type {
+  BillSummary,
   CategoryRow,
   FinanceBudget,
   FinanceCategory,
@@ -235,16 +236,84 @@ function buildIncomeGoals(
   return { year, months, annual };
 }
 
+type ResolvedEntries = {
+  accountingLines: FinanceTransaction[];
+  billSummariesById: Map<string, BillSummary>;
+  billsById: Map<string, FinanceTransaction>;
+  childrenByBillId: Map<string, FinanceTransaction[]>;
+};
+
+function resolveEffectiveEntries(transactions: FinanceTransaction[]): ResolvedEntries {
+  const billsById = new Map<string, FinanceTransaction>();
+  for (const tx of transactions) {
+    if (tx.entryKind === "bill") billsById.set(tx.id, tx);
+  }
+
+  const childrenByBillId = new Map<string, FinanceTransaction[]>();
+  const accountingLines: FinanceTransaction[] = [];
+
+  for (const tx of transactions) {
+    if (tx.entryKind === "bill") continue;
+    const parent = tx.parentId ? billsById.get(tx.parentId) : undefined;
+    if (parent) {
+      const siblings = childrenByBillId.get(parent.id) ?? [];
+      siblings.push(tx);
+      childrenByBillId.set(parent.id, siblings);
+      accountingLines.push({
+        ...tx,
+        status: parent.status,
+        occurredOn: parent.occurredOn,
+        institutionId: tx.institutionId ?? parent.institutionId,
+      });
+      continue;
+    }
+    accountingLines.push(tx);
+  }
+
+  const billSummariesById = new Map<string, BillSummary>();
+  for (const bill of billsById.values()) {
+    const children = childrenByBillId.get(bill.id) ?? [];
+    const childrenTotalCents = children.reduce((sum, child) => sum + child.amountCents, 0);
+    const unitemizedCents = Math.max(0, bill.amountCents - childrenTotalCents);
+    const effectiveTotalCents = Math.max(bill.amountCents, childrenTotalCents);
+    billSummariesById.set(bill.id, {
+      billId: bill.id,
+      childrenTotalCents,
+      effectiveTotalCents,
+      unitemizedCents,
+      childCount: children.length,
+    });
+    if (unitemizedCents > 0) {
+      accountingLines.push({
+        ...bill,
+        amountCents: unitemizedCents,
+      });
+    }
+  }
+
+  return { accountingLines, billSummariesById, billsById, childrenByBillId };
+}
+
+function effectiveOccurredOn(
+  tx: FinanceTransaction,
+  billsById: Map<string, FinanceTransaction>,
+): string {
+  const parent = tx.parentId ? billsById.get(tx.parentId) : undefined;
+  return parent ? parent.occurredOn : tx.occurredOn;
+}
+
 export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
   const { query } = input;
   const year = reportYear(query);
-  const yearTxs = input.transactions.filter(
+  const { accountingLines, billSummariesById, billsById, childrenByBillId } =
+    resolveEffectiveEntries(input.transactions);
+  const yearTxs = accountingLines.filter(
     (tx) => tx.occurredOn.startsWith(String(year)) && scopeOk(tx.scope, query),
   );
-  const periodTxs = input.transactions.filter(
+  const periodTxs = accountingLines.filter(
     (tx) => inPeriod(tx.occurredOn, query) && scopeOk(tx.scope, query),
   );
-  const periodAllScopes = input.transactions.filter((tx) => inPeriod(tx.occurredOn, query));
+  const periodAllScopes = accountingLines.filter((tx) => inPeriod(tx.occurredOn, query));
 
   const overview: FinanceOverview = {
     incomeCents: 0,
@@ -409,10 +478,32 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
   scopeBreakdown.company.netCents =
     scopeBreakdown.company.incomeCents - scopeBreakdown.company.expenseCents;
 
-  const ledger = [...periodTxs].sort((a, b) => {
-    if (a.occurredOn !== b.occurredOn) return a.occurredOn < b.occurredOn ? 1 : -1;
-    return b.createdAt - a.createdAt;
-  });
+  const ledger = input.transactions
+    .filter((tx) => {
+      if (tx.entryKind === "bill") {
+        const billMatches = inPeriod(tx.occurredOn, query) && scopeOk(tx.scope, query);
+        const childMatches = (childrenByBillId.get(tx.id) ?? []).some(
+          (child) => inPeriod(tx.occurredOn, query) && scopeOk(child.scope, query),
+        );
+        return billMatches || childMatches;
+      }
+      return (
+        inPeriod(effectiveOccurredOn(tx, billsById), query) && scopeOk(tx.scope, query)
+      );
+    })
+    .sort((a, b) => {
+      const dateA = effectiveOccurredOn(a, billsById);
+      const dateB = effectiveOccurredOn(b, billsById);
+      if (dateA !== dateB) return dateA < dateB ? 1 : -1;
+      return b.createdAt - a.createdAt;
+    });
+
+  const billSummaries: Record<string, BillSummary> = {};
+  for (const tx of ledger) {
+    if (tx.entryKind !== "bill") continue;
+    const summary = billSummariesById.get(tx.id);
+    if (summary) billSummaries[tx.id] = summary;
+  }
 
   return {
     query,
@@ -423,6 +514,7 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
     institutions: institutionRows,
     institutionTotal,
     incomeGoals: buildIncomeGoals(yearTxs, input.goals, year, query.asOf),
+    billSummaries,
     ledger,
   };
 }

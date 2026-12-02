@@ -1,13 +1,26 @@
 import type {
+  EntryKind,
   FinanceScope,
   GoalStatus,
   LineHealth,
   PaymentMethod,
+  Recurrence,
   RevenueStream,
   TotalHealth,
   TxStatus,
   TxType,
 } from "./types";
+
+export const ENTRY_KIND_LABEL: Record<EntryKind, string> = {
+  transaction: "Lançamento",
+  bill: "Fatura / conta",
+};
+
+export const RECURRENCE_LABEL: Record<Recurrence, string> = {
+  none: "Sem recorrência",
+  monthly: "Mensal",
+  yearly: "Anual",
+};
 
 export const TX_TYPE_LABEL: Record<TxType, string> = {
   income: "Receita",

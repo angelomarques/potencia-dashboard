@@ -35,6 +35,7 @@ import {
   upsertIncomeGoal,
 } from "@/lib/finance/repo";
 import {
+  ENTRY_KINDS,
   FINANCE_SCOPES,
   PAYMENT_METHODS,
   RECURRENCES,
@@ -87,6 +88,7 @@ function presentReport(report: FinanceReport) {
     institutions: report.institutions,
     institutionTotal: report.institutionTotal,
     incomeGoals: report.incomeGoals,
+    billSummaries: report.billSummaries,
     ledger: report.ledger.map(presentTransaction),
   };
 }
@@ -122,7 +124,10 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
           userId,
           parseFinanceQuery({ month, year, scope }),
         );
-        return ok({ transactions: screen.report.ledger.map(presentTransaction) });
+        return ok({
+          transactions: screen.report.ledger.map(presentTransaction),
+          billSummaries: screen.report.billSummaries,
+        });
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
       }
@@ -153,6 +158,8 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
         scope: z.enum(FINANCE_SCOPES).optional(),
         revenueStream: z.enum(REVENUE_STREAMS).nullable().optional(),
         transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
+        entryKind: z.enum(ENTRY_KINDS).optional().describe("transaction (default) or bill"),
+        parentId: z.string().nullable().optional().describe("Parent bill id for itemized bill items"),
         expandInstallments: z.boolean().optional(),
       },
     },
@@ -190,6 +197,8 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
         scope: z.enum(FINANCE_SCOPES).optional(),
         revenueStream: z.enum(REVENUE_STREAMS).nullable().optional(),
         transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
+        entryKind: z.enum(ENTRY_KINDS).optional(),
+        parentId: z.string().nullable().optional(),
       },
     },
     async ({ id, ...patch }) => {

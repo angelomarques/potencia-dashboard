@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { formatBrl, formatPercent, parseBrlToCents } from "../money";
+import { parseTransactionDraft } from "../parse";
 import { buildFinanceReport } from "../summary";
-import type {
-  FinanceBudget,
-  FinanceCategory,
-  FinanceIncomeGoal,
-  FinanceInstitution,
-  FinanceTransaction,
+import {
+  FinanceError,
+  type FinanceBudget,
+  type FinanceCategory,
+  type FinanceIncomeGoal,
+  type FinanceInstitution,
+  type FinanceTransaction,
 } from "../types";
 
 function category(id: string, name: string, sortOrder: number): FinanceCategory {
@@ -35,6 +37,8 @@ function tx(partial: Partial<FinanceTransaction> & Pick<FinanceTransaction, "id"
     scope: "personal",
     revenueStream: partial.type === "income" ? "salary" : null,
     transferDirection: partial.type === "transfer" ? "out" : null,
+    entryKind: "transaction",
+    parentId: null,
     createdAt: 1,
     updatedAt: 1,
     ...partial,
@@ -264,5 +268,256 @@ describe("finance report", () => {
     expect(company.ledger).toHaveLength(1);
     expect(company.scopeBreakdown.personal.expenseCents).toBe(430_000);
     expect(company.scopeBreakdown.company.expenseCents).toBe(10_000);
+  });
+});
+
+describe("bill hierarchy and yearly recurrence", () => {
+  it("handles a consolidated bill with zero children", () => {
+    const bbBill = tx({
+      id: "bill_bb",
+      entryKind: "bill",
+      type: "expense",
+      amountCents: 250_000,
+      categoryId: null,
+      institutionId: "bb",
+      paymentMethod: "credit_card",
+      status: "pending",
+      description: "Fatura Banco do Brasil",
+    });
+    const report = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: [bbBill],
+      budgets: [],
+      goals: [],
+      query,
+    });
+    expect(report.overview.expenseCents).toBe(250_000);
+    expect(report.overview.pendingExpenseCents).toBe(250_000);
+    expect(report.billSummaries.bill_bb).toEqual({
+      billId: "bill_bb",
+      childrenTotalCents: 0,
+      effectiveTotalCents: 250_000,
+      unitemizedCents: 250_000,
+      childCount: 0,
+    });
+    const uncategorized = report.categoryRows.find((r) => r.categoryId === null);
+    expect(uncategorized?.actualCents).toBe(250_000);
+    const bb = report.institutions.find((r) => r.institutionId === "bb");
+    expect(bb?.pendingCents).toBe(250_000);
+  });
+
+  it("avoids double-counting a bill with mixed-scope children and supports scope filtering", () => {
+    const santanderBill = tx({
+      id: "bill_santander",
+      entryKind: "bill",
+      type: "expense",
+      amountCents: 300_000,
+      categoryId: null,
+      institutionId: "santander",
+      paymentMethod: "credit_card",
+      status: "pending",
+      scope: "personal",
+      occurredOn: "2026-03-10",
+    });
+    const zoho = tx({
+      id: "zoho_yearly",
+      type: "expense",
+      amountCents: 100_000,
+      categoryId: "potencia",
+      institutionId: null,
+      paymentMethod: "credit_card",
+      status: "pending",
+      scope: "company",
+      recurrence: "yearly",
+      parentId: "bill_santander",
+      occurredOn: "2026-02-26",
+    });
+    const novaLoan = tx({
+      id: "nova_1",
+      type: "expense",
+      amountCents: 200_000,
+      categoryId: "housing",
+      institutionId: "santander",
+      paymentMethod: "credit_card",
+      status: "pending",
+      scope: "personal",
+      installmentIndex: 1,
+      installmentCount: 3,
+      parentId: "bill_santander",
+      occurredOn: "2026-03-01",
+    });
+
+    const all = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: [santanderBill, zoho, novaLoan],
+      budgets: [],
+      goals: [],
+      query,
+    });
+    expect(all.overview.expenseCents).toBe(300_000);
+    expect(all.scopeBreakdown.company.expenseCents).toBe(100_000);
+    expect(all.scopeBreakdown.personal.expenseCents).toBe(200_000);
+    expect(all.billSummaries.bill_santander).toEqual({
+      billId: "bill_santander",
+      childrenTotalCents: 300_000,
+      effectiveTotalCents: 300_000,
+      unitemizedCents: 0,
+      childCount: 2,
+    });
+    expect(all.categoryRows.find((r) => r.categoryId === null)).toBeUndefined();
+    expect(all.categoryRows.find((r) => r.categoryId === "potencia")?.actualCents).toBe(100_000);
+    expect(all.categoryRows.find((r) => r.categoryId === "housing")?.actualCents).toBe(200_000);
+    expect(all.institutions.find((r) => r.institutionId === "santander")?.pendingCents).toBe(
+      300_000,
+    );
+
+    const companyOnly = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: [santanderBill, zoho, novaLoan],
+      budgets: [],
+      goals: [],
+      query: { ...query, scope: "company" },
+    });
+    expect(companyOnly.overview.expenseCents).toBe(100_000);
+    expect(companyOnly.ledger.map((r) => r.id).sort()).toEqual(["bill_santander", "zoho_yearly"]);
+    expect(companyOnly.billSummaries.bill_santander.unitemizedCents).toBe(0);
+
+    const february = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: [santanderBill, zoho, novaLoan],
+      budgets: [],
+      goals: [],
+      query: { period: { kind: "month", yearMonth: "2026-02" }, scope: "all", asOf: "2026-02-28" },
+    });
+    expect(february.overview.expenseCents).toBe(0);
+    expect(february.ledger).toHaveLength(0);
+  });
+
+  it("attributes only the unitemized remainder of a partially itemized bill", () => {
+    const bill = tx({
+      id: "bill_partial",
+      entryKind: "bill",
+      type: "expense",
+      amountCents: 450_000,
+      categoryId: null,
+      institutionId: "santander",
+      paymentMethod: "credit_card",
+      status: "completed",
+      scope: "personal",
+    });
+    const zoho = tx({
+      id: "zoho_child",
+      type: "expense",
+      amountCents: 100_000,
+      categoryId: "potencia",
+      institutionId: "santander",
+      paymentMethod: "credit_card",
+      status: "pending",
+      scope: "company",
+      parentId: "bill_partial",
+    });
+
+    const all = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: [bill, zoho],
+      budgets: [],
+      goals: [],
+      query,
+    });
+    expect(all.overview.expenseCents).toBe(450_000);
+    expect(all.overview.paidExpenseCents).toBe(450_000);
+    expect(all.overview.pendingExpenseCents).toBe(0);
+    expect(all.scopeBreakdown.company.expenseCents).toBe(100_000);
+    expect(all.scopeBreakdown.personal.expenseCents).toBe(350_000);
+    expect(all.billSummaries.bill_partial).toEqual({
+      billId: "bill_partial",
+      childrenTotalCents: 100_000,
+      effectiveTotalCents: 450_000,
+      unitemizedCents: 350_000,
+      childCount: 1,
+    });
+
+    const companyOnly = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: [bill, zoho],
+      budgets: [],
+      goals: [],
+      query: { ...query, scope: "company" },
+    });
+    expect(companyOnly.overview.expenseCents).toBe(100_000);
+    expect(companyOnly.billSummaries.bill_partial.unitemizedCents).toBe(350_000);
+  });
+
+  it("validates bill hierarchy and yearly recurrence in parseTransactionDraft", () => {
+    const validBill = parseTransactionDraft({
+      occurredOn: "2026-03-10",
+      description: "Fatura Santander",
+      type: "expense",
+      entryKind: "bill",
+      amountCents: 0,
+      paymentMethod: "credit_card",
+      status: "pending",
+    });
+    expect(validBill.entryKind).toBe("bill");
+    expect(validBill.categoryId).toBeNull();
+    expect(validBill.parentId).toBeNull();
+
+    const validYearly = parseTransactionDraft({
+      occurredOn: "2026-03-10",
+      description: "Zoho Mail",
+      categoryId: "potencia",
+      type: "expense",
+      amountCents: 100_000,
+      paymentMethod: "credit_card",
+      status: "pending",
+      recurrence: "yearly",
+      parentId: "bill_santander",
+    });
+    expect(validYearly.recurrence).toBe("yearly");
+    expect(validYearly.parentId).toBe("bill_santander");
+
+    expect(() =>
+      parseTransactionDraft({
+        occurredOn: "2026-03-10",
+        description: "Receita fatura",
+        type: "income",
+        revenueStream: "salary",
+        entryKind: "bill",
+        amountCents: 1000,
+        paymentMethod: "pix",
+        status: "completed",
+      }),
+    ).toThrow(FinanceError);
+
+    expect(() =>
+      parseTransactionDraft({
+        occurredOn: "2026-03-10",
+        description: "Subfatura",
+        type: "expense",
+        entryKind: "bill",
+        parentId: "bill_1",
+        amountCents: 1000,
+        paymentMethod: "credit_card",
+        status: "pending",
+      }),
+    ).toThrow(FinanceError);
+
+    expect(() =>
+      parseTransactionDraft({
+        occurredOn: "2026-03-10",
+        description: "Sem categoria",
+        type: "expense",
+        entryKind: "transaction",
+        amountCents: 1000,
+        paymentMethod: "pix",
+        status: "pending",
+      }),
+    ).toThrow(FinanceError);
   });
 });
