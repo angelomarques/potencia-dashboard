@@ -1,0 +1,42 @@
+{
+  "app": "potencia-dashboard",
+  "feature": "auth-gate",
+  "baseUrl": "http://127.0.0.1:43216",
+  "runId": "downloads-mcp-202612021822",
+  "timestamp": "2026-12-02T21:22:44.487Z",
+  "checks": [
+    {
+      "name": "redirect /projects",
+      "ok": true,
+      "detail": "landed at http://127.0.0.1:43216/sign-in?callbackUrl=%2Fprojects"
+    },
+    {
+      "name": "redirect /youtube",
+      "ok": true,
+      "detail": "landed at http://127.0.0.1:43216/sign-in?callbackUrl=%2Fyoutube"
+    },
+    {
+      "name": "redirect /help-center",
+      "ok": true,
+      "detail": "landed at http://127.0.0.1:43216/sign-in"
+    },
+    {
+      "name": "redirect /financas",
+      "ok": true,
+      "detail": "landed at http://127.0.0.1:43216/sign-in?callbackUrl=%2Ffinancas"
+    },
+    {
+      "name": "api /api/projects 401",
+      "ok": true,
+      "detail": "status=401"
+    },
+    {
+      "name": "sign-in form accepts input",
+      "ok": true,
+      "detail": "email=verify@potencia.local"
+    }
+  ],
+  "consoleErrors": [],
+  "pageErrors": [],
+  "passed": true
+}

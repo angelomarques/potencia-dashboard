@@ -1,0 +1,119 @@
+{
+  "at": "2026-12-02T21:22:22.190Z",
+  "base": "http://localhost:43215",
+  "bucket": "potencia-downloads",
+  "proveSlug": "prove-68aeeb25",
+  "allPass": true,
+  "results": [
+    {
+      "name": "baseline: legacy APK object present in R2 bucket",
+      "ok": true,
+      "detail": "size=32176031 etag=4c156faa1f6aba32cca0cdabf58aaa53"
+    },
+    {
+      "name": "auth: minted kbn_ tokens for admin and non-admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "auth: no token -> 401",
+      "ok": true,
+      "detail": "status=401"
+    },
+    {
+      "name": "auth: non-admin user -> 403",
+      "ok": true,
+      "detail": "status=403"
+    },
+    {
+      "name": "mcp: initialize succeeds",
+      "ok": true,
+      "detail": "potencia-downloads"
+    },
+    {
+      "name": "mcp: tools/list has all 7 tools",
+      "ok": true,
+      "detail": "create_download, create_upload_url, delete_download, get_download, list_downloads, update_download, upload_file_base64"
+    },
+    {
+      "name": "create_upload_url returns key + signed URL + headers",
+      "ok": true,
+      "detail": "downloads/prove-68aeeb25/1.0.0/prove-v1.zip"
+    },
+    {
+      "name": "presigned PUT of v1 file succeeds (200)",
+      "ok": true,
+      "detail": "HTTP 200"
+    },
+    {
+      "name": "create_download HEADs R2 and stores authoritative size",
+      "ok": true,
+      "detail": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip"
+    },
+    {
+      "name": "get_download returns record and 1 version",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "list_downloads includes prove slug",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "GET /api/downloads/public includes prove slug",
+      "ok": true,
+      "detail": "1.0.0 37 B"
+    },
+    {
+      "name": "R2 public URL serves uploaded v1 bytes",
+      "ok": true,
+      "detail": "HTTP 200, bytes=37"
+    },
+    {
+      "name": "upload_file_base64 uploads v2 object",
+      "ok": true,
+      "detail": "downloads/prove-68aeeb25/2.0.0/prove-v2.zip"
+    },
+    {
+      "name": "update_download replaces file and bumps version to 2.0.0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "update_download rejects same-version replace",
+      "ok": true,
+      "detail": "Same-version file replacement rejected for version '2.0.0'. Bump version or set allowSameVersion: true."
+    },
+    {
+      "name": "update_download published:false excludes slug from public API",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "update_download rollbackToVersion restores 1.0.0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "delete_download confirm:true deleteFiles:true succeeds",
+      "ok": true,
+      "detail": "[\"downloads/prove-68aeeb25/1.0.0/prove-v1.zip\",\"downloads/prove-68aeeb25/2.0.0/prove-v2.zip\"]"
+    },
+    {
+      "name": "R2 HEAD of deleted prove keys returns 404",
+      "ok": true,
+      "detail": "v1=false v2=false"
+    },
+    {
+      "name": "raw throwaway _prove/<uuid>/x.bin presigned PUT -> HEAD -> public GET -> DELETE -> 404",
+      "ok": true,
+      "detail": "put=200 head=true get=200 afterDel=false"
+    },
+    {
+      "name": "bucket check: legacy APK untouched (same size and etag)",
+      "ok": true,
+      "detail": "size=32176031 etag=4c156faa1f6aba32cca0cdabf58aaa53 totalObjects=1"
+    }
+  ]
+}
