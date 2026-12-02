@@ -201,8 +201,10 @@ describe("FinanceDashboard rendering", () => {
     expect(html).toContain('data-testid="finance-pending-bill-bill_santander"');
     expect(html).not.toContain('data-testid="finance-pending-bill-zoho_child"');
     expect(html).toContain("10/03/2026 · Pending · 1 item · R$ 1.000,00 itemized · R$ 2.000,00 unitemized");
+    expect(html).not.toContain("Zoho Mail");
+    expect(html).not.toContain('data-testid="finance-bill-child-zoho_child"');
+    expect(html).toContain('data-testid="finance-bill-toggle-bill_santander"');
     expect(html).toContain("+ Add item");
-    expect(html).toContain("yearly");
     expect(html).toContain("Entry kind");
     expect(html).toContain("Parent bill");
     expect(html).toContain("Recurrence");
