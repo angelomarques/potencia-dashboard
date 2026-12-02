@@ -1,6 +1,28 @@
 import axios from "axios";
 import { API_BASE_URL } from "./api";
 
+export type FinanceTransaction = {
+  id: string;
+  occurredOn: string;
+  description: string;
+  type: "income" | "expense" | "transfer" | "opening_balance";
+  amountCents: number;
+  status: "pending" | "completed";
+  notes: string | null;
+  installmentIndex: number | null;
+  installmentCount: number | null;
+  owedBackPending: boolean;
+  owedBackCents: number;
+  categoryId: string | null;
+  institutionId: string | null;
+  paymentMethod: string;
+  scope: "personal" | "company";
+  revenueStream: "salary" | "freelance" | "investments" | null;
+  transferDirection: "in" | "out" | null;
+  recurrence: "none" | "monthly";
+  recurrenceEndOn: string | null;
+};
+
 export type FinanceScreen = {
   storageConfigured: boolean;
   categories: { id: string; name: string }[];
@@ -15,10 +37,17 @@ export type FinanceScreen = {
     };
     overview: {
       incomeCents: number;
+      receivedIncomeCents: number;
+      pendingIncomeCents: number;
       expenseCents: number;
       paidExpenseCents: number;
       pendingExpenseCents: number;
       netCents: number;
+      realizedNetCents: number;
+      priorBalanceCents: number;
+      overallBalanceCents: number;
+      realizedOverallBalanceCents: number;
+      openingBalanceCents: number;
       savingsRate: number;
       budgetUsed: number;
       owedBackCents: number;
@@ -59,27 +88,8 @@ export type FinanceScreen = {
       }[];
       annual: { targetCents: number; actualCents: number; status: string };
     };
-    ledger: {
-      id: string;
-      occurredOn: string;
-      description: string;
-      type: "income" | "expense" | "transfer" | "opening_balance";
-      amountCents: number;
-      status: "pending" | "completed";
-      notes: string | null;
-      installmentIndex: number | null;
-      installmentCount: number | null;
-      owedBackPending: boolean;
-      owedBackCents: number;
-      categoryId: string | null;
-      institutionId: string | null;
-      paymentMethod: string;
-      scope: "personal" | "company";
-      revenueStream: "salary" | "freelance" | "investments" | null;
-      transferDirection: "in" | "out" | null;
-      recurrence: "none" | "monthly";
-      recurrenceEndOn: string | null;
-    }[];
+    pendingBills: FinanceTransaction[];
+    ledger: FinanceTransaction[];
   };
 };
 
@@ -156,12 +166,16 @@ export function deleteFinanceTransaction(cookieHeader: string, id: string) {
   return request<{ ok: boolean }>(cookieHeader, "DELETE", `/api/finance/transactions/${id}`);
 }
 
-export function payFinanceTransaction(cookieHeader: string, id: string) {
+export function payFinanceTransaction(
+  cookieHeader: string,
+  id: string,
+  amountCents?: number,
+) {
   return request<{ transaction: { id: string } }>(
     cookieHeader,
     "POST",
     `/api/finance/transactions/${id}/pay`,
-    {},
+    amountCents != null ? { amountCents } : {},
   );
 }
 
