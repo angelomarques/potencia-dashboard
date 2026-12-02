@@ -82,7 +82,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="financas"
         options={{
-          title: "Finanças",
+          title: "Finance",
           tabBarIcon: ({ focused, color, size }) => (
             <TabIcon
               name={focused ? "wallet" : "wallet-outline"}
@@ -92,7 +92,7 @@ export default function TabsLayout() {
             />
           ),
           tabBarLabel: ({ focused }) => (
-            <TabLabel title="Finanças" focused={focused} />
+            <TabLabel title="Finance" focused={focused} />
           ),
         }}
       />

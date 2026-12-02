@@ -10,62 +10,62 @@ import type {
 } from "./types";
 
 export const TX_TYPE_LABEL: Record<TxType, string> = {
-  income: "Receita",
-  expense: "Despesa",
-  transfer: "Transferência",
-  opening_balance: "Saldo inicial",
+  income: "Income",
+  expense: "Expense",
+  transfer: "Transfer",
+  opening_balance: "Opening balance",
 };
 
 export const PAYMENT_LABEL: Record<PaymentMethod, string> = {
-  credit_card: "Cartão de crédito",
-  debit: "Débito ou saldo",
+  credit_card: "Credit card",
+  debit: "Debit or balance",
   pix: "PIX",
-  ted: "TED ou transferência",
+  ted: "TED or wire transfer",
   boleto: "Boleto",
-  other: "Outro",
+  other: "Other",
 };
 
 export const STATUS_LABEL: Record<TxStatus, string> = {
-  pending: "Pendente",
-  completed: "Pago",
+  pending: "Pending",
+  completed: "Paid",
 };
 
 export const SCOPE_LABEL: Record<FinanceScope | "all", string> = {
-  all: "Tudo",
-  personal: "Pessoal",
-  company: "Empresa",
+  all: "All",
+  personal: "Personal",
+  company: "Company",
 };
 
 export const STREAM_LABEL: Record<RevenueStream, string> = {
-  salary: "Salário",
-  freelance: "Freelance e extras",
-  investments: "Investimentos e dividendos",
+  salary: "Salary",
+  freelance: "Freelance & extras",
+  investments: "Investments & dividends",
 };
 
 export const HEALTH_LABEL: Record<LineHealth | TotalHealth, string> = {
-  on_track: "No alvo",
-  over_budget: "Acima do orçamento",
-  budget_exceeded: "Orçamento estourado",
+  on_track: "On track",
+  over_budget: "Over budget",
+  budget_exceeded: "Budget exceeded",
 };
 
 export const GOAL_LABEL: Record<GoalStatus, string> = {
-  upcoming: "Agendado",
-  in_progress: "Em andamento",
-  achieved: "Atingida",
-  behind: "Abaixo da meta",
+  upcoming: "Upcoming",
+  in_progress: "In progress",
+  achieved: "Achieved",
+  behind: "Behind target",
 };
 
 export const MONTH_LABEL = [
-  "Janeiro",
-  "Fevereiro",
-  "Março",
-  "Abril",
-  "Maio",
-  "Junho",
-  "Julho",
-  "Agosto",
-  "Setembro",
-  "Outubro",
-  "Novembro",
-  "Dezembro",
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];

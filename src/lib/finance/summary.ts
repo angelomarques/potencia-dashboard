@@ -382,7 +382,7 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
     categoryRows.push(
       categoryRow(
         null,
-        "Sem categoria",
+        "Uncategorized",
         0,
         uncategorized,
         overview.expenseCents,

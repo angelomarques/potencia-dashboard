@@ -201,7 +201,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
     async ({ id, ...patch }) => {
       try {
         const existing = await getTransaction(userId, id);
-        if (!existing) return fail("Lançamento não encontrado");
+        if (!existing) return fail("Transaction not found");
         const updated = await updateTransaction(
           userId,
           id,
@@ -400,7 +400,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
     },
     async ({ year }) => {
       try {
-        if (!/^\d{4}$/.test(year)) return fail("Ano inválido");
+        if (!/^\d{4}$/.test(year)) return fail("Invalid year");
         return ok({ budgets: await listBudgetsForYear(userId, year) });
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
@@ -435,7 +435,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
           return ok({ yearMonth: parsed.yearMonth, replaced: true });
         }
         if (!args.categoryId || args.amountCents == null) {
-          return fail("Informe categoryId e amountCents, ou items para o mês");
+          return fail("Provide categoryId and amountCents, or items for the month");
         }
         await upsertBudget(
           userId,
@@ -494,7 +494,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
           return ok({ year: parsed.year, replaced: true });
         }
         if (!args.month || !args.stream || args.amountCents == null) {
-          return fail("Informe month, stream e amountCents, ou items para o ano");
+          return fail("Provide month, stream, and amountCents, or items for the year");
         }
         await upsertIncomeGoal(userId, args.year, args.month, args.stream, args.amountCents);
         return ok({

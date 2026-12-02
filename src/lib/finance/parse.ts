@@ -20,8 +20,8 @@ const YEAR = /^\d{4}$/;
 const MAX_INSTALLMENTS = 36;
 
 const draftObject = z.object({
-  occurredOn: z.string().regex(DATE, "Data inválida"),
-  description: z.string().trim().min(1, "Descrição obrigatória").max(300),
+  occurredOn: z.string().regex(DATE, "Invalid date"),
+  description: z.string().trim().min(1, "Description is required").max(300),
   categoryId: z.string().trim().min(1).nullable().optional(),
   type: z.enum(TX_TYPES),
   amountCents: z.number().int().nonnegative().max(1_000_000_000_000),
@@ -32,7 +32,7 @@ const draftObject = z.object({
   installmentIndex: z.number().int().min(1).max(MAX_INSTALLMENTS).nullable().optional(),
   installmentCount: z.number().int().min(1).max(MAX_INSTALLMENTS).nullable().optional(),
   recurrence: z.enum(RECURRENCES).optional(),
-  recurrenceEndOn: z.string().regex(DATE, "Data final inválida").nullable().optional(),
+  recurrenceEndOn: z.string().regex(DATE, "Invalid end date").nullable().optional(),
   owedBackCents: z.number().int().nonnegative().max(1_000_000_000_000).optional(),
   owedBackPending: z.boolean().optional(),
   scope: z.enum(FINANCE_SCOPES).optional(),
@@ -61,32 +61,32 @@ function normalize(input: z.infer<typeof draftObject>): TransactionDraft {
   const expandInstallments = input.expandInstallments === true;
 
   if (input.type === "expense" && !categoryId) {
-    throw new FinanceError("Informe a categoria da despesa", 400);
+    throw new FinanceError("Select a category for the expense", 400);
   }
   if (input.type === "income" && !revenueStream) {
     throw new FinanceError(
-      "Receita precisa de uma fonte: salário, freelance ou investimentos",
+      "Income requires a source: salary, freelance, or investments",
       400,
     );
   }
   if (input.type === "transfer" && !transferDirection) {
-    throw new FinanceError("Transferência precisa de direção: entrada ou saída", 400);
+    throw new FinanceError("Transfer requires a direction: in or out", 400);
   }
   if ((installmentIndex == null) !== (installmentCount == null)) {
-    throw new FinanceError("Informe a parcela e o total, como 1 de 3", 400);
+    throw new FinanceError("Provide both installment number and total, e.g. 1 of 3", 400);
   }
   if (
     installmentIndex != null &&
     installmentCount != null &&
     installmentIndex > installmentCount
   ) {
-    throw new FinanceError("A parcela não pode passar do total", 400);
+    throw new FinanceError("Installment number cannot exceed the total", 400);
   }
   if (expandInstallments && (installmentCount == null || installmentCount < 2)) {
-    throw new FinanceError("Para gerar parcelas, informe um total de 2 a 36", 400);
+    throw new FinanceError("To generate installments, enter a total between 2 and 36", 400);
   }
   if (input.recurrenceEndOn && input.recurrenceEndOn < input.occurredOn) {
-    throw new FinanceError("A data final fica antes do lançamento", 400);
+    throw new FinanceError("End date cannot be before the transaction date", 400);
   }
 
   return {
@@ -115,7 +115,7 @@ function normalize(input: z.infer<typeof draftObject>): TransactionDraft {
 }
 
 function zodMessage(error: z.ZodError): string {
-  return error.issues[0]?.message ?? "Dados inválidos";
+  return error.issues[0]?.message ?? "Invalid data";
 }
 
 export function parseTransactionDraft(input: unknown): TransactionDraft {
@@ -144,7 +144,7 @@ export function draftFromTransaction(
   return { ...tx, expandInstallments: false };
 }
 
-const nameSchema = z.string().trim().min(1, "Nome obrigatório").max(80);
+const nameSchema = z.string().trim().min(1, "Name is required").max(80);
 const noteSchema = z.string().trim().max(500);
 
 export function parseCategoryName(input: unknown): string {
@@ -165,7 +165,7 @@ export function parseInstitutionWrite(input: unknown): { name: string; roleNote:
 }
 
 export function parseYearMonth(input: unknown): string {
-  const parsed = z.string().regex(YEAR_MONTH, "Mês inválido").safeParse(input);
+  const parsed = z.string().regex(YEAR_MONTH, "Invalid month").safeParse(input);
   if (!parsed.success) throw new FinanceError(zodMessage(parsed.error), 400);
   return parsed.data;
 }
@@ -175,7 +175,7 @@ export function parseBudgetItems(
 ): { yearMonth: string; items: { categoryId: string; amountCents: number }[] } {
   const parsed = z
     .object({
-      yearMonth: z.string().regex(YEAR_MONTH, "Mês inválido"),
+      yearMonth: z.string().regex(YEAR_MONTH, "Invalid month"),
       items: z
         .array(
           z.object({
@@ -219,7 +219,7 @@ export function parsePayAmount(input: unknown): number | undefined {
       amountCents: z.number().int().nonnegative().max(CENTS_LIMIT).optional(),
     })
     .safeParse(input);
-  if (!parsed.success) throw new FinanceError("Valor inválido", 400);
+  if (!parsed.success) throw new FinanceError("Invalid amount", 400);
   return parsed.data.amountCents;
 }
 
@@ -236,11 +236,11 @@ export function parseFinanceQuery(input: {
   let scope: FinanceScope | "all" = "all";
   if (input.scope === "personal" || input.scope === "company") scope = input.scope;
   if (month) {
-    if (!YEAR_MONTH.test(month)) throw new FinanceError("Mês inválido", 400);
+    if (!YEAR_MONTH.test(month)) throw new FinanceError("Invalid month", 400);
     return { period: { kind: "month", yearMonth: month }, scope, asOf };
   }
   if (year) {
-    if (!YEAR.test(year)) throw new FinanceError("Ano inválido", 400);
+    if (!YEAR.test(year)) throw new FinanceError("Invalid year", 400);
     return { period: { kind: "year", year }, scope, asOf };
   }
   return {

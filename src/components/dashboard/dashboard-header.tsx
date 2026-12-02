@@ -75,7 +75,7 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
           <Button variant="ghost" size="sm" asChild className="h-8 gap-1.5 text-xs">
             <Link href="/financas">
               <Landmark className="h-3.5 w-3.5 text-emerald-700" />
-              Finanças
+              Finance
             </Link>
           </Button>
           <Button variant="ghost" size="sm" asChild className="h-8 gap-1.5 text-xs">
