@@ -52,6 +52,10 @@ type FormState = {
   expandInstallments: boolean;
 };
 
+function centsToInput(cents: number): string {
+  return (cents / 100).toFixed(2).replace(".", ",");
+}
+
 function emptyForm(date: string): FormState {
   return {
     id: null,
@@ -81,7 +85,7 @@ function formFrom(tx: FinanceTransaction): FormState {
     id: tx.id,
     occurredOn: tx.occurredOn,
     description: tx.description,
-    amount: (tx.amountCents / 100).toFixed(2).replace(".", ","),
+    amount: centsToInput(tx.amountCents),
     categoryId: tx.categoryId ?? "",
     type: tx.type,
     institutionId: tx.institutionId ?? "",
@@ -91,7 +95,7 @@ function formFrom(tx: FinanceTransaction): FormState {
     installmentIndex: tx.installmentIndex == null ? "" : String(tx.installmentIndex),
     installmentCount: tx.installmentCount == null ? "" : String(tx.installmentCount),
     recurrenceEndOn: tx.recurrenceEndOn ?? "",
-    owedBack: tx.owedBackCents ? (tx.owedBackCents / 100).toFixed(2).replace(".", ",") : "",
+    owedBack: tx.owedBackCents ? centsToInput(tx.owedBackCents) : "",
     owedBackPending: tx.owedBackPending,
     scope: tx.scope,
     revenueStream: tx.revenueStream ?? "",
@@ -140,6 +144,8 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
+  const [payingAmount, setPayingAmount] = useState("");
   const [budgets, setBudgets] = useState<Record<string, string>>(() => {
     const month =
       initial.report.query.period.kind === "month"
@@ -150,7 +156,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
       const found = initial.budgets.find(
         (budget) => budget.categoryId === category.id && budget.yearMonth === month,
       );
-      next[category.id] = found ? (found.amountCents / 100).toFixed(2).replace(".", ",") : "";
+      next[category.id] = found ? centsToInput(found.amountCents) : "";
     }
     return next;
   });
@@ -162,12 +168,19 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   const monthNumber = Number(month.slice(5, 7));
   const goalMonth = screen.report.incomeGoals.months[monthNumber - 1];
   const [goalAmounts, setGoalAmounts] = useState<Record<RevenueStream, string>>({
-    salary: goalMonth ? (goalMonth.salaryCents / 100).toFixed(2).replace(".", ",") : "",
-    freelance: goalMonth ? (goalMonth.freelanceCents / 100).toFixed(2).replace(".", ",") : "",
-    investments: goalMonth
-      ? (goalMonth.investmentsCents / 100).toFixed(2).replace(".", ",")
-      : "",
+    salary: goalMonth ? centsToInput(goalMonth.salaryCents) : "",
+    freelance: goalMonth ? centsToInput(goalMonth.freelanceCents) : "",
+    investments: goalMonth ? centsToInput(goalMonth.investmentsCents) : "",
   });
+
+  const categoryNameById = useMemo(
+    () => new Map(screen.categories.map((category) => [category.id, category.name])),
+    [screen.categories],
+  );
+  const institutionNameById = useMemo(
+    () => new Map(screen.institutions.map((institution) => [institution.id, institution.name])),
+    [screen.institutions],
+  );
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
@@ -231,6 +244,8 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   }
 
   const overview = screen.report.overview;
+  const pendingBills = screen.report.pendingBills;
+  const periodLabel = period.kind === "year" ? "ano" : "mês";
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-4 md:p-6" data-testid="finance-screen">
@@ -278,15 +293,31 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
         </p>
       ) : null}
 
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" data-testid="finance-overview">
-        <Metric label="Receitas" value={formatBrl(overview.incomeCents)} testId="finance-income" />
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="finance-overview">
+        <Metric
+          label="Receitas"
+          value={formatBrl(overview.incomeCents)}
+          detail={`Recebidas ${formatBrl(overview.receivedIncomeCents)} · Previstas ${formatBrl(overview.pendingIncomeCents)}`}
+          testId="finance-income"
+        />
         <Metric
           label="Despesas"
           value={formatBrl(overview.expenseCents)}
           detail={`Pagas ${formatBrl(overview.paidExpenseCents)} · Pendentes ${formatBrl(overview.pendingExpenseCents)}`}
           testId="finance-expenses"
         />
-        <Metric label="Saldo" value={formatBrl(overview.netCents)} testId="finance-net" />
+        <Metric
+          label={`Saldo líquido estimado do ${periodLabel}`}
+          value={formatBrl(overview.netCents)}
+          detail={`Realizado ${formatBrl(overview.realizedNetCents)} · Estimativa do ${periodLabel} (receitas menos despesas)`}
+          testId="finance-net"
+        />
+        <Metric
+          label="Saldo geral estimado"
+          value={formatBrl(overview.overallBalanceCents)}
+          detail={`Atual realizado ${formatBrl(overview.realizedOverallBalanceCents)} · Meses anteriores ${formatBrl(overview.priorBalanceCents)}${overview.openingBalanceCents > 0 ? ` · Inicial ${formatBrl(overview.openingBalanceCents)}` : ""}`}
+          testId="finance-overall-balance"
+        />
         <Metric label="Taxa de poupança" value={formatPercent(overview.savingsRate)} testId="finance-savings" />
         <Metric label="Orçamento usado" value={formatPercent(overview.budgetUsed)} testId="finance-budget-used" />
       </section>
@@ -296,6 +327,117 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
         {formatBrl(overview.openingBalanceCents)}. Pessoal {formatBrl(screen.report.scopeBreakdown.personal.netCents)} · Empresa{" "}
         {formatBrl(screen.report.scopeBreakdown.company.netCents)}.
       </p>
+
+      <section className="rounded-xl border bg-card p-4" data-testid="finance-pending-bills">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-semibold">Contas pendentes</h2>
+          <p className="text-sm text-muted-foreground">
+            {pendingBills.length} {pendingBills.length === 1 ? "conta" : "contas"} · Total{" "}
+            {formatBrl(overview.pendingExpenseCents)}
+          </p>
+        </div>
+        {pendingBills.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Nenhuma conta pendente neste {periodLabel}.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {pendingBills.map((tx) => {
+              const categoryName = tx.categoryId ? categoryNameById.get(tx.categoryId) : undefined;
+              const institutionName = tx.institutionId
+                ? institutionNameById.get(tx.institutionId)
+                : undefined;
+              const schedule = scheduleLabel(tx);
+              const meta = [
+                tx.occurredOn.split("-").reverse().join("/"),
+                categoryName,
+                institutionName,
+                PAYMENT_LABEL[tx.paymentMethod],
+                schedule,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              const isPaying = payingBillId === tx.id;
+              return (
+                <li
+                  key={tx.id}
+                  className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm first:border-0 first:pt-0"
+                  data-testid={`finance-pending-bill-${tx.id}`}
+                >
+                  <div>
+                    <p className="font-medium">{tx.description}</p>
+                    <p className="text-xs text-muted-foreground">{meta}</p>
+                  </div>
+                  {isPaying ? (
+                    <form
+                      className="flex flex-wrap items-center gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void run(async () => {
+                          const actualCents = parseBrlToCents(payingAmount);
+                          if (actualCents == null) {
+                            throw new Error("Informe um valor em reais, como 12,34");
+                          }
+                          await call("POST", `/api/finance/transactions/${tx.id}/pay`, {
+                            amountCents: actualCents,
+                          });
+                          setPayingBillId(null);
+                          setPayingAmount("");
+                        });
+                      }}
+                    >
+                      <input
+                        className="w-28 rounded-md border px-2 py-1 text-sm"
+                        inputMode="decimal"
+                        placeholder="0,00"
+                        aria-label="Valor pago"
+                        data-testid={`finance-pay-amount-${tx.id}`}
+                        value={payingAmount}
+                        onChange={(event) => setPayingAmount(event.target.value)}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={busy}
+                        data-testid={`finance-pay-confirm-${tx.id}`}
+                      >
+                        Confirmar
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setPayingBillId(null);
+                          setPayingAmount("");
+                        }}
+                      >
+                        Cancelar
+                      </Button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium">{formatBrl(tx.amountCents)}</span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setPayingBillId(tx.id);
+                          setPayingAmount(centsToInput(tx.amountCents));
+                        }}
+                      >
+                        Marcar pago
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       <section className="grid gap-4 lg:grid-cols-2">
         <article className="rounded-xl border bg-card p-4" data-testid="finance-categories">
