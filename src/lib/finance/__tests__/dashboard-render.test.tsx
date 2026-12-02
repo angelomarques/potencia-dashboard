@@ -115,24 +115,24 @@ describe("FinanceDashboard rendering", () => {
     ]);
 
     const html = renderToStaticMarkup(<FinanceDashboard initial={screen} />);
-    expect(html).toContain("Recebidas R$ 4.000,00 · Previstas R$ 0,00");
-    expect(html).toContain("Saldo líquido estimado do mês");
-    expect(html).toContain("Realizado R$ 4.000,00 · Estimativa do mês (receitas menos despesas)");
-    expect(html).toContain("Saldo geral estimado");
-    expect(html).toContain("Atual realizado R$ 5.500,00 · Meses anteriores R$ 1.000,00 · Inicial R$ 500,00");
+    expect(html).toContain("Received R$ 4.000,00 · Expected R$ 0,00");
+    expect(html).toContain("Estimated monthly net balance");
+    expect(html).toContain("Realized R$ 4.000,00 · Monthly estimate (income minus expenses)");
+    expect(html).toContain("Estimated overall balance");
+    expect(html).toContain("Realized to date R$ 5.500,00 · Prior months R$ 1.000,00 · Opening R$ 500,00");
     expect(html).toContain('data-testid="finance-pending-bills"');
     expect(html).toContain('data-testid="finance-pending-bill-bill_1"');
-    expect(html).toContain("1 conta · Total R$ 1.200,00");
+    expect(html).toContain("1 bill · Total R$ 1.200,00");
     expect(html).toContain("12/03/2026 · Moradia · Banco do Brasil · Boleto · 2/12");
-    expect(html).toContain("Marcar pago");
+    expect(html).toContain("Mark paid");
   });
 
   it("renders year labels and empty pending bills state", () => {
     const screen = makeScreen({ kind: "year", year: "2026" }, []);
     const html = renderToStaticMarkup(<FinanceDashboard initial={screen} />);
-    expect(html).toContain("Saldo líquido estimado do ano");
-    expect(html).toContain("Estimativa do ano (receitas menos despesas)");
-    expect(html).toContain("0 contas · Total R$ 0,00");
-    expect(html).toContain("Nenhuma conta pendente neste ano.");
+    expect(html).toContain("Estimated annual net balance");
+    expect(html).toContain("Annual estimate (income minus expenses)");
+    expect(html).toContain("0 bills · Total R$ 0,00");
+    expect(html).toContain("No pending bills this year.");
   });
 });

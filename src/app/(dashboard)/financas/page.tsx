@@ -16,7 +16,7 @@ export default async function FinancasPage({
   if (!session?.user) redirect("/sign-in");
   const sp = await searchParams;
   let screen: FinanceScreen | null = null;
-  let message = "Não foi possível carregar as finanças";
+  let message = "Could not load finance data";
   try {
     screen = await loadFinanceScreen(
       session.user.id,

@@ -122,7 +122,7 @@ async function request<T>(
       return {
         ok: false,
         status: response.status,
-        error: response.data?.error || `Falha (${response.status})`,
+        error: response.data?.error || `Request failed (${response.status})`,
       };
     }
     return { ok: true, data: response.data };
@@ -130,7 +130,7 @@ async function request<T>(
     return {
       ok: false,
       status: 0,
-      error: error instanceof Error ? error.message : `Sem conexão com ${API_BASE_URL}`,
+      error: error instanceof Error ? error.message : `Unable to connect to ${API_BASE_URL}`,
     };
   }
 }

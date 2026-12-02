@@ -157,7 +157,7 @@ describe("finance MCP", () => {
     const categories = await call("list_categories");
     const institutions = await call("list_institutions");
     const categoryId = (categories.json?.categories as { id: string; name: string }[]).find(
-      (row) => row.name === "Mercado",
+      (row) => row.name === "Groceries",
     )?.id;
     const institutionId = (institutions.json?.institutions as { id: string; name: string }[]).find(
       (row) => row.name === "Nubank",
@@ -253,7 +253,7 @@ describe("finance MCP", () => {
   it("computes multi-month and prior-year balances, pendingBills order, and adjusted payments", async () => {
     const categories = await call("list_categories");
     const categoryId = (categories.json?.categories as { id: string; name: string }[]).find(
-      (row) => row.name === "Moradia",
+      (row) => row.name === "Housing",
     )?.id;
     expect(categoryId).toBeTruthy();
 
