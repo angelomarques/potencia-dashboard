@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import {
   Badge,
   Button,
@@ -52,6 +52,11 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 type Section = "visao" | "lancamentos" | "orcamento" | "metas";
+
+type FinanceFetchPhase =
+  | { kind: "idle" }
+  | { kind: "boot" }
+  | { kind: "refreshing" };
 
 type BillChildrenReveal =
   | { state: "hidden" }
@@ -183,7 +188,7 @@ export default function FinancasScreen() {
   const [section, setSection] = useState<Section>("visao");
   const [screen, setScreen] = useState<FinanceScreen | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [phase, setPhase] = useState<FinanceFetchPhase>({ kind: "idle" });
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -204,11 +209,8 @@ export default function FinancasScreen() {
     });
   }, []);
 
-  const load = useCallback(
-    async (nextMonth = month, nextScope = scope) => {
-      setLoading(true);
-      const result = await fetchFinance(cookieHeader, nextMonth, nextScope);
-      setLoading(false);
+  const applyFinanceResult = useCallback(
+    (result: Awaited<ReturnType<typeof fetchFinance>>) => {
       if (!result.ok) {
         if (result.status === 401) {
           signOut();
@@ -221,8 +223,25 @@ export default function FinancasScreen() {
       setScreen(result.data);
       setCategoryId((current) => current || result.data.categories[0]?.id || "");
     },
-    [cookieHeader, signOut],
+    [signOut],
   );
+
+  const load = useCallback(
+    async (nextMonth = month, nextScope = scope) => {
+      setPhase((current) => (current.kind === "refreshing" ? current : { kind: "boot" }));
+      const result = await fetchFinance(cookieHeader, nextMonth, nextScope);
+      setPhase({ kind: "idle" });
+      applyFinanceResult(result);
+    },
+    [applyFinanceResult, cookieHeader, month, scope],
+  );
+
+  const onRefresh = useCallback(async () => {
+    setPhase({ kind: "refreshing" });
+    const result = await fetchFinance(cookieHeader, month, scope);
+    setPhase({ kind: "idle" });
+    applyFinanceResult(result);
+  }, [applyFinanceResult, cookieHeader, month, scope]);
 
   useEffect(() => {
     void load(month, scope);
@@ -272,10 +291,8 @@ export default function FinancasScreen() {
       setError("Enter an amount in BRL, e.g. 12,34");
       return;
     }
-    setLoading(true);
     const result = await payFinanceTransaction(cookieHeader, id, actualCents);
     if (!result.ok) {
-      setLoading(false);
       if (result.status === 401) {
         signOut();
         return;
@@ -290,7 +307,22 @@ export default function FinancasScreen() {
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={{ gap: space.md, paddingBottom: 32 }}>
+      <ScrollView
+        testID="finance-scroll"
+        style={{ flex: 1 }}
+        alwaysBounceVertical
+        overScrollMode="always"
+        contentContainerStyle={{ gap: space.md, paddingBottom: 32 }}
+        refreshControl={
+          <RefreshControl
+            testID="finance-refresh-control"
+            refreshing={phase.kind === "refreshing"}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
+      >
         <Heading testID="finance-title">Finance</Heading>
         <Subcopy>
           {MONTHS[monthNumber - 1]} {year}. Personal and company, in BRL.
@@ -351,7 +383,7 @@ export default function FinancasScreen() {
           ))}
         </View>
         <ErrorBanner message={error} />
-        {loading && !screen ? <Subcopy>Loading…</Subcopy> : null}
+        {phase.kind === "boot" && !screen ? <Subcopy>Loading…</Subcopy> : null}
         {screen && !screen.storageConfigured ? (
           <Subcopy>The database is not configured yet.</Subcopy>
         ) : null}
@@ -476,13 +508,13 @@ export default function FinancasScreen() {
                             <View style={{ flexDirection: "row", gap: space.sm }}>
                               <Button
                                 label="Confirm"
-                                loading={loading}
+                                loading={phase.kind === "boot"}
                                 onPress={() => void confirmPayBill(tx.id)}
                               />
                               <Button
                                 label="Cancel"
                                 variant="ghost"
-                                disabled={loading}
+                                disabled={phase.kind === "boot"}
                                 onPress={() => {
                                   setPayingBillId(null);
                                   setPayingAmount("");
@@ -539,7 +571,7 @@ export default function FinancasScreen() {
             </ScrollView>
             <Button
               label={editing ? "Save transaction" : "Add expense"}
-              loading={loading}
+              loading={phase.kind === "boot"}
               onPress={() => void saveTransaction()}
             />
             {ledgerTopLevel.map((tx) => {

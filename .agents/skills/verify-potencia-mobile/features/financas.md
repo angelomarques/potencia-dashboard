@@ -8,6 +8,7 @@ Signed-in users open the `Finanças` tab to view monthly personal and company fi
 - `mobile-financas-scope` switches between `Tudo`, `Pessoal`, and `Empresa` pills inside `[data-testid="finance-scope"]` and shifts months via `Mês anterior` / `Próximo`.
 - `mobile-financas-ledger` opens `[data-testid="finance-tab-lancamentos"]` and manages BRL transactions (`finance-description`, `finance-amount`, `Adicionar despesa`, `Marcar pago`, `Editar`, `Excluir`).
 - `mobile-financas-bill-children` tap bill headers in Overview pending bills (`[data-testid="finance-pending-bills"]`) or Ledger bill rows to expand/collapse child transactions (`finance-bill-toggle-{billId}`, `finance-bill-children-{billId}`, `finance-bill-child-{childId}`). Children stay hidden until expanded; action buttons do not toggle the list.
+- `mobile-financas-pull-refresh` pull down at the top of Finanças (`[data-testid="finance-scroll"]`) so `[data-testid="finance-refresh-control"]` refetches `GET /api/finance/overview`; `[data-testid="finance-overview"]` stays on screen (no full-screen `Loading…` boot state).
 
 ## How to get to it (user POV)
 
@@ -20,7 +21,7 @@ Preconditions:
 - Expo Web is running and `doctor.sh` passes with `REQUIRE_API=1`.
 - Dashboard API has the finance migration applied and auth credentials are exported.
 
-- **Drive Finanças tabs.** Run `VERIFY_MOBILE_PORT=19006 .agents/skills/verify-potencia-mobile/scripts/drive.mjs financas`. The driver taps `Finanças`, verifies `[data-testid="finance-title"]`, switches to `[data-testid="finance-tab-lancamentos"]`, confirms `[data-testid="finance-ledger"]`, and saves `financas-visao.png`, `financas-lancamentos.png`, `aria.txt`, and `report.json`.
+- **Drive Finanças tabs.** Run `VERIFY_MOBILE_PORT=19006 .agents/skills/verify-potencia-mobile/scripts/drive.mjs financas`. The driver taps `Finanças`, verifies `[data-testid="finance-title"]` and `[data-testid="finance-overview"]`, pull-to-refreshes (counts an extra overview `GET`), switches to `[data-testid="finance-tab-lancamentos"]`, confirms `[data-testid="finance-ledger"]`, and saves `financas-visao.png`, `financas-pull-refresh.png`, `financas-lancamentos.png`, `aria.txt`, and `report.json`.
 
 ## Gotchas
 

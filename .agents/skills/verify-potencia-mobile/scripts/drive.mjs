@@ -63,6 +63,96 @@ async function ensureAuthenticated(page) {
   return false;
 }
 
+const FINANCE_OVERVIEW_GET = /\/api\/finance\/overview(?:\?|$)/;
+
+function isFinanceOverviewGet(request) {
+  return request.method() === "GET" && FINANCE_OVERVIEW_GET.test(request.url());
+}
+
+function waitFinanceOverviewGet(page, timeout = 20_000) {
+  return page.waitForResponse((res) => isFinanceOverviewGet(res.request()), { timeout });
+}
+
+async function simulateFinancePullMouse(page) {
+  const scroll = page.getByTestId("finance-scroll");
+  await scroll.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  const box = await page.getByTestId("finance-title").boundingBox();
+  if (!box) {
+    throw new Error("finance-title has no bounding box for pull gesture");
+  }
+  const startX = box.x + box.width / 2;
+  const startY = box.y + 10;
+  const endY = startY + 160;
+  await scroll.click({ position: { x: 8, y: 8 } });
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX, endY, { steps: 14 });
+  await page.mouse.up();
+}
+
+async function simulateFinancePullTouch(page) {
+  const scroll = page.getByTestId("finance-scroll");
+  await scroll.evaluate((el) => {
+    el.scrollTop = 0;
+    const rect = el.getBoundingClientRect();
+    const startX = rect.left + rect.width / 2;
+    const startY = rect.top + 24;
+    const midY = startY + 90;
+    const endY = startY + 170;
+    const touch = (clientY) => ({
+      identifier: 0,
+      target: el,
+      clientX: startX,
+      clientY,
+      pageX: startX,
+      pageY: clientY,
+      radiusX: 2.5,
+      radiusY: 2.5,
+      rotationAngle: 10,
+      force: 0.5,
+    });
+    const list = (y) => [touch(y)];
+    el.dispatchEvent(
+      new TouchEvent("touchstart", {
+        bubbles: true,
+        cancelable: true,
+        touches: list(startY),
+        targetTouches: list(startY),
+        changedTouches: list(startY),
+      }),
+    );
+    el.dispatchEvent(
+      new TouchEvent("touchmove", {
+        bubbles: true,
+        cancelable: true,
+        touches: list(midY),
+        targetTouches: list(midY),
+        changedTouches: list(midY),
+      }),
+    );
+    el.dispatchEvent(
+      new TouchEvent("touchmove", {
+        bubbles: true,
+        cancelable: true,
+        touches: list(endY),
+        targetTouches: list(endY),
+        changedTouches: list(endY),
+      }),
+    );
+    el.dispatchEvent(
+      new TouchEvent("touchend", {
+        bubbles: true,
+        cancelable: true,
+        touches: [],
+        targetTouches: [],
+        changedTouches: list(endY),
+      }),
+    );
+  });
+}
+
 const report = {
   app: "potencia-mobile",
   feature,
@@ -144,9 +234,49 @@ try {
       await saveAria(page, path.join(outDir, "aria.txt"));
       record("projects home rendered", true, page.url());
     } else if (feature === "financas") {
+      let financeOverviewGetCount = 0;
+      page.on("request", (req) => {
+        if (isFinanceOverviewGet(req)) {
+          financeOverviewGetCount += 1;
+        }
+      });
+
       await page.getByText("Finanças", { exact: true }).last().click();
       await page.getByTestId("finance-title").waitFor({ state: "visible", timeout: 20_000 });
+      await page.getByTestId("finance-overview").waitFor({ state: "visible", timeout: 20_000 });
+      const overviewGetsAfterPaint = financeOverviewGetCount;
       await page.screenshot({ path: path.join(outDir, "financas-visao.png"), fullPage: true });
+
+      let refreshResponse = waitFinanceOverviewGet(page, 4_000);
+      await simulateFinancePullMouse(page);
+      try {
+        await refreshResponse;
+      } catch {
+        refreshResponse = waitFinanceOverviewGet(page);
+        await simulateFinancePullTouch(page);
+        await refreshResponse;
+      }
+
+      const extraOverviewGets = financeOverviewGetCount - overviewGetsAfterPaint;
+      record(
+        "financas pull refresh refetched overview",
+        extraOverviewGets >= 1,
+        `overviewGets=${financeOverviewGetCount} baseline=${overviewGetsAfterPaint}`,
+      );
+
+      await page.getByTestId("finance-overview").waitFor({ state: "visible", timeout: 10_000 });
+      const bootLoadingVisible = await page
+        .getByText("Loading…", { exact: true })
+        .isVisible()
+        .catch(() => false);
+      record(
+        "finance overview stays visible on refresh",
+        !bootLoadingVisible,
+        bootLoadingVisible ? "full-screen Loading… visible during refresh" : "overview on screen",
+      );
+
+      await page.screenshot({ path: path.join(outDir, "financas-pull-refresh.png"), fullPage: true });
+
       await page.getByTestId("finance-tab-lancamentos").click();
       await page.getByTestId("finance-ledger").waitFor({ state: "visible", timeout: 10_000 });
       await page.screenshot({ path: path.join(outDir, "financas-lancamentos.png"), fullPage: true });
