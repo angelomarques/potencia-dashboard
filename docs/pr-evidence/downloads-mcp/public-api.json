@@ -1,0 +1,32 @@
+{
+  "downloads": [
+    {
+      "slug": "potencia-dashboard",
+      "title": "Potencia",
+      "description": "Aplicativo Android do painel Potencia Dashboard para instalação direta no celular.",
+      "platform": "android",
+      "version": "1.0.1",
+      "fileName": "potencia-dashboard.apk",
+      "sizeBytes": 32176031,
+      "sizeLabel": "30.7 MB",
+      "contentType": "application/vnd.android.package-archive",
+      "url": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/potencia-dashboard/potencia-dashboard.apk",
+      "sha256": null,
+      "updatedAt": "2026-12-02T21:22:14.074Z"
+    },
+    {
+      "slug": "prove-68aeeb25",
+      "title": "Prove Artifact 68aeeb25",
+      "description": "Temporary artifact created by prove-downloads-mcp.",
+      "platform": "other",
+      "version": "1.0.0",
+      "fileName": "prove-v1.zip",
+      "sizeBytes": 37,
+      "sizeLabel": "37 B",
+      "contentType": "application/zip",
+      "url": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+      "sha256": "cc01c45f2c4cf4e17e97ca14329cfbeabbdbf2aca930c5b3e49f124d3211955f",
+      "updatedAt": "2026-12-02T21:22:19.873Z"
+    }
+  ]
+}

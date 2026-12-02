@@ -1,0 +1,26 @@
+PASS migration migrations/0010_downloads.sql applied
+PASS seed potencia-dashboard applied (idempotent)
+PASS seed potencia-dashboard applied (idempotent)
+PASS baseline: legacy APK object present in R2 bucket — size=32176031 etag=4c156faa1f6aba32cca0cdabf58aaa53
+PASS auth: minted kbn_ tokens for admin and non-admin
+PASS auth: no token -> 401 — status=401
+PASS auth: non-admin user -> 403 — status=403
+PASS mcp: initialize succeeds — potencia-downloads
+PASS mcp: tools/list has all 7 tools — create_download, create_upload_url, delete_download, get_download, list_downloads, update_download, upload_file_base64
+PASS create_upload_url returns key + signed URL + headers — downloads/prove-68aeeb25/1.0.0/prove-v1.zip
+PASS presigned PUT of v1 file succeeds (200) — HTTP 200
+PASS create_download HEADs R2 and stores authoritative size — https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip
+PASS get_download returns record and 1 version
+PASS list_downloads includes prove slug
+PASS GET /api/downloads/public includes prove slug — 1.0.0 37 B
+PASS R2 public URL serves uploaded v1 bytes — HTTP 200, bytes=37
+PASS upload_file_base64 uploads v2 object — downloads/prove-68aeeb25/2.0.0/prove-v2.zip
+PASS update_download replaces file and bumps version to 2.0.0
+PASS update_download rejects same-version replace — Same-version file replacement rejected for version '2.0.0'. Bump version or set allowSameVersion: true.
+PASS update_download published:false excludes slug from public API
+PASS update_download rollbackToVersion restores 1.0.0
+PASS delete_download confirm:true deleteFiles:true succeeds — ["downloads/prove-68aeeb25/1.0.0/prove-v1.zip","downloads/prove-68aeeb25/2.0.0/prove-v2.zip"]
+PASS R2 HEAD of deleted prove keys returns 404 — v1=false v2=false
+PASS raw throwaway _prove/<uuid>/x.bin presigned PUT -> HEAD -> public GET -> DELETE -> 404 — put=200 head=true get=200 afterDel=false
+PASS bucket check: legacy APK untouched (same size and etag) — size=32176031 etag=4c156faa1f6aba32cca0cdabf58aaa53 totalObjects=1
+ALL PASS

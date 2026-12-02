@@ -6,6 +6,7 @@ import {
   parseFinanceQuery,
   parseGoalItems,
   parseInstitutionWrite,
+  parsePayAmount,
   parseTransactionDraft,
   parseTransactionPatch,
 } from "@/lib/finance/parse";
@@ -36,16 +37,16 @@ function errorResponse(err: unknown) {
     return NextResponse.json({ error: err.message }, { status: err.status });
   }
   console.error(err);
-  return NextResponse.json({ error: "Erro interno" }, { status: 500 });
+  return NextResponse.json({ error: "Internal error" }, { status: 500 });
 }
 
 async function requireUser(): Promise<{ userId: string } | NextResponse> {
   const session = await getSession();
   if (!session?.user) {
-    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   if (!financeStorageConfigured()) {
-    return NextResponse.json({ error: "Banco de dados não configurado" }, { status: 503 });
+    return NextResponse.json({ error: "Database not configured" }, { status: 503 });
   }
   return { userId: session.user.id };
 }
@@ -60,12 +61,20 @@ function queryFrom(request: NextRequest) {
   });
 }
 
-async function readJson(request: NextRequest): Promise<unknown> {
+async function readOptionalJson(request: NextRequest): Promise<unknown> {
+  const raw = await request.text();
+  if (!raw.trim()) return undefined;
   try {
-    return await request.json();
+    return JSON.parse(raw);
   } catch {
-    throw new FinanceError("JSON inválido", 400);
+    throw new FinanceError("Invalid JSON", 400);
   }
+}
+
+async function readJson(request: NextRequest): Promise<unknown> {
+  const parsed = await readOptionalJson(request);
+  if (parsed === undefined) throw new FinanceError("Invalid JSON", 400);
+  return parsed;
 }
 
 export async function GET(
@@ -94,7 +103,7 @@ export async function GET(
         billSummaries: screen.report.billSummaries,
       });
     }
-    return NextResponse.json({ error: "Rota não encontrada" }, { status: 404 });
+    return NextResponse.json({ error: "Route not found" }, { status: 404 });
   } catch (err) {
     return errorResponse(err);
   }
@@ -108,6 +117,15 @@ export async function POST(
     const auth = await requireUser();
     if (auth instanceof NextResponse) return auth;
     const segments = (await context.params).segments ?? [];
+    if (segments.length === 3 && segments[0] === "transactions" && segments[2] === "pay") {
+      const body = await readOptionalJson(request);
+      const transaction = await markTransactionPaid(
+        auth.userId,
+        segments[1],
+        parsePayAmount(body),
+      );
+      return NextResponse.json({ transaction });
+    }
     const body = await readJson(request);
     if (segments.length === 1 && segments[0] === "transactions") {
       const created = await createTransactions(auth.userId, parseTransactionDraft(body));
@@ -123,11 +141,7 @@ export async function POST(
       const institution = await createInstitution(auth.userId, parsed.name, parsed.roleNote);
       return NextResponse.json({ institution }, { status: 201 });
     }
-    if (segments.length === 3 && segments[0] === "transactions" && segments[2] === "pay") {
-      const transaction = await markTransactionPaid(auth.userId, segments[1]);
-      return NextResponse.json({ transaction });
-    }
-    return NextResponse.json({ error: "Rota não encontrada" }, { status: 404 });
+    return NextResponse.json({ error: "Route not found" }, { status: 404 });
   } catch (err) {
     return errorResponse(err);
   }
@@ -144,7 +158,7 @@ export async function PATCH(
     const body = await readJson(request);
     if (segments.length === 2 && segments[0] === "transactions") {
       const existing = await getTransaction(auth.userId, segments[1]);
-      if (!existing) throw new FinanceError("Lançamento não encontrado", 404);
+      if (!existing) throw new FinanceError("Transaction not found", 404);
       const transaction = await updateTransaction(
         auth.userId,
         segments[1],
@@ -171,7 +185,7 @@ export async function PATCH(
       );
       return NextResponse.json({ institution });
     }
-    return NextResponse.json({ error: "Rota não encontrada" }, { status: 404 });
+    return NextResponse.json({ error: "Route not found" }, { status: 404 });
   } catch (err) {
     return errorResponse(err);
   }
@@ -196,7 +210,7 @@ export async function PUT(
       await replaceIncomeGoals(auth.userId, parsed.year, parsed.items);
       return NextResponse.json({ ok: true });
     }
-    return NextResponse.json({ error: "Rota não encontrada" }, { status: 404 });
+    return NextResponse.json({ error: "Route not found" }, { status: 404 });
   } catch (err) {
     return errorResponse(err);
   }
@@ -222,7 +236,7 @@ export async function DELETE(
       await deleteInstitution(auth.userId, segments[1]);
       return NextResponse.json({ ok: true });
     }
-    return NextResponse.json({ error: "Rota não encontrada" }, { status: 404 });
+    return NextResponse.json({ error: "Route not found" }, { status: 404 });
   } catch (err) {
     return errorResponse(err);
   }

@@ -1,0 +1,433 @@
+[
+  {
+    "step": "auth:no-token",
+    "status": 401,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32001,
+        "message": "missing_authorization"
+      },
+      "id": null
+    }
+  },
+  {
+    "step": "auth:non-admin",
+    "status": 403,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32003,
+        "message": "forbidden"
+      },
+      "id": null
+    }
+  },
+  {
+    "step": "rpc:initialize",
+    "status": 200,
+    "body": {
+      "result": {
+        "protocolVersion": "2025-03-26",
+        "capabilities": {
+          "tools": {
+            "listChanged": true
+          }
+        },
+        "serverInfo": {
+          "name": "potencia-downloads",
+          "version": "1.0.0"
+        },
+        "instructions": "Potencia Dashboard Downloads MCP. Manage files hosted in R2 bucket `potencia-downloads` and published on https://www.potenciaapps.com.br/downloads. For large files (APKs, installers), call create_upload_url, upload bytes directly via HTTP PUT with the returned headers, then commit with create_download or update_download. For small files (<= 3 MB), upload_file_base64 uploads directly and returns an uploadKey."
+      },
+      "jsonrpc": "2.0",
+      "id": 3
+    }
+  },
+  {
+    "tool": "create_upload_url",
+    "args": {
+      "slug": "prove-68aeeb25",
+      "version": "1.0.0",
+      "fileName": "prove-v1.zip",
+      "contentType": "application/zip",
+      "contentLength": 37
+    },
+    "isError": false,
+    "result": {
+      "key": "downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+      "bucket": "potencia-downloads",
+      "uploadUrl": "https://potencia-downloads.<ACCOUNT_ID>.r2.cloudflarestorage.com/downloads/prove-68aeeb25/1.0.0/prove-v1.zip?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Credential=REDACTED&X-Amz-Date=20261202T212219Z&X-Amz-Expires=900&X-Amz-Signature=REDACTED&X-Amz-SignedHeaders=content-disposition%3Bcontent-type%3Bhost&x-id=PutObject",
+      "method": "PUT",
+      "headers": {
+        "Content-Type": "application/zip",
+        "Content-Disposition": "attachment; filename=\"prove-v1.zip\""
+      },
+      "expiresIn": 900,
+      "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+      "curlExample": "curl -f -X PUT -H 'Content-Type: application/zip' -H 'Content-Disposition: attachment; filename=\"prove-v1.zip\"' --upload-file 'prove-v1.zip' 'https://potencia-downloads.<ACCOUNT_ID>.r2.cloudflarestorage.com/downloads/prove-68aeeb25/1.0.0/prove-v1.zip?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Content-Sha256=UNSIGNED-PAYLOAD&X-Amz-Credential=REDACTED&X-Amz-Date=20261202T212219Z&X-Amz-Expires=900&X-Amz-Signature=REDACTED&X-Amz-SignedHeaders=content-disposition%3Bcontent-type%3Bhost&x-id=PutObject'"
+    }
+  },
+  {
+    "tool": "create_download",
+    "args": {
+      "slug": "prove-68aeeb25",
+      "title": "Prove Artifact 68aeeb25",
+      "description": "Temporary artifact created by prove-downloads-mcp.",
+      "platform": "other",
+      "version": "1.0.0",
+      "uploadKey": "downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+      "sha256": "cc01c45f2c4cf4e17e97ca14329cfbeabbdbf2aca930c5b3e49f124d3211955f",
+      "published": true,
+      "sortOrder": 99
+    },
+    "isError": false,
+    "result": {
+      "created": true,
+      "download": {
+        "id": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+        "slug": "prove-68aeeb25",
+        "title": "Prove Artifact 68aeeb25",
+        "description": "Temporary artifact created by prove-downloads-mcp.",
+        "platform": "other",
+        "version": "1.0.0",
+        "r2Key": "downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+        "fileName": "prove-v1.zip",
+        "sizeBytes": 37,
+        "sizeLabel": "37 B",
+        "contentType": "application/zip",
+        "etag": "15a82a2741eb8534cb686f188707deea",
+        "sha256": "cc01c45f2c4cf4e17e97ca14329cfbeabbdbf2aca930c5b3e49f124d3211955f",
+        "published": true,
+        "sortOrder": 99,
+        "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+        "landingUrl": "https://www.potenciaapps.com.br/downloads/prove-68aeeb25",
+        "createdBy": "Wu9M576IJOHTVbqliRcHukSJh8VNgPOU",
+        "createdAt": "2026-12-02T21:22:19.873Z",
+        "createdAtMs": 1796246539873,
+        "updatedAt": "2026-12-02T21:22:19.873Z",
+        "updatedAtMs": 1796246539873,
+        "fileUpdatedAt": "2026-12-02T21:22:19.873Z",
+        "fileUpdatedAtMs": 1796246539873
+      },
+      "version": {
+        "id": "dlv_e7cb2d38-05d2-4974-9f78-6629db6bd52f",
+        "downloadId": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+        "version": "1.0.0",
+        "r2Key": "downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+        "fileName": "prove-v1.zip",
+        "sizeBytes": 37,
+        "sizeLabel": "37 B",
+        "contentType": "application/zip",
+        "etag": "15a82a2741eb8534cb686f188707deea",
+        "sha256": "cc01c45f2c4cf4e17e97ca14329cfbeabbdbf2aca930c5b3e49f124d3211955f",
+        "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+        "createdBy": "Wu9M576IJOHTVbqliRcHukSJh8VNgPOU",
+        "createdAt": "2026-12-02T21:22:19.873Z",
+        "createdAtMs": 1796246539873
+      }
+    }
+  },
+  {
+    "tool": "get_download",
+    "args": {
+      "slug": "prove-68aeeb25"
+    },
+    "isError": false,
+    "result": {
+      "download": {
+        "id": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+        "slug": "prove-68aeeb25",
+        "title": "Prove Artifact 68aeeb25",
+        "description": "Temporary artifact created by prove-downloads-mcp.",
+        "platform": "other",
+        "version": "1.0.0",
+        "r2Key": "downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+        "fileName": "prove-v1.zip",
+        "sizeBytes": 37,
+        "sizeLabel": "37 B",
+        "contentType": "application/zip",
+        "etag": "15a82a2741eb8534cb686f188707deea",
+        "sha256": "cc01c45f2c4cf4e17e97ca14329cfbeabbdbf2aca930c5b3e49f124d3211955f",
+        "published": true,
+        "sortOrder": 99,
+        "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+        "landingUrl": "https://www.potenciaapps.com.br/downloads/prove-68aeeb25",
+        "createdBy": "Wu9M576IJOHTVbqliRcHukSJh8VNgPOU",
+        "createdAt": "2026-12-02T21:22:19.873Z",
+        "createdAtMs": 1796246539873,
+        "updatedAt": "2026-12-02T21:22:19.873Z",
+        "updatedAtMs": 1796246539873,
+        "fileUpdatedAt": "2026-12-02T21:22:19.873Z",
+        "fileUpdatedAtMs": 1796246539873
+      },
+      "versions": [
+        {
+          "id": "dlv_e7cb2d38-05d2-4974-9f78-6629db6bd52f",
+          "downloadId": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+          "version": "1.0.0",
+          "r2Key": "downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+          "fileName": "prove-v1.zip",
+          "sizeBytes": 37,
+          "sizeLabel": "37 B",
+          "contentType": "application/zip",
+          "etag": "15a82a2741eb8534cb686f188707deea",
+          "sha256": "cc01c45f2c4cf4e17e97ca14329cfbeabbdbf2aca930c5b3e49f124d3211955f",
+          "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+          "createdBy": "Wu9M576IJOHTVbqliRcHukSJh8VNgPOU",
+          "createdAt": "2026-12-02T21:22:19.873Z",
+          "createdAtMs": 1796246539873
+        }
+      ]
+    }
+  },
+  {
+    "tool": "list_downloads",
+    "args": {
+      "includeUnpublished": true
+    },
+    "isError": false,
+    "result": {
+      "total": 2,
+      "downloads": [
+        {
+          "id": "dl_potencia_dashboard",
+          "slug": "potencia-dashboard",
+          "title": "Potencia",
+          "description": "Aplicativo Android do painel Potencia Dashboard para instalação direta no celular.",
+          "platform": "android",
+          "version": "1.0.1",
+          "r2Key": "potencia-dashboard/potencia-dashboard.apk",
+          "fileName": "potencia-dashboard.apk",
+          "sizeBytes": 32176031,
+          "sizeLabel": "30.7 MB",
+          "contentType": "application/vnd.android.package-archive",
+          "etag": "4c156faa1f6aba32cca0cdabf58aaa53",
+          "sha256": null,
+          "published": true,
+          "sortOrder": 0,
+          "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/potencia-dashboard/potencia-dashboard.apk",
+          "landingUrl": "https://www.potenciaapps.com.br/downloads/potencia-dashboard",
+          "createdBy": null,
+          "createdAt": "2026-12-02T21:22:14.074Z",
+          "createdAtMs": 1796246534074,
+          "updatedAt": "2026-12-02T21:22:14.074Z",
+          "updatedAtMs": 1796246534074,
+          "fileUpdatedAt": "2026-12-02T21:22:14.074Z",
+          "fileUpdatedAtMs": 1796246534074
+        },
+        {
+          "id": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+          "slug": "prove-68aeeb25",
+          "title": "Prove Artifact 68aeeb25",
+          "description": "Temporary artifact created by prove-downloads-mcp.",
+          "platform": "other",
+          "version": "1.0.0",
+          "r2Key": "downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+          "fileName": "prove-v1.zip",
+          "sizeBytes": 37,
+          "sizeLabel": "37 B",
+          "contentType": "application/zip",
+          "etag": "15a82a2741eb8534cb686f188707deea",
+          "sha256": "cc01c45f2c4cf4e17e97ca14329cfbeabbdbf2aca930c5b3e49f124d3211955f",
+          "published": true,
+          "sortOrder": 99,
+          "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+          "landingUrl": "https://www.potenciaapps.com.br/downloads/prove-68aeeb25",
+          "createdBy": "Wu9M576IJOHTVbqliRcHukSJh8VNgPOU",
+          "createdAt": "2026-12-02T21:22:19.873Z",
+          "createdAtMs": 1796246539873,
+          "updatedAt": "2026-12-02T21:22:19.873Z",
+          "updatedAtMs": 1796246539873,
+          "fileUpdatedAt": "2026-12-02T21:22:19.873Z",
+          "fileUpdatedAtMs": 1796246539873
+        }
+      ]
+    }
+  },
+  {
+    "tool": "upload_file_base64",
+    "args": {
+      "slug": "prove-68aeeb25",
+      "version": "2.0.0",
+      "fileName": "prove-v2.zip",
+      "contentType": "application/zip",
+      "dataBase64": "<60 base64 chars>"
+    },
+    "isError": false,
+    "result": {
+      "uploadKey": "downloads/prove-68aeeb25/2.0.0/prove-v2.zip",
+      "bucket": "potencia-downloads",
+      "fileName": "prove-v2.zip",
+      "sizeBytes": 45,
+      "sizeLabel": "45 B",
+      "contentType": "application/zip",
+      "etag": "2593b85cf44f94ec04f5b3b129711e4a",
+      "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/2.0.0/prove-v2.zip"
+    }
+  },
+  {
+    "tool": "update_download",
+    "args": {
+      "slug": "prove-68aeeb25",
+      "version": "2.0.0",
+      "uploadKey": "downloads/prove-68aeeb25/2.0.0/prove-v2.zip",
+      "sha256": "11ba07b939f7fefdc4786571d61735db79632fd32a7b1ee53d5297b26fc7593e"
+    },
+    "isError": false,
+    "result": {
+      "updated": true,
+      "rolledBackTo": null,
+      "download": {
+        "id": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+        "slug": "prove-68aeeb25",
+        "title": "Prove Artifact 68aeeb25",
+        "description": "Temporary artifact created by prove-downloads-mcp.",
+        "platform": "other",
+        "version": "2.0.0",
+        "r2Key": "downloads/prove-68aeeb25/2.0.0/prove-v2.zip",
+        "fileName": "prove-v2.zip",
+        "sizeBytes": 45,
+        "sizeLabel": "45 B",
+        "contentType": "application/zip",
+        "etag": "2593b85cf44f94ec04f5b3b129711e4a",
+        "sha256": "11ba07b939f7fefdc4786571d61735db79632fd32a7b1ee53d5297b26fc7593e",
+        "published": true,
+        "sortOrder": 99,
+        "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/2.0.0/prove-v2.zip",
+        "landingUrl": "https://www.potenciaapps.com.br/downloads/prove-68aeeb25",
+        "createdBy": "Wu9M576IJOHTVbqliRcHukSJh8VNgPOU",
+        "createdAt": "2026-12-02T21:22:19.873Z",
+        "createdAtMs": 1796246539873,
+        "updatedAt": "2026-12-02T21:22:20.537Z",
+        "updatedAtMs": 1796246540537,
+        "fileUpdatedAt": "2026-12-02T21:22:20.537Z",
+        "fileUpdatedAtMs": 1796246540537
+      },
+      "newVersion": {
+        "id": "dlv_5b3ddcf6-dc4c-4449-894d-91b6098c0555",
+        "downloadId": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+        "version": "2.0.0",
+        "r2Key": "downloads/prove-68aeeb25/2.0.0/prove-v2.zip",
+        "fileName": "prove-v2.zip",
+        "sizeBytes": 45,
+        "sizeLabel": "45 B",
+        "contentType": "application/zip",
+        "etag": "2593b85cf44f94ec04f5b3b129711e4a",
+        "sha256": "11ba07b939f7fefdc4786571d61735db79632fd32a7b1ee53d5297b26fc7593e",
+        "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/2.0.0/prove-v2.zip",
+        "createdBy": "Wu9M576IJOHTVbqliRcHukSJh8VNgPOU",
+        "createdAt": "2026-12-02T21:22:20.537Z",
+        "createdAtMs": 1796246540537
+      }
+    }
+  },
+  {
+    "tool": "update_download",
+    "args": {
+      "slug": "prove-68aeeb25",
+      "version": "2.0.0",
+      "uploadKey": "downloads/prove-68aeeb25/2.0.0/prove-v2.zip"
+    },
+    "isError": true,
+    "result": "Same-version file replacement rejected for version '2.0.0'. Bump version or set allowSameVersion: true."
+  },
+  {
+    "tool": "update_download",
+    "args": {
+      "slug": "prove-68aeeb25",
+      "published": false
+    },
+    "isError": false,
+    "result": {
+      "updated": true,
+      "rolledBackTo": null,
+      "download": {
+        "id": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+        "slug": "prove-68aeeb25",
+        "title": "Prove Artifact 68aeeb25",
+        "description": "Temporary artifact created by prove-downloads-mcp.",
+        "platform": "other",
+        "version": "2.0.0",
+        "r2Key": "downloads/prove-68aeeb25/2.0.0/prove-v2.zip",
+        "fileName": "prove-v2.zip",
+        "sizeBytes": 45,
+        "sizeLabel": "45 B",
+        "contentType": "application/zip",
+        "etag": "2593b85cf44f94ec04f5b3b129711e4a",
+        "sha256": "11ba07b939f7fefdc4786571d61735db79632fd32a7b1ee53d5297b26fc7593e",
+        "published": false,
+        "sortOrder": 99,
+        "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/2.0.0/prove-v2.zip",
+        "landingUrl": "https://www.potenciaapps.com.br/downloads/prove-68aeeb25",
+        "createdBy": "Wu9M576IJOHTVbqliRcHukSJh8VNgPOU",
+        "createdAt": "2026-12-02T21:22:19.873Z",
+        "createdAtMs": 1796246539873,
+        "updatedAt": "2026-12-02T21:22:20.583Z",
+        "updatedAtMs": 1796246540583,
+        "fileUpdatedAt": "2026-12-02T21:22:20.537Z",
+        "fileUpdatedAtMs": 1796246540537
+      },
+      "newVersion": null
+    }
+  },
+  {
+    "tool": "update_download",
+    "args": {
+      "slug": "prove-68aeeb25",
+      "rollbackToVersion": "1.0.0"
+    },
+    "isError": false,
+    "result": {
+      "updated": true,
+      "rolledBackTo": "1.0.0",
+      "download": {
+        "id": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+        "slug": "prove-68aeeb25",
+        "title": "Prove Artifact 68aeeb25",
+        "description": "Temporary artifact created by prove-downloads-mcp.",
+        "platform": "other",
+        "version": "1.0.0",
+        "r2Key": "downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+        "fileName": "prove-v1.zip",
+        "sizeBytes": 37,
+        "sizeLabel": "37 B",
+        "contentType": "application/zip",
+        "etag": "15a82a2741eb8534cb686f188707deea",
+        "sha256": "cc01c45f2c4cf4e17e97ca14329cfbeabbdbf2aca930c5b3e49f124d3211955f",
+        "published": false,
+        "sortOrder": 99,
+        "publicUrl": "https://pub-26586a5abfd04c41acdf4d8edec27840.r2.dev/downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+        "landingUrl": "https://www.potenciaapps.com.br/downloads/prove-68aeeb25",
+        "createdBy": "Wu9M576IJOHTVbqliRcHukSJh8VNgPOU",
+        "createdAt": "2026-12-02T21:22:19.873Z",
+        "createdAtMs": 1796246539873,
+        "updatedAt": "2026-12-02T21:22:20.700Z",
+        "updatedAtMs": 1796246540700,
+        "fileUpdatedAt": "2026-12-02T21:22:20.700Z",
+        "fileUpdatedAtMs": 1796246540700
+      },
+      "newVersion": null
+    }
+  },
+  {
+    "tool": "delete_download",
+    "args": {
+      "slug": "prove-68aeeb25",
+      "confirm": true,
+      "deleteFiles": true
+    },
+    "isError": false,
+    "result": {
+      "deleted": true,
+      "slug": "prove-68aeeb25",
+      "deletedId": "dl_cb3e680a-a460-4831-847b-ebd34438b4d9",
+      "deletedFiles": true,
+      "deletedKeys": [
+        "downloads/prove-68aeeb25/1.0.0/prove-v1.zip",
+        "downloads/prove-68aeeb25/2.0.0/prove-v2.zip"
+      ],
+      "skippedProtectedKeys": []
+    }
+  }
+]

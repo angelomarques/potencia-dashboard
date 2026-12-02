@@ -77,10 +77,15 @@ function presentReport(report: FinanceReport) {
     overview: {
       ...report.overview,
       incomeBrl: formatBrl(report.overview.incomeCents),
+      receivedIncomeBrl: formatBrl(report.overview.receivedIncomeCents),
       expenseBrl: formatBrl(report.overview.expenseCents),
       paidExpenseBrl: formatBrl(report.overview.paidExpenseCents),
       pendingExpenseBrl: formatBrl(report.overview.pendingExpenseCents),
       netBrl: formatBrl(report.overview.netCents),
+      realizedNetBrl: formatBrl(report.overview.realizedNetCents),
+      priorBalanceBrl: formatBrl(report.overview.priorBalanceCents),
+      overallBalanceBrl: formatBrl(report.overview.overallBalanceCents),
+      realizedOverallBalanceBrl: formatBrl(report.overview.realizedOverallBalanceCents),
     },
     scopeBreakdown: report.scopeBreakdown,
     categoryRows: report.categoryRows,
@@ -89,6 +94,7 @@ function presentReport(report: FinanceReport) {
     institutionTotal: report.institutionTotal,
     incomeGoals: report.incomeGoals,
     billSummaries: report.billSummaries,
+    pendingBills: report.pendingBills.map(presentTransaction),
     ledger: report.ledger.map(presentTransaction),
   };
 }
@@ -204,7 +210,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
     async ({ id, ...patch }) => {
       try {
         const existing = await getTransaction(userId, id);
-        if (!existing) return fail("Lançamento não encontrado");
+        if (!existing) return fail("Transaction not found");
         const updated = await updateTransaction(
           userId,
           id,
@@ -236,12 +242,21 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
   server.registerTool(
     "mark_transaction_paid",
     {
-      description: "Mark a ledger row completed. Already completed rows stay completed.",
-      inputSchema: { id: z.string() },
+      description:
+        "Mark a ledger row completed, optionally updating amountCents to the actual settled amount. Already completed rows stay completed.",
+      inputSchema: {
+        id: z.string(),
+        amountCents: z
+          .number()
+          .int()
+          .nonnegative()
+          .optional()
+          .describe("Optional actual amount in centavos if different from the estimated amount."),
+      },
     },
-    async ({ id }) => {
+    async ({ id, amountCents }) => {
       try {
-        const tx = await markTransactionPaid(userId, id);
+        const tx = await markTransactionPaid(userId, id, amountCents);
         return ok({ transaction: presentTransaction(tx) });
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
@@ -394,7 +409,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
     },
     async ({ year }) => {
       try {
-        if (!/^\d{4}$/.test(year)) return fail("Ano inválido");
+        if (!/^\d{4}$/.test(year)) return fail("Invalid year");
         return ok({ budgets: await listBudgetsForYear(userId, year) });
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
@@ -429,7 +444,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
           return ok({ yearMonth: parsed.yearMonth, replaced: true });
         }
         if (!args.categoryId || args.amountCents == null) {
-          return fail("Informe categoryId e amountCents, ou items para o mês");
+          return fail("Provide categoryId and amountCents, or items for the month");
         }
         await upsertBudget(
           userId,
@@ -488,7 +503,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
           return ok({ year: parsed.year, replaced: true });
         }
         if (!args.month || !args.stream || args.amountCents == null) {
-          return fail("Informe month, stream e amountCents, ou items para o ano");
+          return fail("Provide month, stream, and amountCents, or items for the year");
         }
         await upsertIncomeGoal(userId, args.year, args.month, args.stream, args.amountCents);
         return ok({

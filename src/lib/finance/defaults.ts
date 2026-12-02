@@ -2,52 +2,52 @@ export type StarterCategory = { slug: string; name: string };
 export type StarterInstitution = { slug: string; name: string; roleNote: string };
 
 export const STARTER_CATEGORIES: StarterCategory[] = [
-  { slug: "housing", name: "Moradia" },
-  { slug: "groceries", name: "Mercado" },
-  { slug: "utilities", name: "Contas da casa" },
-  { slug: "transportation", name: "Transporte" },
-  { slug: "health", name: "Saúde" },
-  { slug: "dining", name: "Lazer e restaurantes" },
-  { slug: "shopping", name: "Compras pessoais" },
-  { slug: "education", name: "Educação e livros" },
-  { slug: "subscriptions", name: "Assinaturas e digital" },
-  { slug: "investments", name: "Investimentos e poupança" },
-  { slug: "miscellaneous", name: "Diversos" },
-  { slug: "potencia", name: "Despesas Potencia" },
-  { slug: "loans", name: "Empréstimos e dívidas" },
-  { slug: "family", name: "Reembolsos familiares" },
+  { slug: "housing", name: "Housing" },
+  { slug: "groceries", name: "Groceries" },
+  { slug: "utilities", name: "Utilities" },
+  { slug: "transportation", name: "Transportation" },
+  { slug: "health", name: "Health" },
+  { slug: "dining", name: "Dining & leisure" },
+  { slug: "shopping", name: "Personal shopping" },
+  { slug: "education", name: "Education & books" },
+  { slug: "subscriptions", name: "Subscriptions & digital" },
+  { slug: "investments", name: "Investments & savings" },
+  { slug: "miscellaneous", name: "Miscellaneous" },
+  { slug: "potencia", name: "Potencia expenses" },
+  { slug: "loans", name: "Loans & debt" },
+  { slug: "family", name: "Family reimbursements" },
 ];
 
 export const STARTER_INSTITUTIONS: StarterInstitution[] = [
   {
     slug: "bb",
     name: "Banco do Brasil",
-    roleNote: "Conta principal, salário e débitos fixos",
+    roleNote: "Main account, salary, and fixed debits",
   },
   {
     slug: "inter",
     name: "Banco Inter",
-    roleNote: "Investimentos e entradas de freelance",
+    roleNote: "Investments and freelance income",
   },
   {
     slug: "c6",
     name: "Banco C6",
-    roleNote: "Cartão e despesas no débito",
+    roleNote: "Card and debit expenses",
   },
   {
     slug: "santander",
     name: "Banco Santander",
-    roleNote: "Cartão digital e compras",
+    roleNote: "Digital card and purchases",
   },
   {
     slug: "nubank",
     name: "Nubank",
-    roleNote: "Conta corrente e cartão",
+    roleNote: "Checking account and card",
   },
   {
     slug: "paypal",
     name: "PayPal",
-    roleNote: "Recebimentos internacionais e carteira digital",
+    roleNote: "International receipts and digital wallet",
   },
 ];
 

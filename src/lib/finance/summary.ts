@@ -16,7 +16,9 @@ import type {
   IncomeMonthRow,
   InstitutionActivityRow,
   LineHealth,
+  PriorYearBalance,
   RevenueStream,
+  ScopeBalanceMap,
   ScopeTotals,
   TotalHealth,
 } from "./types";
@@ -28,6 +30,7 @@ export type FinanceReportInput = {
   budgets: FinanceBudget[];
   goals: FinanceIncomeGoal[];
   query: FinanceQuery;
+  priorYearBalance?: PriorYearBalance;
 };
 
 function inPeriod(occurredOn: string, query: FinanceQuery): boolean {
@@ -134,6 +137,34 @@ function cashEffect(tx: FinanceTransaction): CashEffect {
 
 function emptyScope(): ScopeTotals {
   return { incomeCents: 0, expenseCents: 0, netCents: 0 };
+}
+
+function scopeBalance(
+  balance: ScopeBalanceMap | undefined,
+  scope: FinanceQuery["scope"],
+): number {
+  if (!balance) return 0;
+  if (scope === "personal") return balance.personal;
+  if (scope === "company") return balance.company;
+  return balance.personal + balance.company;
+}
+
+function balanceDelta(tx: FinanceTransaction, realizedOnly: boolean): number {
+  if (realizedOnly && tx.status !== "completed") return 0;
+  switch (tx.type) {
+    case "income":
+      return tx.amountCents;
+    case "opening_balance":
+      return tx.status === "completed" ? tx.amountCents : 0;
+    case "expense":
+      return -tx.amountCents;
+    case "transfer":
+      return 0;
+    default: {
+      const unreachable: never = tx.type;
+      throw new Error(unreachable);
+    }
+  }
 }
 
 function categoryRow(
@@ -317,11 +348,16 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
 
   const overview: FinanceOverview = {
     incomeCents: 0,
+    receivedIncomeCents: 0,
     pendingIncomeCents: 0,
     expenseCents: 0,
     paidExpenseCents: 0,
     pendingExpenseCents: 0,
     netCents: 0,
+    realizedNetCents: 0,
+    priorBalanceCents: 0,
+    overallBalanceCents: 0,
+    realizedOverallBalanceCents: 0,
     savingsRate: 0,
     budgetCents: 0,
     budgetUsed: 0,
@@ -336,6 +372,7 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
       case "income":
         overview.incomeCents += tx.amountCents;
         if (tx.status === "pending") overview.pendingIncomeCents += tx.amountCents;
+        else overview.receivedIncomeCents += tx.amountCents;
         break;
       case "expense":
         overview.expenseCents += tx.amountCents;
@@ -359,7 +396,24 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
       }
     }
   }
+  let priorBalanceCents = scopeBalance(input.priorYearBalance?.estimated, query.scope);
+  let realizedPriorBalanceCents = scopeBalance(input.priorYearBalance?.realized, query.scope);
+  if (query.period.kind === "month") {
+    const targetMonth = query.period.yearMonth;
+    for (const tx of yearTxs) {
+      if (tx.occurredOn.slice(0, 7) < targetMonth) {
+        priorBalanceCents += balanceDelta(tx, false);
+        realizedPriorBalanceCents += balanceDelta(tx, true);
+      }
+    }
+  }
   overview.netCents = overview.incomeCents - overview.expenseCents;
+  overview.realizedNetCents = overview.receivedIncomeCents - overview.paidExpenseCents;
+  overview.priorBalanceCents = priorBalanceCents;
+  overview.overallBalanceCents =
+    priorBalanceCents + overview.openingBalanceCents + overview.netCents;
+  overview.realizedOverallBalanceCents =
+    realizedPriorBalanceCents + overview.openingBalanceCents + overview.realizedNetCents;
   overview.savingsRate =
     overview.incomeCents === 0 ? 0 : overview.netCents / overview.incomeCents;
 
@@ -397,7 +451,7 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
     categoryRows.push(
       categoryRow(
         null,
-        "Sem categoria",
+        "Uncategorized",
         0,
         uncategorized,
         overview.expenseCents,
@@ -505,6 +559,33 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
     if (summary) billSummaries[tx.id] = summary;
   }
 
+  const pendingBills = input.transactions
+    .filter((tx) => {
+      if (tx.type !== "expense" || tx.status !== "pending") return false;
+      if (tx.entryKind === "bill") {
+        const summary = billSummariesById.get(tx.id);
+        const ownPortionMatches =
+          inPeriod(tx.occurredOn, query) &&
+          scopeOk(tx.scope, query) &&
+          (!summary || summary.childCount === 0 || summary.unitemizedCents > 0);
+        const childMatches = (childrenByBillId.get(tx.id) ?? []).some(
+          (child) => inPeriod(tx.occurredOn, query) && scopeOk(child.scope, query),
+        );
+        return ownPortionMatches || childMatches;
+      }
+      if (tx.parentId && billsById.has(tx.parentId)) return false;
+      return inPeriod(tx.occurredOn, query) && scopeOk(tx.scope, query);
+    })
+    .map((tx) => {
+      if (tx.entryKind !== "bill") return tx;
+      const summary = billSummariesById.get(tx.id);
+      return summary ? { ...tx, amountCents: summary.effectiveTotalCents } : tx;
+    })
+    .sort((a, b) => {
+      if (a.occurredOn !== b.occurredOn) return a.occurredOn < b.occurredOn ? -1 : 1;
+      return a.createdAt - b.createdAt;
+    });
+
   return {
     query,
     overview,
@@ -515,6 +596,7 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
     institutionTotal,
     incomeGoals: buildIncomeGoals(yearTxs, input.goals, year, query.asOf),
     billSummaries,
+    pendingBills,
     ledger,
   };
 }

@@ -439,3 +439,56 @@ export type FinanceTransactionRow = typeof financeTransactions.$inferSelect;
 export type FinanceBudgetRow = typeof financeBudgets.$inferSelect;
 export type FinanceIncomeGoalRow = typeof financeIncomeGoals.$inferSelect;
 
+export const downloads = sqliteTable(
+  "downloads",
+  {
+    id: text("id").primaryKey(),
+    slug: text("slug").notNull().unique(),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    platform: text("platform").notNull(),
+    version: text("version").notNull(),
+    r2Key: text("r2_key").notNull(),
+    fileName: text("file_name").notNull(),
+    sizeBytes: integer("size_bytes", { mode: "number" }).notNull(),
+    contentType: text("content_type").notNull(),
+    etag: text("etag"),
+    sha256: text("sha256"),
+    published: integer("published", { mode: "boolean" }).notNull().default(true),
+    sortOrder: integer("sort_order", { mode: "number" }).notNull().default(0),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+    fileUpdatedAt: integer("file_updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_downloads_published_sort").on(t.published, t.sortOrder, t.title),
+  ],
+);
+
+export const downloadVersions = sqliteTable(
+  "download_versions",
+  {
+    id: text("id").primaryKey(),
+    downloadId: text("download_id")
+      .notNull()
+      .references(() => downloads.id, { onDelete: "cascade" }),
+    version: text("version").notNull(),
+    r2Key: text("r2_key").notNull(),
+    fileName: text("file_name").notNull(),
+    sizeBytes: integer("size_bytes", { mode: "number" }).notNull(),
+    contentType: text("content_type").notNull(),
+    etag: text("etag"),
+    sha256: text("sha256"),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("idx_download_versions_download").on(t.downloadId, t.createdAt),
+    index("idx_download_versions_lookup").on(t.downloadId, t.version, t.createdAt),
+  ],
+);
+
+export type DownloadRow = typeof downloads.$inferSelect;
+export type DownloadVersionRow = typeof downloadVersions.$inferSelect;
+

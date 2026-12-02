@@ -61,6 +61,10 @@ type FormState = {
   expandInstallments: boolean;
 };
 
+function centsToInput(cents: number): string {
+  return (cents / 100).toFixed(2).replace(".", ",");
+}
+
 function emptyForm(date: string): FormState {
   return {
     id: null,
@@ -95,7 +99,7 @@ function formFrom(tx: FinanceTransaction): FormState {
     parentId: tx.parentId ?? "",
     occurredOn: tx.occurredOn,
     description: tx.description,
-    amount: (tx.amountCents / 100).toFixed(2).replace(".", ","),
+    amount: centsToInput(tx.amountCents),
     categoryId: tx.categoryId ?? "",
     type: tx.type,
     institutionId: tx.institutionId ?? "",
@@ -106,7 +110,7 @@ function formFrom(tx: FinanceTransaction): FormState {
     installmentCount: tx.installmentCount == null ? "" : String(tx.installmentCount),
     recurrence: tx.recurrence,
     recurrenceEndOn: tx.recurrenceEndOn ?? "",
-    owedBack: tx.owedBackCents ? (tx.owedBackCents / 100).toFixed(2).replace(".", ",") : "",
+    owedBack: tx.owedBackCents ? centsToInput(tx.owedBackCents) : "",
     owedBackPending: tx.owedBackPending,
     scope: tx.scope,
     revenueStream: tx.revenueStream ?? "",
@@ -124,7 +128,7 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
     validateStatus: () => true,
   });
   if (response.status >= 400) {
-    throw new Error(response.data?.error || "Não foi possível salvar");
+    throw new Error(response.data?.error || "Could not save");
   }
   return response.data;
 }
@@ -146,10 +150,10 @@ function scheduleLabel(tx: FinanceTransaction): string | null {
     return `${tx.installmentIndex}/${tx.installmentCount}`;
   }
   if (tx.recurrence === "monthly") {
-    return tx.recurrenceEndOn ? `mensal até ${formatDateBr(tx.recurrenceEndOn)}` : "mensal";
+    return tx.recurrenceEndOn ? `monthly until ${formatDateBr(tx.recurrenceEndOn)}` : "monthly";
   }
   if (tx.recurrence === "yearly") {
-    return tx.recurrenceEndOn ? `anual até ${formatDateBr(tx.recurrenceEndOn)}` : "anual";
+    return tx.recurrenceEndOn ? `yearly until ${formatDateBr(tx.recurrenceEndOn)}` : "yearly";
   }
   return null;
 }
@@ -162,6 +166,8 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
+  const [payingAmount, setPayingAmount] = useState("");
   const [budgets, setBudgets] = useState<Record<string, string>>(() => {
     const month =
       initial.report.query.period.kind === "month"
@@ -172,7 +178,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
       const found = initial.budgets.find(
         (budget) => budget.categoryId === category.id && budget.yearMonth === month,
       );
-      next[category.id] = found ? (found.amountCents / 100).toFixed(2).replace(".", ",") : "";
+      next[category.id] = found ? centsToInput(found.amountCents) : "";
     }
     return next;
   });
@@ -184,12 +190,19 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   const monthNumber = Number(month.slice(5, 7));
   const goalMonth = screen.report.incomeGoals.months[monthNumber - 1];
   const [goalAmounts, setGoalAmounts] = useState<Record<RevenueStream, string>>({
-    salary: goalMonth ? (goalMonth.salaryCents / 100).toFixed(2).replace(".", ",") : "",
-    freelance: goalMonth ? (goalMonth.freelanceCents / 100).toFixed(2).replace(".", ",") : "",
-    investments: goalMonth
-      ? (goalMonth.investmentsCents / 100).toFixed(2).replace(".", ",")
-      : "",
+    salary: goalMonth ? centsToInput(goalMonth.salaryCents) : "",
+    freelance: goalMonth ? centsToInput(goalMonth.freelanceCents) : "",
+    investments: goalMonth ? centsToInput(goalMonth.investmentsCents) : "",
   });
+
+  const categoryNameById = useMemo(
+    () => new Map(screen.categories.map((category) => [category.id, category.name])),
+    [screen.categories],
+  );
+  const institutionNameById = useMemo(
+    () => new Map(screen.institutions.map((institution) => [institution.id, institution.name])),
+    [screen.institutions],
+  );
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
@@ -212,7 +225,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
       await task();
       await reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha");
+      setError(err instanceof Error ? err.message : "Request failed");
     } finally {
       setBusy(false);
     }
@@ -223,9 +236,9 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
       form.entryKind === "bill" && !form.amount.trim()
         ? 0
         : parseBrlToCents(form.amount);
-    if (amountCents == null) throw new Error("Informe um valor em reais, como 12,34");
+    if (amountCents == null) throw new Error("Enter an amount in BRL, e.g. 12,34");
     const owed = form.owedBack.trim() ? parseBrlToCents(form.owedBack) : 0;
-    if (owed == null) throw new Error("Valor a receber inválido");
+    if (owed == null) throw new Error("Invalid reimbursement amount");
     const installmentIndex = form.installmentIndex.trim()
       ? Number(form.installmentIndex)
       : null;
@@ -261,10 +274,6 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
     };
   }
 
-  const categoryNameById = useMemo(
-    () => new Map(screen.categories.map((category) => [category.id, category.name])),
-    [screen.categories],
-  );
   const bills = useMemo(
     () => screen.report.ledger.filter((tx) => tx.entryKind === "bill"),
     [screen.report.ledger],
@@ -286,28 +295,32 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   }, [bills, screen.report.ledger]);
 
   const overview = screen.report.overview;
+  const pendingBills = screen.report.pendingBills;
+  const periodLabel = period.kind === "year" ? "year" : "month";
+  const periodAdjective = period.kind === "year" ? "annual" : "monthly";
+  const periodAdjectiveTitle = period.kind === "year" ? "Annual" : "Monthly";
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 p-4 md:p-6" data-testid="finance-screen">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Finanças</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Finance</h1>
           <p className="text-sm text-muted-foreground">
-            Pessoal e empresa. Os totais saem do livro caixa, em reais.
+            Personal and company. Totals come from the ledger, in BRL.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" asChild>
-            <a href={`/financas?month=${shiftMonth(month, -1)}&scope=${scope}`}>Mês anterior</a>
+            <a href={`/financas?month=${shiftMonth(month, -1)}&scope=${scope}`}>Previous month</a>
           </Button>
           <span className="text-sm font-medium" data-testid="finance-month">
             {MONTH_LABEL[monthNumber - 1]} {year}
           </span>
           <Button variant="outline" size="sm" asChild>
-            <a href={`/financas?month=${shiftMonth(month, 1)}&scope=${scope}`}>Próximo mês</a>
+            <a href={`/financas?month=${shiftMonth(month, 1)}&scope=${scope}`}>Next month</a>
           </Button>
           <Button variant="outline" size="sm" asChild>
-            <a href={`/financas?year=${year}&scope=${scope}`}>Ano</a>
+            <a href={`/financas?year=${year}&scope=${scope}`}>Year</a>
           </Button>
         </div>
       </header>
@@ -324,7 +337,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
 
       {!screen.storageConfigured ? (
         <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
-          O banco ainda não está configurado neste ambiente.
+          The database is not configured in this environment yet.
         </p>
       ) : null}
       {error ? (
@@ -333,36 +346,176 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
         </p>
       ) : null}
 
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" data-testid="finance-overview">
-        <Metric label="Receitas" value={formatBrl(overview.incomeCents)} testId="finance-income" />
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="finance-overview">
         <Metric
-          label="Despesas"
+          label="Income"
+          value={formatBrl(overview.incomeCents)}
+          detail={`Received ${formatBrl(overview.receivedIncomeCents)} · Expected ${formatBrl(overview.pendingIncomeCents)}`}
+          testId="finance-income"
+        />
+        <Metric
+          label="Expenses"
           value={formatBrl(overview.expenseCents)}
-          detail={`Pagas ${formatBrl(overview.paidExpenseCents)} · Pendentes ${formatBrl(overview.pendingExpenseCents)}`}
+          detail={`Paid ${formatBrl(overview.paidExpenseCents)} · Pending ${formatBrl(overview.pendingExpenseCents)}`}
           testId="finance-expenses"
         />
-        <Metric label="Saldo" value={formatBrl(overview.netCents)} testId="finance-net" />
-        <Metric label="Taxa de poupança" value={formatPercent(overview.savingsRate)} testId="finance-savings" />
-        <Metric label="Orçamento usado" value={formatPercent(overview.budgetUsed)} testId="finance-budget-used" />
+        <Metric
+          label={`Estimated ${periodAdjective} net balance`}
+          value={formatBrl(overview.netCents)}
+          detail={`Realized ${formatBrl(overview.realizedNetCents)} · ${periodAdjectiveTitle} estimate (income minus expenses)`}
+          testId="finance-net"
+        />
+        <Metric
+          label="Estimated overall balance"
+          value={formatBrl(overview.overallBalanceCents)}
+          detail={`Realized to date ${formatBrl(overview.realizedOverallBalanceCents)} · Prior months ${formatBrl(overview.priorBalanceCents)}${overview.openingBalanceCents > 0 ? ` · Opening ${formatBrl(overview.openingBalanceCents)}` : ""}`}
+          testId="finance-overall-balance"
+        />
+        <Metric label="Savings rate" value={formatPercent(overview.savingsRate)} testId="finance-savings" />
+        <Metric label="Budget used" value={formatPercent(overview.budgetUsed)} testId="finance-budget-used" />
       </section>
 
       <p className="text-sm text-muted-foreground" data-testid="finance-owed">
-        A receber de reembolsos: {formatBrl(overview.owedBackCents)}. Saldos iniciais no período:{" "}
-        {formatBrl(overview.openingBalanceCents)}. Pessoal {formatBrl(screen.report.scopeBreakdown.personal.netCents)} · Empresa{" "}
+        Owed back in reimbursements: {formatBrl(overview.owedBackCents)}. Opening balances in period:{" "}
+        {formatBrl(overview.openingBalanceCents)}. Personal {formatBrl(screen.report.scopeBreakdown.personal.netCents)} · Company{" "}
         {formatBrl(screen.report.scopeBreakdown.company.netCents)}.
       </p>
 
+      <section className="rounded-xl border bg-card p-4" data-testid="finance-pending-bills">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-semibold">Pending bills</h2>
+          <p className="text-sm text-muted-foreground">
+            {pendingBills.length} {pendingBills.length === 1 ? "bill" : "bills"} · Total{" "}
+            {formatBrl(overview.pendingExpenseCents)}
+          </p>
+        </div>
+        {pendingBills.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No pending bills this {periodLabel}.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {pendingBills.map((tx) => {
+              const categoryName = tx.categoryId ? categoryNameById.get(tx.categoryId) : undefined;
+              const institutionName = tx.institutionId
+                ? institutionNameById.get(tx.institutionId)
+                : undefined;
+              const summary =
+                tx.entryKind === "bill" ? screen.report.billSummaries[tx.id] : undefined;
+              const itemCountLabel = summary
+                ? `${summary.childCount} ${summary.childCount === 1 ? "item" : "items"}`
+                : null;
+              const schedule = scheduleLabel(tx);
+              const meta = [
+                formatDateBr(tx.occurredOn),
+                categoryName,
+                institutionName,
+                PAYMENT_LABEL[tx.paymentMethod],
+                itemCountLabel,
+                schedule,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              const isPaying = payingBillId === tx.id;
+              return (
+                <li
+                  key={tx.id}
+                  className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm first:border-0 first:pt-0"
+                  data-testid={`finance-pending-bill-${tx.id}`}
+                >
+                  <div>
+                    <p className="font-medium">
+                      {tx.entryKind === "bill" ? (
+                        <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
+                          Bill
+                        </span>
+                      ) : null}
+                      {tx.description}
+                    </p>
+                    <p className="text-xs text-muted-foreground">{meta}</p>
+                  </div>
+                  {isPaying ? (
+                    <form
+                      className="flex flex-wrap items-center gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void run(async () => {
+                          const actualCents = parseBrlToCents(payingAmount);
+                          if (actualCents == null) {
+                            throw new Error("Enter an amount in BRL, e.g. 12,34");
+                          }
+                          await call("POST", `/api/finance/transactions/${tx.id}/pay`, {
+                            amountCents: actualCents,
+                          });
+                          setPayingBillId(null);
+                          setPayingAmount("");
+                        });
+                      }}
+                    >
+                      <input
+                        className="w-28 rounded-md border px-2 py-1 text-sm"
+                        inputMode="decimal"
+                        placeholder="0,00"
+                        aria-label="Amount paid"
+                        data-testid={`finance-pay-amount-${tx.id}`}
+                        value={payingAmount}
+                        onChange={(event) => setPayingAmount(event.target.value)}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={busy}
+                        data-testid={`finance-pay-confirm-${tx.id}`}
+                      >
+                        Confirm
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setPayingBillId(null);
+                          setPayingAmount("");
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium">{formatBrl(tx.amountCents)}</span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          setPayingBillId(tx.id);
+                          setPayingAmount(centsToInput(tx.amountCents));
+                        }}
+                      >
+                        Mark paid
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
       <section className="grid gap-4 lg:grid-cols-2">
         <article className="rounded-xl border bg-card p-4" data-testid="finance-categories">
-          <h2 className="mb-3 font-semibold">Despesas por categoria</h2>
+          <h2 className="mb-3 font-semibold">Expenses by category</h2>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="text-muted-foreground">
                 <tr>
-                  <th className="py-1 pr-2">Categoria</th>
-                  <th className="py-1 pr-2">Orçado</th>
-                  <th className="py-1 pr-2">Real</th>
-                  <th className="py-1">Parte</th>
+                  <th className="py-1 pr-2">Category</th>
+                  <th className="py-1 pr-2">Budget</th>
+                  <th className="py-1 pr-2">Actual</th>
+                  <th className="py-1">Share</th>
                 </tr>
               </thead>
               <tbody>
@@ -379,7 +532,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
           </div>
         </article>
         <article className="rounded-xl border bg-card p-4" data-testid="finance-institutions">
-          <h2 className="mb-3 font-semibold">Bancos e carteiras</h2>
+          <h2 className="mb-3 font-semibold">Banks &amp; wallets</h2>
           <ul className="flex flex-col gap-3">
             {screen.report.institutions.map((row) => (
               <li key={row.institutionId ?? row.name} className="border-t pt-2 first:border-0 first:pt-0">
@@ -389,7 +542,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                 </div>
                 <p className="text-xs text-muted-foreground">{row.roleNote}</p>
                 <p className="text-xs text-muted-foreground">
-                  Entradas {formatBrl(row.inflowCents)} · Saídas {formatBrl(row.cashOutCents)} · Pendente{" "}
+                  Inflows {formatBrl(row.inflowCents)} · Outflows {formatBrl(row.cashOutCents)} · Pending{" "}
                   {formatBrl(row.pendingCents)} · {formatPercent(row.activityShare)}
                 </p>
               </li>
@@ -399,7 +552,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
       </section>
 
       <section className="rounded-xl border bg-card p-4" data-testid="finance-ledger">
-        <h2 className="mb-3 font-semibold">Livro caixa</h2>
+        <h2 className="mb-3 font-semibold">Ledger</h2>
         <form
           className="mb-4 grid gap-2 md:grid-cols-4"
           data-testid="finance-form"
@@ -417,7 +570,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
           }}
         >
           <label className="text-xs font-medium">
-            Tipo de registro
+            Entry kind
             <select
               className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
               value={form.entryKind}
@@ -438,26 +591,26 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
             </select>
           </label>
           <label className="text-xs font-medium">
-            Data
+            Date
             <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" type="date" value={form.occurredOn} onChange={(event) => setForm({ ...form, occurredOn: event.target.value })} required />
           </label>
           <label className="text-xs font-medium md:col-span-2">
-            Descrição
+            Description
             <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} required />
           </label>
           <label className="text-xs font-medium">
-            Valor
+            Amount (R$)
             <input
               className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
               inputMode="decimal"
-              placeholder={form.entryKind === "bill" ? "0,00 (ou soma dos itens)" : "0,00"}
+              placeholder={form.entryKind === "bill" ? "0,00 (or sum of items)" : "0,00"}
               value={form.amount}
               onChange={(event) => setForm({ ...form, amount: event.target.value })}
               required={form.entryKind !== "bill"}
             />
           </label>
           <label className="text-xs font-medium">
-            Tipo
+            Type
             <select
               className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm disabled:opacity-60"
               disabled={form.entryKind === "bill"}
@@ -478,7 +631,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
           </label>
           {form.entryKind === "transaction" && form.type === "expense" ? (
             <label className="text-xs font-medium">
-              Pertence à fatura
+              Parent bill
               <select
                 className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
                 value={form.parentId}
@@ -492,7 +645,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                   });
                 }}
               >
-                <option value="">Nenhuma (avulso)</option>
+                <option value="">None (standalone)</option>
                 {bills.map((bill) => (
                   <option key={bill.id} value={bill.id}>
                     {bill.description} ({formatDateBr(bill.occurredOn)})
@@ -502,25 +655,25 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
             </label>
           ) : null}
           <label className="text-xs font-medium">
-            Categoria
+            Category
             <select className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.categoryId} onChange={(event) => setForm({ ...form, categoryId: event.target.value })}>
-              <option value="">Sem categoria</option>
+              <option value="">Uncategorized</option>
               {screen.categories.map((category) => (
                 <option key={category.id} value={category.id}>{category.name}</option>
               ))}
             </select>
           </label>
           <label className="text-xs font-medium">
-            Instituição
+            Institution
             <select className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.institutionId} onChange={(event) => setForm({ ...form, institutionId: event.target.value })}>
-              <option value="">Nenhuma</option>
+              <option value="">None</option>
               {screen.institutions.map((institution) => (
                 <option key={institution.id} value={institution.id}>{institution.name}</option>
               ))}
             </select>
           </label>
           <label className="text-xs font-medium">
-            Pagamento
+            Payment
             <select className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.paymentMethod} onChange={(event) => setForm({ ...form, paymentMethod: event.target.value as PaymentMethod })}>
               {METHODS.map((method) => (
                 <option key={method} value={method}>{PAYMENT_LABEL[method]}</option>
@@ -541,17 +694,17 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
             </select>
           </label>
           <label className="text-xs font-medium">
-            Escopo
+            Scope
             <select className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.scope} onChange={(event) => setForm({ ...form, scope: event.target.value as FinanceScope })}>
-              <option value="personal">Pessoal</option>
-              <option value="company">Empresa</option>
+              <option value="personal">Personal</option>
+              <option value="company">Company</option>
             </select>
           </label>
           {form.type === "income" ? (
             <label className="text-xs font-medium">
-              Fonte
+              Source
               <select className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.revenueStream} onChange={(event) => setForm({ ...form, revenueStream: event.target.value as RevenueStream })}>
-                <option value="">Escolha</option>
+                <option value="">Select</option>
                 {STREAMS.map((stream) => (
                   <option key={stream} value={stream}>{STREAM_LABEL[stream]}</option>
                 ))}
@@ -560,24 +713,24 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
           ) : null}
           {form.type === "transfer" ? (
             <label className="text-xs font-medium">
-              Direção
+              Direction
               <select className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.transferDirection} onChange={(event) => setForm({ ...form, transferDirection: event.target.value as "in" | "out" })}>
-                <option value="">Escolha</option>
-                <option value="in">Entrada</option>
-                <option value="out">Saída</option>
+                <option value="">Select</option>
+                <option value="in">In</option>
+                <option value="out">Out</option>
               </select>
             </label>
           ) : null}
           <label className="text-xs font-medium">
-            Parcela
+            Installment
             <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" placeholder="1" value={form.installmentIndex} onChange={(event) => setForm({ ...form, installmentIndex: event.target.value })} />
           </label>
           <label className="text-xs font-medium">
-            Total de parcelas
+            Total installments
             <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" placeholder="3" value={form.installmentCount} onChange={(event) => setForm({ ...form, installmentCount: event.target.value })} />
           </label>
           <label className="text-xs font-medium">
-            Recorrência
+            Recurrence
             <select
               className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
               value={form.recurrence}
@@ -598,7 +751,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
             </select>
           </label>
           <label className="text-xs font-medium">
-            Fim da recorrência
+            Recurrence end
             <input
               className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
               type="date"
@@ -615,30 +768,30 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
             />
           </label>
           <label className="text-xs font-medium">
-            A receber
+            Owed back (R$)
             <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" placeholder="0,00" value={form.owedBack} onChange={(event) => setForm({ ...form, owedBack: event.target.value })} />
           </label>
           <label className="flex items-center gap-2 text-xs font-medium md:col-span-2">
             <input type="checkbox" checked={form.owedBackPending} onChange={(event) => setForm({ ...form, owedBackPending: event.target.checked })} />
-            Reembolso ainda pendente
+            Reimbursement still pending
           </label>
           {form.entryKind === "transaction" ? (
             <label className="flex items-center gap-2 text-xs font-medium md:col-span-2">
               <input type="checkbox" checked={form.expandInstallments} onChange={(event) => setForm({ ...form, expandInstallments: event.target.checked })} />
-              Gerar parcelas mensais
+              Generate monthly installments
             </label>
           ) : null}
           <label className="text-xs font-medium md:col-span-4">
-            Notas
+            Notes
             <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
           </label>
           <div className="flex gap-2 md:col-span-4">
             <Button type="submit" disabled={busy} data-testid="finance-save">
-              {form.id ? "Salvar lançamento" : "Adicionar lançamento"}
+              {form.id ? "Save transaction" : "Add transaction"}
             </Button>
             {form.id ? (
               <Button type="button" variant="outline" onClick={() => setForm(emptyForm(form.occurredOn))}>
-                Cancelar
+                Cancel
               </Button>
             ) : null}
           </div>
@@ -657,16 +810,16 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                     <div>
                       <p className="font-medium">
                         <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
-                          Fatura
+                          Bill
                         </span>
                         {tx.description}{" "}
                         <span className="font-normal text-muted-foreground">
                           {formatDateBr(tx.occurredOn)} · {STATUS_LABEL[tx.status]} · {childCount}{" "}
-                          {childCount === 1 ? "item" : "itens"}
+                          {childCount === 1 ? "item" : "items"}
                           {hasBreakdown && summary
-                            ? ` · ${formatBrl(summary.childrenTotalCents)} detalhados · ${formatBrl(summary.unitemizedCents)} não detalhados`
+                            ? ` · ${formatBrl(summary.childrenTotalCents)} itemized · ${formatBrl(summary.unitemizedCents)} unitemized`
                             : ""}
-                          {tx.owedBackPending ? ` · a receber ${formatBrl(tx.owedBackCents)}` : ""}
+                          {tx.owedBackPending ? ` · owed back ${formatBrl(tx.owedBackCents)}` : ""}
                         </span>
                       </p>
                       {tx.notes ? <p className="text-xs text-muted-foreground">{tx.notes}</p> : null}
@@ -675,7 +828,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                       <span className="font-medium">{formatBrl(-effectiveTotal)}</span>
                       {tx.status === "pending" ? (
                         <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("POST", `/api/finance/transactions/${tx.id}/pay`, {}))}>
-                          Marcar pago
+                          Mark paid
                         </Button>
                       ) : null}
                       <Button
@@ -690,14 +843,15 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                             institutionId: tx.institutionId ?? "",
                             paymentMethod: tx.paymentMethod,
                             status: tx.status,
+                            scope: tx.scope,
                           })
                         }
                       >
-                        + Adicionar item
+                        + Add item
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => setForm(formFrom(tx))}>Editar</Button>
+                      <Button size="sm" variant="outline" onClick={() => setForm(formFrom(tx))}>Edit</Button>
                       <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("DELETE", `/api/finance/transactions/${tx.id}`))}>
-                        Excluir
+                        Delete
                       </Button>
                     </div>
                   </div>
@@ -720,7 +874,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                                   {categoryName ? ` · ${categoryName}` : ""}
                                   {childSchedule ? ` · ${childSchedule}` : ""}
                                   {child.owedBackPending
-                                    ? ` · a receber ${formatBrl(child.owedBackCents)}`
+                                    ? ` · owed back ${formatBrl(child.owedBackCents)}`
                                     : ""}
                                 </span>
                               </p>
@@ -731,10 +885,10 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                             <div className="flex items-center gap-2">
                               <span>{formatBrl(-child.amountCents)}</span>
                               <Button size="sm" variant="outline" onClick={() => setForm(formFrom(child))}>
-                                Editar
+                                Edit
                               </Button>
                               <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("DELETE", `/api/finance/transactions/${child.id}`))}>
-                                Excluir
+                                Delete
                               </Button>
                             </div>
                           </li>
@@ -755,7 +909,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                     <span className="font-normal text-muted-foreground">
                       {formatDateBr(tx.occurredOn)} · {TX_TYPE_LABEL[tx.type]} · {STATUS_LABEL[tx.status]}
                       {schedule ? ` · ${schedule}` : ""}
-                      {tx.owedBackPending ? ` · a receber ${formatBrl(tx.owedBackCents)}` : ""}
+                      {tx.owedBackPending ? ` · owed back ${formatBrl(tx.owedBackCents)}` : ""}
                     </span>
                   </p>
                   {tx.notes ? <p className="text-xs text-muted-foreground">{tx.notes}</p> : null}
@@ -764,35 +918,35 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                   <span>{formatBrl(tx.type === "expense" ? -tx.amountCents : tx.amountCents)}</span>
                   {tx.status === "pending" ? (
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("POST", `/api/finance/transactions/${tx.id}/pay`, {}))}>
-                      Marcar pago
+                      Mark paid
                     </Button>
                   ) : null}
-                  <Button size="sm" variant="outline" onClick={() => setForm(formFrom(tx))}>Editar</Button>
+                  <Button size="sm" variant="outline" onClick={() => setForm(formFrom(tx))}>Edit</Button>
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("DELETE", `/api/finance/transactions/${tx.id}`))}>
-                    Excluir
+                    Delete
                   </Button>
                 </div>
               </li>
             );
           })}
           {topLevelLedger.length === 0 ? (
-            <li className="text-sm text-muted-foreground">Nenhum lançamento neste período.</li>
+            <li className="text-sm text-muted-foreground">No transactions in this period.</li>
           ) : null}
         </ul>
       </section>
 
       <section className="rounded-xl border bg-card p-4" data-testid="finance-budget">
-        <h2 className="mb-3 font-semibold">Orçado e realizado</h2>
+        <h2 className="mb-3 font-semibold">Budget vs. actual</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="text-muted-foreground">
               <tr>
-                <th className="py-1 pr-2">Categoria</th>
-                <th className="py-1 pr-2">Orçado no mês</th>
-                <th className="py-1 pr-2">Real</th>
-                <th className="py-1 pr-2">Variação</th>
-                <th className="py-1 pr-2">Uso</th>
-                <th className="py-1">Situação</th>
+                <th className="py-1 pr-2">Category</th>
+                <th className="py-1 pr-2">Monthly budget</th>
+                <th className="py-1 pr-2">Actual</th>
+                <th className="py-1 pr-2">Variance</th>
+                <th className="py-1 pr-2">Used</th>
+                <th className="py-1">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -838,23 +992,23 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
               const items = screen.categories.map((category) => {
                 const raw = budgets[category.id]?.trim() ?? "";
                 const amountCents = raw ? parseBrlToCents(raw) : 0;
-                if (amountCents == null) throw new Error(`Orçamento inválido em ${category.name}`);
+                if (amountCents == null) throw new Error(`Invalid budget for ${category.name}`);
                 return { categoryId: category.id, amountCents };
               });
               await call("PUT", "/api/finance/budgets", { yearMonth: month, items });
             })
           }
         >
-          Salvar orçamento do mês
+          Save monthly budget
         </Button>
       </section>
 
       <section className="rounded-xl border bg-card p-4" data-testid="finance-goals">
-        <h2 className="mb-3 font-semibold">Metas de receita {year}</h2>
+        <h2 className="mb-3 font-semibold">Income goals {year}</h2>
         <div className="mb-3 grid gap-2 md:grid-cols-3">
           {STREAMS.map((stream) => (
             <label key={stream} className="text-xs font-medium">
-              {STREAM_LABEL[stream]} em {MONTH_LABEL[monthNumber - 1]}
+              {STREAM_LABEL[stream]} in {MONTH_LABEL[monthNumber - 1]}
               <input
                 className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
                 value={goalAmounts[stream]}
@@ -878,7 +1032,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                 ...STREAMS.map((stream) => {
                   const raw = goalAmounts[stream].trim();
                   const amountCents = raw ? parseBrlToCents(raw) : 0;
-                  if (amountCents == null) throw new Error("Meta inválida");
+                  if (amountCents == null) throw new Error("Invalid goal");
                   return { month: monthNumber, stream, amountCents };
                 }),
               ];
@@ -886,18 +1040,18 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
             })
           }
         >
-          Salvar metas do mês
+          Save monthly goals
         </Button>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="text-muted-foreground">
               <tr>
-                <th className="py-1 pr-2">Mês</th>
-                <th className="py-1 pr-2">Meta</th>
-                <th className="py-1 pr-2">Realizado</th>
-                <th className="py-1 pr-2">Folga</th>
-                <th className="py-1 pr-2">Atingido</th>
-                <th className="py-1">Situação</th>
+                <th className="py-1 pr-2">Month</th>
+                <th className="py-1 pr-2">Target</th>
+                <th className="py-1 pr-2">Actual</th>
+                <th className="py-1 pr-2">Gap</th>
+                <th className="py-1 pr-2">Achieved</th>
+                <th className="py-1">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -912,7 +1066,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                 </tr>
               ))}
               <tr className="border-t font-medium">
-                <td className="py-1.5 pr-2">Ano</td>
+                <td className="py-1.5 pr-2">Year</td>
                 <td className="py-1.5 pr-2">{formatBrl(screen.report.incomeGoals.annual.targetCents)}</td>
                 <td className="py-1.5 pr-2">{formatBrl(screen.report.incomeGoals.annual.actualCents)}</td>
                 <td className="py-1.5 pr-2">{formatBrl(screen.report.incomeGoals.annual.gapCents)}</td>
@@ -926,7 +1080,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
 
       <section className="grid gap-4 md:grid-cols-2" data-testid="finance-directories">
         <Directory
-          title="Categorias"
+          title="Categories"
           rows={screen.categories.map((category) => ({ id: category.id, name: category.name, note: "" }))}
           withNote={false}
           busy={busy}
@@ -935,7 +1089,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
           onDelete={(id) => run(() => call("DELETE", `/api/finance/categories/${id}`))}
         />
         <Directory
-          title="Instituições"
+          title="Institutions"
           rows={screen.institutions.map((institution) => ({
             id: institution.id,
             name: institution.name,
@@ -1012,12 +1166,12 @@ function Directory({
           setNote("");
         }}
       >
-        <input className="rounded-md border px-2 py-1.5 text-sm" placeholder="Nome" value={name} onChange={(event) => setName(event.target.value)} required />
+        <input className="rounded-md border px-2 py-1.5 text-sm" placeholder="Name" value={name} onChange={(event) => setName(event.target.value)} required />
         {withNote ? (
-          <input className="rounded-md border px-2 py-1.5 text-sm" placeholder="Função desta conta" value={note} onChange={(event) => setNote(event.target.value)} />
+          <input className="rounded-md border px-2 py-1.5 text-sm" placeholder="Role of this account" value={note} onChange={(event) => setNote(event.target.value)} />
         ) : null}
         <Button type="submit" size="sm" variant="outline" disabled={busy}>
-          Adicionar
+          Add
         </Button>
       </form>
     </article>
@@ -1047,10 +1201,10 @@ function DirectoryRow({
       ) : null}
       <div className="flex gap-2">
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onRename(row.id, name, note)}>
-          Renomear
+          Rename
         </Button>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onDelete(row.id)}>
-          Excluir
+          Delete
         </Button>
       </div>
     </li>

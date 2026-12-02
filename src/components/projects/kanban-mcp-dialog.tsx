@@ -256,6 +256,9 @@ export function KanbanMcpDialog({
               Endpoint: <code>{endpointPath}</code>
             </span>
           </div>
+          <p className="text-[11px] text-muted-foreground">
+            The same personal token also works for Leads (<code>/api/leads/mcp</code>) and Downloads (<code>/api/downloads/mcp</code>, admin emails only).
+          </p>
 
           {loading ? (
             <div className="flex items-center justify-center py-6 text-xs text-muted-foreground">

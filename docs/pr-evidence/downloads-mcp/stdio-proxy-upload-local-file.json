@@ -1,0 +1,28 @@
+{
+  "tools": [
+    "list_downloads",
+    "get_download",
+    "create_upload_url",
+    "create_download",
+    "update_download",
+    "delete_download",
+    "upload_file_base64",
+    "upload_local_file"
+  ],
+  "uploadV1": {
+    "isError": false,
+    "text": "{\n  \"created\": true,\n  \"download\": {\n    \"id\": \"dl_8bbd8f08-2c97-4687-b5ab-a489b86cf7ed\",\n    \"slug\": \"prove-stdio-9c1963\",\n    \"title\": \"Stdio prove\",\n    \"description\": \"throwaway\",\n    \"platform\": \"other\",\n    \"version\": \"0.1.0\",\n    \"r2Key\": \"downloads/prove-stdio-9c1963/0.1.0/prove-stdio-9c1963.zip\",\n    \"fileName\": \"prove-stdio-9c1963.zip\",\n    \"sizeBytes\": 2048,\n    \"sizeLabel\": \"2.0 KB\",\n    \"contentType\": \"application/zip\",\n    \"etag\": \"d43a34e898db7b99ca56f1eab2cb8548\",\n    \"sha256\": \"84bcdd6547cc89201ddfab3bb2ffb3c91ff6d4338e4449e3b37bdd96d46a6627\",\n    \"published\": true,\n    \"sortO"
+  },
+  "uploadV2": {
+    "isError": false,
+    "text": "{\n  \"updated\": true,\n  \"rolledBackTo\": null,\n  \"download\": {\n    \"id\": \"dl_8bbd8f08-2c97-4687-b5ab-a489b86cf7ed\",\n    \"slug\": \"prove-stdio-9c1963\",\n    \"title\": \"Stdio prove\",\n    \"description\": \"throwaway\",\n    \"platform\": \"other\",\n    \"version\": \"0.2.0\",\n    \"r2Key\": \"downloads/prove-stdio-9c1963/0.2.0/prove-stdio-9c1963.zip\",\n    \"fileName\": \"prove-stdio-9c1963.zip\",\n    \"sizeBytes\": 2048,\n    \"sizeLabel\": \"2.0 KB\",\n    \"contentType\": \"application/zip\",\n    \"etag\": \"d43a34e898db7b99ca56f1eab2cb8548\",\n    \"sha256\": \"84bcdd6547cc89201ddfab3bb2ffb3c91ff6d4338e4449e3b37bdd96d46a6627\",\n    \"publ"
+  },
+  "get": {
+    "isError": false,
+    "text": "{\n  \"download\": {\n    \"id\": \"dl_8bbd8f08-2c97-4687-b5ab-a489b86cf7ed\",\n    \"slug\": \"prove-stdio-9c1963\",\n    \"title\": \"Stdio prove\",\n    \"description\": \"throwaway\",\n    \"platform\": \"other\",\n    \"version\": \"0.2.0\",\n    \"r2Key\": \"downloads/prove-stdio-9c1963/0.2.0/prove-stdio-9c1963.zip\",\n    \"fileName\": \"prove-stdio-9c1963.zip\",\n    \"sizeBytes\": 2048,\n    \"sizeLabel\": \"2.0 KB\",\n    \"contentType\": \"application/zip\",\n    \"etag\": \"d43a34e898db7b99ca56f1eab2cb8548\",\n    \"sha256\": \"84bcdd6547cc89201ddfab3bb2ffb3c91ff6d4338e4449e3b37bdd96d46a6627\",\n    \"published\": true,\n    \"sortOrder\": 0,\n    \"publ"
+  },
+  "del": {
+    "isError": false,
+    "text": "{\n  \"deleted\": true,\n  \"slug\": \"prove-stdio-9c1963\",\n  \"deletedId\": \"dl_8bbd8f08-2c97-4687-b5ab-a489b86cf7ed\",\n  \"deletedFiles\": true,\n  \"deletedKeys\": [\n    \"downloads/prove-stdio-9c1963/0.2.0/prove-stdio-9c1963.zip\",\n    \"downloads/prove-stdio-9c1963/0.1.0/prove-stdio-9c1963.zip\"\n  ],\n  \"skippedProtectedKeys\": []\n}"
+  }
+}

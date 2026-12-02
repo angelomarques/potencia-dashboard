@@ -1,4 +1,4 @@
--- Migration 0010: Two-level transaction/bill hierarchy and yearly recurrence.
+-- Migration 0011: Two-level transaction/bill hierarchy and yearly recurrence.
 -- Follows the atomic D1 table-rebuild pattern (foreign keys stay ON throughout).
 
 DROP TABLE IF EXISTS finance_transactions_new;

@@ -186,6 +186,11 @@ describe("finance report", () => {
     );
     expect(report.overview.netCents).toBe(income - expenses);
     expect(report.overview.netCents).toBe(60_000);
+    expect(report.overview.receivedIncomeCents).toBe(500_000);
+    expect(report.overview.realizedNetCents).toBe(300_000);
+    expect(report.overview.priorBalanceCents).toBe(0);
+    expect(report.overview.overallBalanceCents).toBe(260_000);
+    expect(report.overview.realizedOverallBalanceCents).toBe(500_000);
     expect(report.overview.savingsRate).toBeCloseTo(0.12);
     expect(report.overview.budgetCents).toBe(400_000);
     expect(report.overview.budgetUsed).toBeCloseTo(1.1);
@@ -268,6 +273,378 @@ describe("finance report", () => {
     expect(company.ledger).toHaveLength(1);
     expect(company.scopeBreakdown.personal.expenseCents).toBe(430_000);
     expect(company.scopeBreakdown.company.expenseCents).toBe(10_000);
+  });
+
+  it("lists pending bills in the period sorted earliest due first", () => {
+    const txs: FinanceTransaction[] = [
+      tx({
+        id: "bill-late",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-03-20",
+        amountCents: 12_000,
+        createdAt: 1,
+      }),
+      tx({
+        id: "bill-tie-2",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-03-10",
+        amountCents: 8_000,
+        createdAt: 20,
+      }),
+      tx({
+        id: "bill-tie-1",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-03-10",
+        amountCents: 5_000,
+        createdAt: 10,
+      }),
+      tx({
+        id: "bill-early",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-03-02",
+        amountCents: 3_000,
+        createdAt: 99,
+      }),
+      tx({
+        id: "bill-company",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-03-15",
+        amountCents: 4_000,
+        scope: "company",
+        createdAt: 5,
+      }),
+      tx({
+        id: "paid-exp",
+        type: "expense",
+        status: "completed",
+        occurredOn: "2026-03-01",
+        amountCents: 50_000,
+      }),
+      tx({
+        id: "pending-inc",
+        type: "income",
+        status: "pending",
+        occurredOn: "2026-03-01",
+        amountCents: 100_000,
+      }),
+      tx({
+        id: "pending-xfer",
+        type: "transfer",
+        status: "pending",
+        occurredOn: "2026-03-01",
+        amountCents: 20_000,
+      }),
+      tx({
+        id: "pending-open",
+        type: "opening_balance",
+        status: "pending",
+        occurredOn: "2026-03-01",
+        amountCents: 30_000,
+      }),
+      tx({
+        id: "prev-month",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-02-28",
+        amountCents: 15_000,
+      }),
+      tx({
+        id: "next-month",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-04-01",
+        amountCents: 25_000,
+      }),
+    ];
+
+    const all = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: txs,
+      budgets: [],
+      goals: [],
+      query,
+    });
+    expect(all.pendingBills.map((row) => row.id)).toEqual([
+      "bill-early",
+      "bill-tie-1",
+      "bill-tie-2",
+      "bill-company",
+      "bill-late",
+    ]);
+    expect(all.pendingBills.reduce((sum, row) => sum + row.amountCents, 0)).toBe(
+      all.overview.pendingExpenseCents,
+    );
+
+    const personal = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: txs,
+      budgets: [],
+      goals: [],
+      query: { ...query, scope: "personal" },
+    });
+    expect(personal.pendingBills.map((row) => row.id)).toEqual([
+      "bill-early",
+      "bill-tie-1",
+      "bill-tie-2",
+      "bill-late",
+    ]);
+  });
+
+  it("separates single-month net from opening balance while tracking realized cash", () => {
+    const txs: FinanceTransaction[] = [
+      tx({
+        id: "open-completed",
+        type: "opening_balance",
+        status: "completed",
+        amountCents: 200_000,
+      }),
+      tx({
+        id: "open-pending",
+        type: "opening_balance",
+        status: "pending",
+        amountCents: 999_000,
+      }),
+      tx({
+        id: "inc-paid",
+        type: "income",
+        status: "completed",
+        amountCents: 400_000,
+      }),
+      tx({
+        id: "inc-pending",
+        type: "income",
+        status: "pending",
+        amountCents: 100_000,
+      }),
+      tx({
+        id: "exp-paid",
+        type: "expense",
+        status: "completed",
+        amountCents: 150_000,
+      }),
+      tx({
+        id: "exp-pending",
+        type: "expense",
+        status: "pending",
+        amountCents: 80_000,
+      }),
+    ];
+
+    const report = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: txs,
+      budgets: [],
+      goals: [],
+      query,
+    });
+
+    expect(report.overview.incomeCents).toBe(500_000);
+    expect(report.overview.receivedIncomeCents).toBe(400_000);
+    expect(report.overview.pendingIncomeCents).toBe(100_000);
+    expect(report.overview.expenseCents).toBe(230_000);
+    expect(report.overview.paidExpenseCents).toBe(150_000);
+    expect(report.overview.pendingExpenseCents).toBe(80_000);
+    expect(report.overview.openingBalanceCents).toBe(200_000);
+    expect(report.overview.priorBalanceCents).toBe(0);
+    expect(report.overview.netCents).toBe(270_000);
+    expect(report.overview.realizedNetCents).toBe(250_000);
+    expect(report.overview.overallBalanceCents).toBe(470_000);
+    expect(report.overview.realizedOverallBalanceCents).toBe(450_000);
+  });
+
+  it("carries prior months and prior years across scopes for month and year queries", () => {
+    const priorYearBalance = {
+      estimated: { personal: 100_000, company: 40_000 },
+      realized: { personal: 80_000, company: 30_000 },
+    };
+    const txs: FinanceTransaction[] = [
+      tx({
+        id: "feb-open",
+        type: "opening_balance",
+        status: "completed",
+        occurredOn: "2026-02-01",
+        amountCents: 50_000,
+      }),
+      tx({
+        id: "feb-inc-paid",
+        type: "income",
+        status: "completed",
+        occurredOn: "2026-02-05",
+        amountCents: 300_000,
+      }),
+      tx({
+        id: "feb-inc-pending",
+        type: "income",
+        status: "pending",
+        occurredOn: "2026-02-20",
+        amountCents: 50_000,
+      }),
+      tx({
+        id: "feb-exp-paid",
+        type: "expense",
+        status: "completed",
+        occurredOn: "2026-02-10",
+        amountCents: 120_000,
+      }),
+      tx({
+        id: "feb-exp-pending",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-02-25",
+        amountCents: 30_000,
+      }),
+      tx({
+        id: "feb-xfer",
+        type: "transfer",
+        status: "completed",
+        occurredOn: "2026-02-15",
+        amountCents: 90_000,
+      }),
+      tx({
+        id: "feb-co-inc",
+        type: "income",
+        status: "completed",
+        occurredOn: "2026-02-12",
+        amountCents: 200_000,
+        scope: "company",
+      }),
+      tx({
+        id: "feb-co-exp",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-02-28",
+        amountCents: 60_000,
+        scope: "company",
+      }),
+      tx({
+        id: "mar-open",
+        type: "opening_balance",
+        status: "completed",
+        occurredOn: "2026-03-01",
+        amountCents: 10_000,
+      }),
+      tx({
+        id: "mar-inc-paid",
+        type: "income",
+        status: "completed",
+        occurredOn: "2026-03-05",
+        amountCents: 400_000,
+      }),
+      tx({
+        id: "mar-inc-pending",
+        type: "income",
+        status: "pending",
+        occurredOn: "2026-03-20",
+        amountCents: 100_000,
+      }),
+      tx({
+        id: "mar-exp-paid",
+        type: "expense",
+        status: "completed",
+        occurredOn: "2026-03-10",
+        amountCents: 200_000,
+      }),
+      tx({
+        id: "mar-exp-pending",
+        type: "expense",
+        status: "pending",
+        occurredOn: "2026-03-22",
+        amountCents: 50_000,
+      }),
+      tx({
+        id: "mar-co-inc",
+        type: "income",
+        status: "completed",
+        occurredOn: "2026-03-07",
+        amountCents: 100_000,
+        scope: "company",
+      }),
+      tx({
+        id: "mar-co-exp",
+        type: "expense",
+        status: "completed",
+        occurredOn: "2026-03-18",
+        amountCents: 25_000,
+        scope: "company",
+      }),
+      tx({
+        id: "apr-inc",
+        type: "income",
+        status: "completed",
+        occurredOn: "2026-04-02",
+        amountCents: 999_000,
+      }),
+    ];
+
+    const marAll = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: txs,
+      budgets: [],
+      goals: [],
+      query,
+      priorYearBalance,
+    });
+    expect(marAll.overview.netCents).toBe(325_000);
+    expect(marAll.overview.realizedNetCents).toBe(275_000);
+    expect(marAll.overview.priorBalanceCents).toBe(530_000);
+    expect(marAll.overview.openingBalanceCents).toBe(10_000);
+    expect(marAll.overview.overallBalanceCents).toBe(865_000);
+    expect(marAll.overview.realizedOverallBalanceCents).toBe(825_000);
+
+    const marPersonal = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: txs,
+      budgets: [],
+      goals: [],
+      query: { ...query, scope: "personal" },
+      priorYearBalance,
+    });
+    expect(marPersonal.overview.netCents).toBe(250_000);
+    expect(marPersonal.overview.realizedNetCents).toBe(200_000);
+    expect(marPersonal.overview.priorBalanceCents).toBe(350_000);
+    expect(marPersonal.overview.overallBalanceCents).toBe(610_000);
+    expect(marPersonal.overview.realizedOverallBalanceCents).toBe(520_000);
+
+    const marCompany = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: txs,
+      budgets: [],
+      goals: [],
+      query: { ...query, scope: "company" },
+      priorYearBalance,
+    });
+    expect(marCompany.overview.netCents).toBe(75_000);
+    expect(marCompany.overview.realizedNetCents).toBe(75_000);
+    expect(marCompany.overview.priorBalanceCents).toBe(180_000);
+    expect(marCompany.overview.overallBalanceCents).toBe(255_000);
+    expect(marCompany.overview.realizedOverallBalanceCents).toBe(305_000);
+
+    const yearAll = buildFinanceReport({
+      categories,
+      institutions,
+      transactions: txs,
+      budgets: [],
+      goals: [],
+      query: { period: { kind: "year", year: "2026" }, scope: "all", asOf: "2026-03-15" },
+      priorYearBalance,
+    });
+    expect(yearAll.overview.priorBalanceCents).toBe(140_000);
+    expect(yearAll.overview.openingBalanceCents).toBe(60_000);
+    expect(yearAll.overview.netCents).toBe(1_664_000);
+    expect(yearAll.overview.realizedNetCents).toBe(1_654_000);
+    expect(yearAll.overview.overallBalanceCents).toBe(1_864_000);
+    expect(yearAll.overview.realizedOverallBalanceCents).toBe(1_824_000);
   });
 });
 
@@ -372,6 +749,9 @@ describe("bill hierarchy and yearly recurrence", () => {
     expect(all.institutions.find((r) => r.institutionId === "santander")?.pendingCents).toBe(
       300_000,
     );
+    expect(all.pendingBills.map((r) => ({ id: r.id, amountCents: r.amountCents }))).toEqual([
+      { id: "bill_santander", amountCents: 300_000 },
+    ]);
 
     const companyOnly = buildFinanceReport({
       categories,
@@ -384,6 +764,7 @@ describe("bill hierarchy and yearly recurrence", () => {
     expect(companyOnly.overview.expenseCents).toBe(100_000);
     expect(companyOnly.ledger.map((r) => r.id).sort()).toEqual(["bill_santander", "zoho_yearly"]);
     expect(companyOnly.billSummaries.bill_santander.unitemizedCents).toBe(0);
+    expect(companyOnly.pendingBills.map((r) => r.id)).toEqual(["bill_santander"]);
 
     const february = buildFinanceReport({
       categories,

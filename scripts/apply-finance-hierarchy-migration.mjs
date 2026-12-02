@@ -25,7 +25,7 @@ function hasHierarchySchema(tableSql) {
 }
 
 async function main() {
-  const rel = "migrations/0010_finance_hierarchy.sql";
+  const rel = "migrations/0011_finance_hierarchy.sql";
   const conn = {
     accountId: requireEnv("CLOUDFLARE_ACCOUNT_ID"),
     dbId: requireEnv("D1_DATABASE_ID", "CLOUDFLARE_D1_DATABASE_ID"),

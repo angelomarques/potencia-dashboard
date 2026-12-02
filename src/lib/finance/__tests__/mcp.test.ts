@@ -7,6 +7,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { splitSql } from "../../../../scripts/d1-migrate-lib.mjs";
 import { authenticateFinanceMcpHeader } from "../mcp/auth";
 import { createFinanceMcpServer } from "../mcp/server";
+import { markTransactionPaid } from "../repo";
+import { FinanceError } from "../types";
 import { POST } from "@/app/api/finance/mcp/route";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
@@ -53,7 +55,7 @@ function createSqliteTestDb(): SqliteDbInstance {
   for (const stmt of [
     ...readMigration("migrations/0001_init.sql"),
     ...readMigration("migrations/0009_finance.sql"),
-    ...readMigration("migrations/0010_finance_hierarchy.sql"),
+    ...readMigration("migrations/0011_finance_hierarchy.sql"),
   ]) {
     db.exec(stmt);
   }
@@ -156,7 +158,7 @@ describe("finance MCP", () => {
     const categories = await call("list_categories");
     const institutions = await call("list_institutions");
     const categoryId = (categories.json?.categories as { id: string; name: string }[]).find(
-      (row) => row.name === "Mercado",
+      (row) => row.name === "Groceries",
     )?.id;
     const institutionId = (institutions.json?.institutions as { id: string; name: string }[]).find(
       (row) => row.name === "Nubank",
@@ -187,10 +189,25 @@ describe("finance MCP", () => {
       month: "2026-03",
       asOf: "2026-03-15",
     });
-    const overview = (summary.json?.report as { overview: { expenseCents: number; pendingExpenseCents: number; netCents: number } }).overview;
+    const report = summary.json?.report as {
+      overview: {
+        expenseCents: number;
+        pendingExpenseCents: number;
+        netCents: number;
+        realizedNetCents: number;
+        overallBalanceCents: number;
+        realizedOverallBalanceCents: number;
+      };
+      pendingBills: { id: string }[];
+    };
+    const overview = report.overview;
     expect(overview.expenseCents).toBe(4590);
     expect(overview.pendingExpenseCents).toBe(4590);
     expect(overview.netCents).toBe(-4590);
+    expect(overview.realizedNetCents).toBe(0);
+    expect(overview.overallBalanceCents).toBe(-4590);
+    expect(overview.realizedOverallBalanceCents).toBe(0);
+    expect(report.pendingBills.map((row) => row.id)).toEqual([tx.id]);
 
     const paid = await call("mark_transaction_paid", { id: tx.id });
     expect((paid.json?.transaction as { status: string }).status).toBe("completed");
@@ -198,10 +215,23 @@ describe("finance MCP", () => {
     expect((again.json?.transaction as { status: string }).status).toBe("completed");
 
     const afterPay = await call("get_overview", { month: "2026-03", asOf: "2026-03-15" });
-    const paidOverview = (afterPay.json?.report as { overview: { paidExpenseCents: number; pendingExpenseCents: number; expenseCents: number } }).overview;
+    const paidReport = afterPay.json?.report as {
+      overview: {
+        paidExpenseCents: number;
+        pendingExpenseCents: number;
+        expenseCents: number;
+        realizedNetCents: number;
+        realizedOverallBalanceCents: number;
+      };
+      pendingBills: { id: string }[];
+    };
+    const paidOverview = paidReport.overview;
     expect(paidOverview.paidExpenseCents).toBe(4590);
     expect(paidOverview.pendingExpenseCents).toBe(0);
     expect(paidOverview.expenseCents).toBe(4590);
+    expect(paidOverview.realizedNetCents).toBe(-4590);
+    expect(paidOverview.realizedOverallBalanceCents).toBe(-4590);
+    expect(paidReport.pendingBills).toEqual([]);
 
     const bobServer = createFinanceMcpServer({
       userId: "user_bob",
@@ -226,8 +256,8 @@ describe("finance MCP", () => {
     const institutions = await call("list_institutions");
     const catList = categories.json?.categories as { id: string; name: string }[];
     const instList = institutions.json?.institutions as { id: string; name: string }[];
-    const companyCat = catList.find((row) => row.name === "Despesas Potencia")?.id;
-    const loansCat = catList.find((row) => row.name === "Empréstimos e dívidas")?.id;
+    const companyCat = catList.find((row) => row.name === "Potencia expenses")?.id;
+    const loansCat = catList.find((row) => row.name === "Loans & debt")?.id;
     const santanderId = instList.find((row) => row.name === "Banco Santander")?.id;
     expect(companyCat).toBeTruthy();
     expect(loansCat).toBeTruthy();
@@ -305,6 +335,7 @@ describe("finance MCP", () => {
       overview: { expenseCents: number; pendingExpenseCents: number; paidExpenseCents: number };
       scopeBreakdown: { personal: { expenseCents: number }; company: { expenseCents: number } };
       billSummaries: Record<string, { effectiveTotalCents: number; unitemizedCents: number; childCount: number }>;
+      pendingBills: { id: string; amountCents: number }[];
     };
     expect(marchReport.overview.expenseCents).toBe(300_000);
     expect(marchReport.overview.pendingExpenseCents).toBe(300_000);
@@ -317,6 +348,9 @@ describe("finance MCP", () => {
       unitemizedCents: 0,
       childCount: 2,
     });
+    expect(marchReport.pendingBills).toHaveLength(1);
+    expect(marchReport.pendingBills[0].id).toBe(bill.id);
+    expect(marchReport.pendingBills[0].amountCents).toBe(300_000);
 
     const downgrade = await call("update_transaction", {
       id: bill.id,
@@ -328,20 +362,25 @@ describe("finance MCP", () => {
     const payChild = await call("mark_transaction_paid", { id: zoho.id });
     expect(payChild.isError).toBe(true);
 
-    const payBill = await call("mark_transaction_paid", { id: bill.id });
+    const payBill = await call("mark_transaction_paid", { id: bill.id, amountCents: 310_000 });
     expect(payBill.isError).toBe(false);
-    expect((payBill.json?.transaction as { status: string }).status).toBe("completed");
+    expect((payBill.json?.transaction as { status: string; amountCents: number }).status).toBe("completed");
+    expect((payBill.json?.transaction as { amountCents: number }).amountCents).toBe(310_000);
 
     const listedAfterPay = await call("list_transactions", { month: "2026-03" });
     const rowsAfterPay = listedAfterPay.json?.transactions as { id: string; status: string }[];
     expect(rowsAfterPay.every((row) => row.status === "completed")).toBe(true);
 
     const overviewAfterPay = await call("get_overview", { month: "2026-03", asOf: "2026-03-15" });
-    const paidOverview = (overviewAfterPay.json?.report as { overview: { paidExpenseCents: number; pendingExpenseCents: number } }).overview;
-    expect(paidOverview.paidExpenseCents).toBe(300_000);
-    expect(paidOverview.pendingExpenseCents).toBe(0);
+    const paidReport = overviewAfterPay.json?.report as {
+      overview: { paidExpenseCents: number; pendingExpenseCents: number };
+      pendingBills: { id: string }[];
+    };
+    expect(paidReport.overview.paidExpenseCents).toBe(310_000);
+    expect(paidReport.overview.pendingExpenseCents).toBe(0);
+    expect(paidReport.pendingBills).toEqual([]);
 
-    const reopenBill = await call("update_transaction", { id: bill.id, status: "pending" });
+    const reopenBill = await call("update_transaction", { id: bill.id, status: "pending", amountCents: 300_000 });
     expect(reopenBill.isError).toBe(false);
     const listedReopened = await call("list_transactions", { month: "2026-03" });
     const rowsReopened = listedReopened.json?.transactions as { status: string }[];
@@ -355,6 +394,310 @@ describe("finance MCP", () => {
     const febAfterDelete = await call("list_transactions", { month: "2026-02" });
     const febRemaining = febAfterDelete.json?.transactions as { id: string; parentId: string | null }[];
     expect(febRemaining.find((row) => row.id === zoho.id)?.parentId).toBeNull();
+  });
+
+  it("avoids double-counting prior-year consolidated bills and cross-year child dates", async () => {
+    const categories = await call("list_categories");
+    const catList = categories.json?.categories as { id: string; name: string }[];
+    const companyCat = catList.find((row) => row.name === "Potencia expenses")?.id;
+    expect(companyCat).toBeTruthy();
+
+    const priorBillRes = await call("create_transaction", {
+      occurredOn: "2025-12-28",
+      description: "Dec 2025 bill",
+      type: "expense",
+      entryKind: "bill",
+      amountCents: 100_000,
+      paymentMethod: "credit_card",
+      status: "completed",
+      scope: "personal",
+    });
+    const priorBillId = (priorBillRes.json?.transactions as { id: string }[])[0].id;
+    await call("create_transaction", {
+      occurredOn: "2026-01-02",
+      description: "Cross-year item on 2025 bill",
+      categoryId: companyCat,
+      type: "expense",
+      parentId: priorBillId,
+      amountCents: 40_000,
+      paymentMethod: "credit_card",
+      status: "completed",
+      scope: "company",
+    });
+
+    const nextBillRes = await call("create_transaction", {
+      occurredOn: "2026-01-10",
+      description: "Jan 2026 bill",
+      type: "expense",
+      entryKind: "bill",
+      amountCents: 50_000,
+      paymentMethod: "credit_card",
+      status: "pending",
+      scope: "personal",
+    });
+    const nextBillId = (nextBillRes.json?.transactions as { id: string }[])[0].id;
+    await call("create_transaction", {
+      occurredOn: "2025-12-30",
+      description: "Cross-year item on 2026 bill",
+      categoryId: companyCat,
+      type: "expense",
+      parentId: nextBillId,
+      amountCents: 20_000,
+      paymentMethod: "credit_card",
+      status: "pending",
+      scope: "company",
+    });
+
+    const janAll = await call("get_month_summary", { month: "2026-01", asOf: "2026-01-15" });
+    const janAllOv = (janAll.json?.report as { overview: Record<string, number> }).overview;
+    expect(janAllOv.priorBalanceCents).toBe(-100_000);
+    expect(janAllOv.expenseCents).toBe(50_000);
+    expect(janAllOv.overallBalanceCents).toBe(-150_000);
+    expect(janAllOv.realizedOverallBalanceCents).toBe(-100_000);
+
+    const janCompany = await call("get_month_summary", {
+      month: "2026-01",
+      scope: "company",
+      asOf: "2026-01-15",
+    });
+    const janCompanyOv = (janCompany.json?.report as { overview: Record<string, number> }).overview;
+    expect(janCompanyOv.priorBalanceCents).toBe(-40_000);
+    expect(janCompanyOv.expenseCents).toBe(20_000);
+    expect(janCompanyOv.overallBalanceCents).toBe(-60_000);
+
+    const janPersonal = await call("get_month_summary", {
+      month: "2026-01",
+      scope: "personal",
+      asOf: "2026-01-15",
+    });
+    const janPersonalOv = (janPersonal.json?.report as { overview: Record<string, number> }).overview;
+    expect(janPersonalOv.priorBalanceCents).toBe(-60_000);
+    expect(janPersonalOv.expenseCents).toBe(30_000);
+    expect(janPersonalOv.overallBalanceCents).toBe(-90_000);
+  });
+
+  it("computes multi-month and prior-year balances, pendingBills order, and adjusted payments", async () => {
+    const categories = await call("list_categories");
+    const categoryId = (categories.json?.categories as { id: string; name: string }[]).find(
+      (row) => row.name === "Housing",
+    )?.id;
+    expect(categoryId).toBeTruthy();
+
+    testDb.db
+      .prepare(
+        `INSERT INTO finance_transactions (
+          id, user_id, occurred_on, description, category_id, type, amount_cents,
+          institution_id, payment_method, status, scope, revenue_stream, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'pix', ?, ?, ?, 1, 1)`,
+      )
+      .run("bob_2025", "user_bob", "2025-12-01", "Bob only", null, "income", 999_000, "completed", "personal", "salary");
+
+    await call("create_transaction", {
+      occurredOn: "2025-11-01",
+      description: "Saldo inicial 2025",
+      type: "opening_balance",
+      amountCents: 100_000,
+      paymentMethod: "ted",
+      status: "completed",
+      scope: "personal",
+    });
+    await call("create_transaction", {
+      occurredOn: "2025-12-10",
+      description: "Receita dez",
+      type: "income",
+      amountCents: 50_000,
+      paymentMethod: "pix",
+      status: "completed",
+      scope: "company",
+      revenueStream: "freelance",
+    });
+    await call("create_transaction", {
+      occurredOn: "2025-12-20",
+      description: "Conta dez pendente",
+      categoryId,
+      type: "expense",
+      amountCents: 20_000,
+      paymentMethod: "boleto",
+      status: "pending",
+      scope: "personal",
+    });
+
+    await call("create_transaction", {
+      occurredOn: "2026-02-05",
+      description: "Salario fev",
+      type: "income",
+      amountCents: 200_000,
+      paymentMethod: "pix",
+      status: "completed",
+      scope: "personal",
+      revenueStream: "salary",
+    });
+    await call("create_transaction", {
+      occurredOn: "2026-02-15",
+      description: "Conta fev paga",
+      categoryId,
+      type: "expense",
+      amountCents: 60_000,
+      paymentMethod: "debit",
+      status: "completed",
+      scope: "personal",
+    });
+    await call("create_transaction", {
+      occurredOn: "2026-02-20",
+      description: "Transferencia fev",
+      type: "transfer",
+      amountCents: 30_000,
+      paymentMethod: "ted",
+      status: "completed",
+      scope: "personal",
+      transferDirection: "out",
+    });
+
+    await call("create_transaction", {
+      occurredOn: "2026-03-01",
+      description: "Saldo inicial mar",
+      type: "opening_balance",
+      amountCents: 15_000,
+      paymentMethod: "ted",
+      status: "completed",
+      scope: "personal",
+    });
+    await call("create_transaction", {
+      occurredOn: "2026-03-05",
+      description: "Receita recebida mar",
+      type: "income",
+      amountCents: 300_000,
+      paymentMethod: "pix",
+      status: "completed",
+      scope: "personal",
+      revenueStream: "salary",
+    });
+    await call("create_transaction", {
+      occurredOn: "2026-03-20",
+      description: "Receita prevista mar",
+      type: "income",
+      amountCents: 50_000,
+      paymentMethod: "pix",
+      status: "pending",
+      scope: "personal",
+      revenueStream: "freelance",
+    });
+    await call("create_transaction", {
+      occurredOn: "2026-03-08",
+      description: "Mercado pago mar",
+      categoryId,
+      type: "expense",
+      amountCents: 40_000,
+      paymentMethod: "debit",
+      status: "completed",
+      scope: "personal",
+    });
+    const lateBill = await call("create_transaction", {
+      occurredOn: "2026-03-25",
+      description: "Luz prevista",
+      categoryId,
+      type: "expense",
+      amountCents: 25_000,
+      paymentMethod: "boleto",
+      status: "pending",
+      scope: "personal",
+    });
+    const earlyBill = await call("create_transaction", {
+      occurredOn: "2026-03-05",
+      description: "Internet prevista",
+      categoryId,
+      type: "expense",
+      amountCents: 10_000,
+      paymentMethod: "boleto",
+      status: "pending",
+      scope: "personal",
+    });
+    const earlyBillId = (earlyBill.json?.transactions as { id: string }[])[0].id;
+    const lateBillId = (lateBill.json?.transactions as { id: string }[])[0].id;
+
+    const marSummary = await call("get_month_summary", {
+      month: "2026-03",
+      asOf: "2026-03-15",
+    });
+    const marReport = marSummary.json?.report as {
+      overview: {
+        incomeCents: number;
+        receivedIncomeCents: number;
+        receivedIncomeBrl: string;
+        netCents: number;
+        netBrl: string;
+        realizedNetCents: number;
+        realizedNetBrl: string;
+        priorBalanceCents: number;
+        priorBalanceBrl: string;
+        overallBalanceCents: number;
+        overallBalanceBrl: string;
+        realizedOverallBalanceCents: number;
+        realizedOverallBalanceBrl: string;
+      };
+      pendingBills: { id: string }[];
+    };
+    expect(marReport.pendingBills.map((row) => row.id)).toEqual([earlyBillId, lateBillId]);
+    expect(marReport.overview.receivedIncomeCents).toBe(300_000);
+    expect(marReport.overview.receivedIncomeBrl).toBe("R$ 3.000,00");
+    expect(marReport.overview.priorBalanceCents).toBe(270_000);
+    expect(marReport.overview.priorBalanceBrl).toBe("R$ 2.700,00");
+    expect(marReport.overview.netCents).toBe(275_000);
+    expect(marReport.overview.netBrl).toBe("R$ 2.750,00");
+    expect(marReport.overview.realizedNetCents).toBe(260_000);
+    expect(marReport.overview.realizedNetBrl).toBe("R$ 2.600,00");
+    expect(marReport.overview.overallBalanceCents).toBe(560_000);
+    expect(marReport.overview.overallBalanceBrl).toBe("R$ 5.600,00");
+    expect(marReport.overview.realizedOverallBalanceCents).toBe(565_000);
+    expect(marReport.overview.realizedOverallBalanceBrl).toBe("R$ 5.650,00");
+
+    const companyOverview = await call("get_overview", {
+      month: "2026-03",
+      scope: "company",
+      asOf: "2026-03-15",
+    });
+    const companyOv = (companyOverview.json?.report as { overview: Record<string, number> }).overview;
+    expect(companyOv.priorBalanceCents).toBe(50_000);
+    expect(companyOv.overallBalanceCents).toBe(50_000);
+    expect(companyOv.realizedOverallBalanceCents).toBe(50_000);
+
+    const yearSummary = await call("get_year_summary", {
+      year: "2026",
+      asOf: "2026-03-15",
+    });
+    const yearOv = (yearSummary.json?.report as { overview: Record<string, number> }).overview;
+    expect(yearOv.priorBalanceCents).toBe(130_000);
+    expect(yearOv.netCents).toBe(415_000);
+    expect(yearOv.realizedNetCents).toBe(400_000);
+    expect(yearOv.overallBalanceCents).toBe(560_000);
+    expect(yearOv.realizedOverallBalanceCents).toBe(565_000);
+
+    const paidAdjusted = await call("mark_transaction_paid", {
+      id: earlyBillId,
+      amountCents: 8_500,
+    });
+    expect(paidAdjusted.isError).toBe(false);
+    const paidTx = paidAdjusted.json?.transaction as { status: string; amountCents: number };
+    expect(paidTx.status).toBe("completed");
+    expect(paidTx.amountCents).toBe(8_500);
+
+    const afterAdjust = await call("get_month_summary", {
+      month: "2026-03",
+      asOf: "2026-03-15",
+    });
+    const afterReport = afterAdjust.json?.report as {
+      overview: Record<string, number>;
+      pendingBills: { id: string }[];
+    };
+    expect(afterReport.pendingBills.map((row) => row.id)).toEqual([lateBillId]);
+    expect(afterReport.overview.paidExpenseCents).toBe(48_500);
+    expect(afterReport.overview.pendingExpenseCents).toBe(25_000);
+    expect(afterReport.overview.netCents).toBe(276_500);
+    expect(afterReport.overview.realizedNetCents).toBe(251_500);
+    expect(afterReport.overview.overallBalanceCents).toBe(561_500);
+    expect(afterReport.overview.realizedOverallBalanceCents).toBe(556_500);
+
+    await expect(markTransactionPaid("user_alice", lateBillId, -1)).rejects.toThrow(FinanceError);
   });
 });
 

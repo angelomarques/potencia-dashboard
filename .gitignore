@@ -69,3 +69,7 @@ finance-import.local.json
 # YouTube prove artifacts
 .cursor/skills/prove-youtube-manager/artifacts/
 .cursor/skills/verify-youtube-manager/.run/
+
+# pstack verification scratch & proof artifacts
+.agents/skills/*/.run-*/
+.verify-artifacts/
