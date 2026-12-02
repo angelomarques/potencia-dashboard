@@ -98,7 +98,10 @@ export async function GET(
     }
     if (segments.length === 1 && segments[0] === "transactions") {
       const screen = await loadFinanceScreen(auth.userId, queryFrom(request));
-      return NextResponse.json({ transactions: screen.report.ledger });
+      return NextResponse.json({
+        transactions: screen.report.ledger,
+        billSummaries: screen.report.billSummaries,
+      });
     }
     return NextResponse.json({ error: "Route not found" }, { status: 404 });
   } catch (err) {

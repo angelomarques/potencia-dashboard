@@ -55,6 +55,8 @@ describe("finance pay API route", () => {
       scope: "personal",
       revenueStream: null,
       transferDirection: null,
+      entryKind: "transaction",
+      parentId: null,
       createdAt: 1,
       updatedAt: 2,
     });

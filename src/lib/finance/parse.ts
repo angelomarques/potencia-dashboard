@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { addMonths, CENTS_LIMIT, todayInSaoPaulo } from "./money";
 import {
+  ENTRY_KINDS,
   FINANCE_SCOPES,
   FinanceError,
   PAYMENT_METHODS,
@@ -38,6 +39,8 @@ const draftObject = z.object({
   scope: z.enum(FINANCE_SCOPES).optional(),
   revenueStream: z.enum(REVENUE_STREAMS).nullable().optional(),
   transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
+  entryKind: z.enum(ENTRY_KINDS).optional(),
+  parentId: z.string().trim().min(1).nullable().optional(),
   expandInstallments: z.boolean().optional(),
 });
 
@@ -58,9 +61,20 @@ function normalize(input: z.infer<typeof draftObject>): TransactionDraft {
   const installmentCount = input.installmentCount ?? null;
   const owedBackCents = input.owedBackCents ?? 0;
   const owedBackPending = owedBackCents > 0 && input.owedBackPending === true;
+  const entryKind = input.entryKind ?? "transaction";
+  const parentId = emptyToNull(input.parentId);
   const expandInstallments = input.expandInstallments === true;
 
-  if (input.type === "expense" && !categoryId) {
+  if (entryKind === "bill" && input.type !== "expense") {
+    throw new FinanceError("A bill must be an expense", 400);
+  }
+  if (entryKind === "bill" && parentId != null) {
+    throw new FinanceError("A bill cannot belong to another bill", 400);
+  }
+  if (parentId != null && (entryKind !== "transaction" || input.type !== "expense")) {
+    throw new FinanceError("Only expense transactions can belong to a bill", 400);
+  }
+  if (input.type === "expense" && entryKind === "transaction" && !categoryId) {
     throw new FinanceError("Select a category for the expense", 400);
   }
   if (input.type === "income" && !revenueStream) {
@@ -110,6 +124,8 @@ function normalize(input: z.infer<typeof draftObject>): TransactionDraft {
     scope: input.scope ?? "personal",
     revenueStream,
     transferDirection,
+    entryKind,
+    parentId,
     expandInstallments,
   };
 }

@@ -63,6 +63,8 @@ describe("FinanceDashboard rendering", () => {
         scope: "personal",
         revenueStream: null,
         transferDirection: null,
+        entryKind: "transaction",
+        parentId: null,
         createdAt: 1,
         updatedAt: 1,
       },
@@ -86,6 +88,8 @@ describe("FinanceDashboard rendering", () => {
         scope: "personal",
         revenueStream: "salary",
         transferDirection: null,
+        entryKind: "transaction",
+        parentId: null,
         createdAt: 1,
         updatedAt: 1,
       },
@@ -109,6 +113,8 @@ describe("FinanceDashboard rendering", () => {
         scope: "personal",
         revenueStream: null,
         transferDirection: null,
+        entryKind: "transaction",
+        parentId: null,
         createdAt: 1,
         updatedAt: 1,
       },
@@ -134,5 +140,72 @@ describe("FinanceDashboard rendering", () => {
     expect(html).toContain("Annual estimate (income minus expenses)");
     expect(html).toContain("0 bills · Total R$ 0,00");
     expect(html).toContain("No pending bills this year.");
+  });
+
+  it("renders consolidated bills with nested items in English without duplicating pay controls", () => {
+    const screen = makeScreen({ kind: "month", yearMonth: "2026-03" }, [
+      {
+        id: "bill_santander",
+        occurredOn: "2026-03-10",
+        description: "Santander bill",
+        categoryId: null,
+        type: "expense",
+        amountCents: 300_000,
+        institutionId: "ins_bb",
+        paymentMethod: "credit_card",
+        status: "pending",
+        notes: null,
+        installmentIndex: null,
+        installmentCount: null,
+        recurrence: "none",
+        recurrenceEndOn: null,
+        owedBackCents: 0,
+        owedBackPending: false,
+        scope: "personal",
+        revenueStream: null,
+        transferDirection: null,
+        entryKind: "bill",
+        parentId: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: "zoho_child",
+        occurredOn: "2026-02-27",
+        description: "Zoho Mail",
+        categoryId: "cat_housing",
+        type: "expense",
+        amountCents: 100_000,
+        institutionId: null,
+        paymentMethod: "credit_card",
+        status: "pending",
+        notes: null,
+        installmentIndex: null,
+        installmentCount: null,
+        recurrence: "yearly",
+        recurrenceEndOn: null,
+        owedBackCents: 0,
+        owedBackPending: false,
+        scope: "company",
+        revenueStream: null,
+        transferDirection: null,
+        entryKind: "transaction",
+        parentId: "bill_santander",
+        createdAt: 2,
+        updatedAt: 2,
+      },
+    ]);
+
+    const html = renderToStaticMarkup(<FinanceDashboard initial={screen} />);
+    expect(html).toContain("1 bill · Total R$ 3.000,00");
+    expect(html).toContain('data-testid="finance-pending-bill-bill_santander"');
+    expect(html).not.toContain('data-testid="finance-pending-bill-zoho_child"');
+    expect(html).toContain("10/03/2026 · Pending · 1 item · R$ 1.000,00 itemized · R$ 2.000,00 unitemized");
+    expect(html).toContain("+ Add item");
+    expect(html).toContain("yearly");
+    expect(html).toContain("Entry kind");
+    expect(html).toContain("Parent bill");
+    expect(html).toContain("Recurrence");
+    expect(html.match(/Mark paid/g)).toHaveLength(2);
   });
 });

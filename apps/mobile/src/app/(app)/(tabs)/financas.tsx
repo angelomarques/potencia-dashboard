@@ -282,9 +282,15 @@ export default function FinancasScreen() {
                   const schedule =
                     tx.installmentIndex && tx.installmentCount
                       ? `${tx.installmentIndex}/${tx.installmentCount}`
-                      : tx.recurrence === "monthly" && tx.recurrenceEndOn
-                        ? `monthly until ${tx.recurrenceEndOn.split("-").reverse().join("/")}`
-                        : null;
+                      : tx.recurrence === "monthly"
+                        ? tx.recurrenceEndOn
+                          ? `monthly until ${tx.recurrenceEndOn.split("-").reverse().join("/")}`
+                          : "monthly"
+                        : tx.recurrence === "yearly"
+                          ? tx.recurrenceEndOn
+                            ? `yearly until ${tx.recurrenceEndOn.split("-").reverse().join("/")}`
+                            : "yearly"
+                          : null;
                   const meta = [
                     tx.occurredOn.split("-").reverse().join("/"),
                     categoryName,

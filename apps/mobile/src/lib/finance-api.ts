@@ -19,8 +19,10 @@ export type FinanceTransaction = {
   scope: "personal" | "company";
   revenueStream: "salary" | "freelance" | "investments" | null;
   transferDirection: "in" | "out" | null;
-  recurrence: "none" | "monthly";
+  recurrence: "none" | "monthly" | "yearly";
   recurrenceEndOn: string | null;
+  entryKind?: "transaction" | "bill";
+  parentId?: string | null;
 };
 
 export type FinanceScreen = {
@@ -88,6 +90,16 @@ export type FinanceScreen = {
       }[];
       annual: { targetCents: number; actualCents: number; status: string };
     };
+    billSummaries?: Record<
+      string,
+      {
+        billId: string;
+        childrenTotalCents: number;
+        effectiveTotalCents: number;
+        unitemizedCents: number;
+        childCount: number;
+      }
+    >;
     pendingBills: FinanceTransaction[];
     ledger: FinanceTransaction[];
   };

@@ -5,24 +5,30 @@ import axios from "axios";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
+  ENTRY_KIND_LABEL,
   GOAL_LABEL,
   HEALTH_LABEL,
   MONTH_LABEL,
   PAYMENT_LABEL,
+  RECURRENCE_LABEL,
   SCOPE_LABEL,
   STATUS_LABEL,
   STREAM_LABEL,
   TX_TYPE_LABEL,
 } from "@/lib/finance/labels";
 import { formatBrl, formatPercent, parseBrlToCents } from "@/lib/finance/money";
-import type {
-  FinanceScope,
-  FinanceScreen,
-  FinanceTransaction,
-  PaymentMethod,
-  RevenueStream,
-  TxStatus,
-  TxType,
+import {
+  ENTRY_KINDS,
+  RECURRENCES,
+  type EntryKind,
+  type FinanceScope,
+  type FinanceScreen,
+  type FinanceTransaction,
+  type PaymentMethod,
+  type Recurrence,
+  type RevenueStream,
+  type TxStatus,
+  type TxType,
 } from "@/lib/finance/types";
 
 const METHODS = Object.keys(PAYMENT_LABEL) as PaymentMethod[];
@@ -32,6 +38,8 @@ const STREAMS = Object.keys(STREAM_LABEL) as RevenueStream[];
 
 type FormState = {
   id: string | null;
+  entryKind: EntryKind;
+  parentId: string;
   occurredOn: string;
   description: string;
   amount: string;
@@ -43,6 +51,7 @@ type FormState = {
   notes: string;
   installmentIndex: string;
   installmentCount: string;
+  recurrence: Recurrence;
   recurrenceEndOn: string;
   owedBack: string;
   owedBackPending: boolean;
@@ -59,6 +68,8 @@ function centsToInput(cents: number): string {
 function emptyForm(date: string): FormState {
   return {
     id: null,
+    entryKind: "transaction",
+    parentId: "",
     occurredOn: date,
     description: "",
     amount: "",
@@ -70,6 +81,7 @@ function emptyForm(date: string): FormState {
     notes: "",
     installmentIndex: "",
     installmentCount: "",
+    recurrence: "none",
     recurrenceEndOn: "",
     owedBack: "",
     owedBackPending: false,
@@ -83,6 +95,8 @@ function emptyForm(date: string): FormState {
 function formFrom(tx: FinanceTransaction): FormState {
   return {
     id: tx.id,
+    entryKind: tx.entryKind,
+    parentId: tx.parentId ?? "",
     occurredOn: tx.occurredOn,
     description: tx.description,
     amount: centsToInput(tx.amountCents),
@@ -94,6 +108,7 @@ function formFrom(tx: FinanceTransaction): FormState {
     notes: tx.notes ?? "",
     installmentIndex: tx.installmentIndex == null ? "" : String(tx.installmentIndex),
     installmentCount: tx.installmentCount == null ? "" : String(tx.installmentCount),
+    recurrence: tx.recurrence,
     recurrenceEndOn: tx.recurrenceEndOn ?? "",
     owedBack: tx.owedBackCents ? centsToInput(tx.owedBackCents) : "",
     owedBackPending: tx.owedBackPending,
@@ -126,12 +141,19 @@ function shiftMonth(yearMonth: string, delta: number): string {
   return `${y}-${m}`;
 }
 
+function formatDateBr(isoDate: string): string {
+  return isoDate.split("-").reverse().join("/");
+}
+
 function scheduleLabel(tx: FinanceTransaction): string | null {
   if (tx.installmentIndex && tx.installmentCount) {
     return `${tx.installmentIndex}/${tx.installmentCount}`;
   }
-  if (tx.recurrence === "monthly" && tx.recurrenceEndOn) {
-    return `monthly until ${tx.recurrenceEndOn.split("-").reverse().join("/")}`;
+  if (tx.recurrence === "monthly") {
+    return tx.recurrenceEndOn ? `monthly until ${formatDateBr(tx.recurrenceEndOn)}` : "monthly";
+  }
+  if (tx.recurrence === "yearly") {
+    return tx.recurrenceEndOn ? `yearly until ${formatDateBr(tx.recurrenceEndOn)}` : "yearly";
   }
   return null;
 }
@@ -210,7 +232,10 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   }
 
   function payloadFromForm() {
-    const amountCents = parseBrlToCents(form.amount);
+    const amountCents =
+      form.entryKind === "bill" && !form.amount.trim()
+        ? 0
+        : parseBrlToCents(form.amount);
     if (amountCents == null) throw new Error("Enter an amount in BRL, e.g. 12,34");
     const owed = form.owedBack.trim() ? parseBrlToCents(form.owedBack) : 0;
     if (owed == null) throw new Error("Invalid reimbursement amount");
@@ -220,11 +245,12 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
     const installmentCount = form.installmentCount.trim()
       ? Number(form.installmentCount)
       : null;
+    const effectiveType = form.entryKind === "bill" ? "expense" : form.type;
     return {
       occurredOn: form.occurredOn,
       description: form.description,
       categoryId: form.categoryId || null,
-      type: form.type,
+      type: effectiveType,
       amountCents,
       institutionId: form.institutionId || null,
       paymentMethod: form.paymentMethod,
@@ -232,16 +258,41 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
       notes: form.notes || null,
       installmentIndex,
       installmentCount,
-      recurrence: form.recurrenceEndOn ? "monthly" : "none",
-      recurrenceEndOn: form.recurrenceEndOn || null,
+      recurrence: form.recurrence,
+      recurrenceEndOn: form.recurrence === "none" ? null : form.recurrenceEndOn || null,
       owedBackCents: owed,
       owedBackPending: form.owedBackPending && owed > 0,
       scope: form.scope,
-      revenueStream: form.type === "income" ? form.revenueStream || null : null,
-      transferDirection: form.type === "transfer" ? form.transferDirection || null : null,
-      expandInstallments: form.expandInstallments,
+      revenueStream: effectiveType === "income" ? form.revenueStream || null : null,
+      transferDirection: effectiveType === "transfer" ? form.transferDirection || null : null,
+      entryKind: form.entryKind,
+      parentId:
+        form.entryKind === "transaction" && effectiveType === "expense"
+          ? form.parentId || null
+          : null,
+      expandInstallments: form.entryKind === "bill" ? false : form.expandInstallments,
     };
   }
+
+  const bills = useMemo(
+    () => screen.report.ledger.filter((tx) => tx.entryKind === "bill"),
+    [screen.report.ledger],
+  );
+  const { topLevelLedger, childrenByParentId } = useMemo(() => {
+    const billIds = new Set(bills.map((bill) => bill.id));
+    const grouped = new Map<string, FinanceTransaction[]>();
+    const topLevel: FinanceTransaction[] = [];
+    for (const tx of screen.report.ledger) {
+      if (tx.entryKind === "transaction" && tx.parentId && billIds.has(tx.parentId)) {
+        const list = grouped.get(tx.parentId) ?? [];
+        list.push(tx);
+        grouped.set(tx.parentId, list);
+      } else {
+        topLevel.push(tx);
+      }
+    }
+    return { topLevelLedger: topLevel, childrenByParentId: grouped };
+  }, [bills, screen.report.ledger]);
 
   const overview = screen.report.overview;
   const pendingBills = screen.report.pendingBills;
@@ -349,12 +400,18 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
               const institutionName = tx.institutionId
                 ? institutionNameById.get(tx.institutionId)
                 : undefined;
+              const summary =
+                tx.entryKind === "bill" ? screen.report.billSummaries[tx.id] : undefined;
+              const itemCountLabel = summary
+                ? `${summary.childCount} ${summary.childCount === 1 ? "item" : "items"}`
+                : null;
               const schedule = scheduleLabel(tx);
               const meta = [
-                tx.occurredOn.split("-").reverse().join("/"),
+                formatDateBr(tx.occurredOn),
                 categoryName,
                 institutionName,
                 PAYMENT_LABEL[tx.paymentMethod],
+                itemCountLabel,
                 schedule,
               ]
                 .filter(Boolean)
@@ -367,7 +424,14 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                   data-testid={`finance-pending-bill-${tx.id}`}
                 >
                   <div>
-                    <p className="font-medium">{tx.description}</p>
+                    <p className="font-medium">
+                      {tx.entryKind === "bill" ? (
+                        <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
+                          Bill
+                        </span>
+                      ) : null}
+                      {tx.description}
+                    </p>
                     <p className="text-xs text-muted-foreground">{meta}</p>
                   </div>
                   {isPaying ? (
@@ -506,6 +570,27 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
           }}
         >
           <label className="text-xs font-medium">
+            Entry kind
+            <select
+              className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+              value={form.entryKind}
+              onChange={(event) => {
+                const nextKind = event.target.value as EntryKind;
+                setForm({
+                  ...form,
+                  entryKind: nextKind,
+                  type: nextKind === "bill" ? "expense" : form.type,
+                  parentId: nextKind === "bill" ? "" : form.parentId,
+                  expandInstallments: nextKind === "bill" ? false : form.expandInstallments,
+                });
+              }}
+            >
+              {ENTRY_KINDS.map((kind) => (
+                <option key={kind} value={kind}>{ENTRY_KIND_LABEL[kind]}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs font-medium">
             Date
             <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" type="date" value={form.occurredOn} onChange={(event) => setForm({ ...form, occurredOn: event.target.value })} required />
           </label>
@@ -515,16 +600,60 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
           </label>
           <label className="text-xs font-medium">
             Amount (R$)
-            <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" inputMode="decimal" placeholder="0,00" value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} required />
+            <input
+              className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+              inputMode="decimal"
+              placeholder={form.entryKind === "bill" ? "0,00 (or sum of items)" : "0,00"}
+              value={form.amount}
+              onChange={(event) => setForm({ ...form, amount: event.target.value })}
+              required={form.entryKind !== "bill"}
+            />
           </label>
           <label className="text-xs font-medium">
             Type
-            <select className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as TxType })}>
+            <select
+              className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm disabled:opacity-60"
+              disabled={form.entryKind === "bill"}
+              value={form.entryKind === "bill" ? "expense" : form.type}
+              onChange={(event) => {
+                const nextType = event.target.value as TxType;
+                setForm({
+                  ...form,
+                  type: nextType,
+                  parentId: nextType === "expense" ? form.parentId : "",
+                });
+              }}
+            >
               {TYPES.map((type) => (
                 <option key={type} value={type}>{TX_TYPE_LABEL[type]}</option>
               ))}
             </select>
           </label>
+          {form.entryKind === "transaction" && form.type === "expense" ? (
+            <label className="text-xs font-medium">
+              Parent bill
+              <select
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                value={form.parentId}
+                onChange={(event) => {
+                  const nextParentId = event.target.value;
+                  const parentBill = bills.find((bill) => bill.id === nextParentId);
+                  setForm({
+                    ...form,
+                    parentId: nextParentId,
+                    status: parentBill ? parentBill.status : form.status,
+                  });
+                }}
+              >
+                <option value="">None (standalone)</option>
+                {bills.map((bill) => (
+                  <option key={bill.id} value={bill.id}>
+                    {bill.description} ({formatDateBr(bill.occurredOn)})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label className="text-xs font-medium">
             Category
             <select className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.categoryId} onChange={(event) => setForm({ ...form, categoryId: event.target.value })}>
@@ -553,7 +682,12 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
           </label>
           <label className="text-xs font-medium">
             Status
-            <select className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as TxStatus })}>
+            <select
+              className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm disabled:opacity-60"
+              disabled={form.entryKind === "transaction" && Boolean(form.parentId)}
+              value={form.status}
+              onChange={(event) => setForm({ ...form, status: event.target.value as TxStatus })}
+            >
               {STATUSES.map((status) => (
                 <option key={status} value={status}>{STATUS_LABEL[status]}</option>
               ))}
@@ -596,8 +730,42 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
             <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" placeholder="3" value={form.installmentCount} onChange={(event) => setForm({ ...form, installmentCount: event.target.value })} />
           </label>
           <label className="text-xs font-medium">
+            Recurrence
+            <select
+              className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+              value={form.recurrence}
+              onChange={(event) => {
+                const nextRecurrence = event.target.value as Recurrence;
+                setForm({
+                  ...form,
+                  recurrence: nextRecurrence,
+                  recurrenceEndOn: nextRecurrence === "none" ? "" : form.recurrenceEndOn,
+                });
+              }}
+            >
+              {RECURRENCES.map((recurrence) => (
+                <option key={recurrence} value={recurrence}>
+                  {RECURRENCE_LABEL[recurrence]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-xs font-medium">
             Recurrence end
-            <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" type="date" value={form.recurrenceEndOn} onChange={(event) => setForm({ ...form, recurrenceEndOn: event.target.value })} />
+            <input
+              className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+              type="date"
+              value={form.recurrenceEndOn}
+              onChange={(event) => {
+                const nextEnd = event.target.value;
+                setForm({
+                  ...form,
+                  recurrence:
+                    form.recurrence === "none" && nextEnd ? "monthly" : form.recurrence,
+                  recurrenceEndOn: nextEnd,
+                });
+              }}
+            />
           </label>
           <label className="text-xs font-medium">
             Owed back (R$)
@@ -607,10 +775,12 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
             <input type="checkbox" checked={form.owedBackPending} onChange={(event) => setForm({ ...form, owedBackPending: event.target.checked })} />
             Reimbursement still pending
           </label>
-          <label className="flex items-center gap-2 text-xs font-medium md:col-span-2">
-            <input type="checkbox" checked={form.expandInstallments} onChange={(event) => setForm({ ...form, expandInstallments: event.target.checked })} />
-            Generate monthly installments
-          </label>
+          {form.entryKind === "transaction" ? (
+            <label className="flex items-center gap-2 text-xs font-medium md:col-span-2">
+              <input type="checkbox" checked={form.expandInstallments} onChange={(event) => setForm({ ...form, expandInstallments: event.target.checked })} />
+              Generate monthly installments
+            </label>
+          ) : null}
           <label className="text-xs font-medium md:col-span-4">
             Notes
             <input className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} />
@@ -627,7 +797,109 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
           </div>
         </form>
         <ul className="flex flex-col gap-2" data-testid="finance-transactions">
-          {screen.report.ledger.map((tx) => {
+          {topLevelLedger.map((tx) => {
+            if (tx.entryKind === "bill") {
+              const summary = screen.report.billSummaries[tx.id];
+              const children = childrenByParentId.get(tx.id) ?? [];
+              const effectiveTotal = summary ? summary.effectiveTotalCents : tx.amountCents;
+              const childCount = summary ? summary.childCount : children.length;
+              const hasBreakdown = Boolean(summary && summary.unitemizedCents > 0 && children.length > 0);
+              return (
+                <li key={tx.id} className="rounded-lg border p-3 text-sm" data-testid={`finance-tx-${tx.id}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-medium">
+                        <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
+                          Bill
+                        </span>
+                        {tx.description}{" "}
+                        <span className="font-normal text-muted-foreground">
+                          {formatDateBr(tx.occurredOn)} · {STATUS_LABEL[tx.status]} · {childCount}{" "}
+                          {childCount === 1 ? "item" : "items"}
+                          {hasBreakdown && summary
+                            ? ` · ${formatBrl(summary.childrenTotalCents)} itemized · ${formatBrl(summary.unitemizedCents)} unitemized`
+                            : ""}
+                          {tx.owedBackPending ? ` · owed back ${formatBrl(tx.owedBackCents)}` : ""}
+                        </span>
+                      </p>
+                      {tx.notes ? <p className="text-xs text-muted-foreground">{tx.notes}</p> : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{formatBrl(-effectiveTotal)}</span>
+                      {tx.status === "pending" ? (
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("POST", `/api/finance/transactions/${tx.id}/pay`, {}))}>
+                          Mark paid
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setForm({
+                            ...emptyForm(tx.occurredOn),
+                            entryKind: "transaction",
+                            type: "expense",
+                            parentId: tx.id,
+                            institutionId: tx.institutionId ?? "",
+                            paymentMethod: tx.paymentMethod,
+                            status: tx.status,
+                            scope: tx.scope,
+                          })
+                        }
+                      >
+                        + Add item
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setForm(formFrom(tx))}>Edit</Button>
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("DELETE", `/api/finance/transactions/${tx.id}`))}>
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                  {children.length > 0 ? (
+                    <ul className="mt-2 flex flex-col gap-2 border-l-2 pl-3">
+                      {children.map((child) => {
+                        const childSchedule = scheduleLabel(child);
+                        const categoryName = child.categoryId
+                          ? categoryNameById.get(child.categoryId)
+                          : null;
+                        return (
+                          <li key={child.id} className="flex flex-wrap items-center justify-between gap-2 text-sm" data-testid={`finance-tx-${child.id}`}>
+                            <div>
+                              <p className="font-medium">
+                                {child.description}{" "}
+                                <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
+                                  {SCOPE_LABEL[child.scope]}
+                                </span>
+                                <span className="font-normal text-muted-foreground">
+                                  {categoryName ? ` · ${categoryName}` : ""}
+                                  {childSchedule ? ` · ${childSchedule}` : ""}
+                                  {child.owedBackPending
+                                    ? ` · owed back ${formatBrl(child.owedBackCents)}`
+                                    : ""}
+                                </span>
+                              </p>
+                              {child.notes ? (
+                                <p className="text-xs text-muted-foreground">{child.notes}</p>
+                              ) : null}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span>{formatBrl(-child.amountCents)}</span>
+                              <Button size="sm" variant="outline" onClick={() => setForm(formFrom(child))}>
+                                Edit
+                              </Button>
+                              <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("DELETE", `/api/finance/transactions/${child.id}`))}>
+                                Delete
+                              </Button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            }
+
             const schedule = scheduleLabel(tx);
             return (
               <li key={tx.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm" data-testid={`finance-tx-${tx.id}`}>
@@ -635,12 +907,12 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                   <p className="font-medium">
                     {tx.description}{" "}
                     <span className="font-normal text-muted-foreground">
-                      {tx.occurredOn.split("-").reverse().join("/")} · {TX_TYPE_LABEL[tx.type]} · {STATUS_LABEL[tx.status]}
+                      {formatDateBr(tx.occurredOn)} · {TX_TYPE_LABEL[tx.type]} · {STATUS_LABEL[tx.status]}
                       {schedule ? ` · ${schedule}` : ""}
                       {tx.owedBackPending ? ` · owed back ${formatBrl(tx.owedBackCents)}` : ""}
                     </span>
                   </p>
-                  <p className="text-xs text-muted-foreground">{tx.notes}</p>
+                  {tx.notes ? <p className="text-xs text-muted-foreground">{tx.notes}</p> : null}
                 </div>
                 <div className="flex items-center gap-2">
                   <span>{formatBrl(tx.type === "expense" ? -tx.amountCents : tx.amountCents)}</span>
@@ -657,7 +929,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
               </li>
             );
           })}
-          {screen.report.ledger.length === 0 ? (
+          {topLevelLedger.length === 0 ? (
             <li className="text-sm text-muted-foreground">No transactions in this period.</li>
           ) : null}
         </ul>
