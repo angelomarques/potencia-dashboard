@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import { type AnySQLiteColumn, sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 
 export const apps = sqliteTable("apps", {
   id: text("id").primaryKey(),
@@ -383,6 +383,10 @@ export const financeTransactions = sqliteTable(
     scope: text("scope").notNull().default("personal"),
     revenueStream: text("revenue_stream"),
     transferDirection: text("transfer_direction"),
+    entryKind: text("entry_kind").notNull().default("transaction"),
+    parentId: text("parent_id").references((): AnySQLiteColumn => financeTransactions.id, {
+      onDelete: "set null",
+    }),
     createdAt: integer("created_at", { mode: "number" }).notNull(),
     updatedAt: integer("updated_at", { mode: "number" }).notNull(),
   },
@@ -390,6 +394,7 @@ export const financeTransactions = sqliteTable(
     index("idx_finance_tx_user_date").on(t.userId, t.occurredOn),
     index("idx_finance_tx_category").on(t.categoryId),
     index("idx_finance_tx_institution").on(t.institutionId),
+    index("idx_finance_tx_parent").on(t.parentId),
   ],
 );
 

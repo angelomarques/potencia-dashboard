@@ -17,6 +17,7 @@
     "db:migrate:video-editor": "node scripts/apply-video-editor-migration.mjs",
     "db:migrate:push-devices": "node scripts/apply-push-devices-migration.mjs",
     "db:migrate:finance": "node scripts/apply-finance-migration.mjs",
+    "db:migrate:finance-hierarchy": "node scripts/apply-finance-hierarchy-migration.mjs",
     "test:finance": "vitest run src/lib/finance",
     "test:push": "vitest run src/lib/push",
     "test:video-production": "vitest run src/lib/video-production src/lib/video-editor",
