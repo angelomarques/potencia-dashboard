@@ -58,6 +58,10 @@ function shiftMonth(yearMonth: string, delta: number): string {
   return `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
+function centsToInput(cents: number): string {
+  return (cents / 100).toFixed(2).replace(".", ",");
+}
+
 export default function FinancasScreen() {
   const { cookieHeader, signOut } = useAuthenticatedSession();
   const [month, setMonth] = useState(currentMonth);
@@ -70,6 +74,8 @@ export default function FinancasScreen() {
   const [amount, setAmount] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
+  const [payingAmount, setPayingAmount] = useState("");
 
   const load = useCallback(
     async (nextMonth = month, nextScope = scope) => {
@@ -129,6 +135,28 @@ export default function FinancasScreen() {
     await load();
   }
 
+  async function confirmPayBill(id: string) {
+    const actualCents = parseBrlToCents(payingAmount);
+    if (actualCents == null) {
+      setError("Informe um valor em reais, como 12,34");
+      return;
+    }
+    setLoading(true);
+    const result = await payFinanceTransaction(cookieHeader, id, actualCents);
+    if (!result.ok) {
+      setLoading(false);
+      if (result.status === 401) {
+        signOut();
+        return;
+      }
+      setError(result.error);
+      return;
+    }
+    setPayingBillId(null);
+    setPayingAmount("");
+    await load();
+  }
+
   return (
     <Screen>
       <ScrollView contentContainerStyle={{ gap: space.md, paddingBottom: 32 }}>
@@ -139,11 +167,15 @@ export default function FinancasScreen() {
         <View style={{ flexDirection: "row", gap: space.sm }}>
           <Button label="Mês anterior" variant="ghost" onPress={() => {
             const next = shiftMonth(month, -1);
+            setPayingBillId(null);
+            setPayingAmount("");
             setMonth(next);
             void load(next, scope);
           }} />
           <Button label="Próximo" variant="ghost" onPress={() => {
             const next = shiftMonth(month, 1);
+            setPayingBillId(null);
+            setPayingAmount("");
             setMonth(next);
             void load(next, scope);
           }} />
@@ -153,6 +185,8 @@ export default function FinancasScreen() {
             <Pressable
               key={value}
               onPress={() => {
+                setPayingBillId(null);
+                setPayingAmount("");
                 setScope(value);
                 void load(month, value);
               }}
@@ -196,6 +230,9 @@ export default function FinancasScreen() {
             <Card>
               <Text style={{ color: colors.muted }}>Receitas</Text>
               <Text testID="finance-income" style={{ fontSize: 22, fontWeight: "700" }}>{formatBrl(overview.incomeCents)}</Text>
+              <Subcopy>
+                Recebidas {formatBrl(overview.receivedIncomeCents)} · Previstas {formatBrl(overview.pendingIncomeCents)}
+              </Subcopy>
             </Card>
             <Card>
               <Text style={{ color: colors.muted }}>Despesas</Text>
@@ -205,13 +242,112 @@ export default function FinancasScreen() {
               </Subcopy>
             </Card>
             <Card>
-              <Text style={{ color: colors.muted }}>Saldo</Text>
+              <Text style={{ color: colors.muted }}>Saldo líquido estimado do mês</Text>
               <Text testID="finance-net" style={{ fontSize: 22, fontWeight: "700" }}>{formatBrl(overview.netCents)}</Text>
+              <Subcopy>
+                Realizado {formatBrl(overview.realizedNetCents)} · Estimativa do mês (receitas menos despesas)
+              </Subcopy>
               <Subcopy>
                 Poupança {formatPercent(overview.savingsRate)} · Orçamento {formatPercent(overview.budgetUsed)}
               </Subcopy>
+            </Card>
+            <Card>
+              <Text style={{ color: colors.muted }}>Saldo geral estimado</Text>
+              <Text testID="finance-overall-balance" style={{ fontSize: 22, fontWeight: "700" }}>
+                {formatBrl(overview.overallBalanceCents)}
+              </Text>
+              <Subcopy>
+                Atual realizado {formatBrl(overview.realizedOverallBalanceCents)} · Meses anteriores {formatBrl(overview.priorBalanceCents)}
+                {overview.openingBalanceCents > 0 ? ` · Inicial ${formatBrl(overview.openingBalanceCents)}` : ""}
+              </Subcopy>
               <Subcopy>A receber {formatBrl(overview.owedBackCents)}</Subcopy>
             </Card>
+            <View testID="finance-pending-bills" style={{ gap: space.sm }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
+                <Text style={{ fontWeight: "700", fontSize: 16, color: colors.foreground }}>
+                  Contas pendentes
+                </Text>
+                <Subcopy>
+                  {screen.report.pendingBills.length} · Total {formatBrl(overview.pendingExpenseCents)}
+                </Subcopy>
+              </View>
+              {screen.report.pendingBills.length === 0 ? (
+                <Card>
+                  <Subcopy>Nenhuma conta pendente neste mês.</Subcopy>
+                </Card>
+              ) : (
+                screen.report.pendingBills.map((tx) => {
+                  const categoryName = screen.categories.find((c) => c.id === tx.categoryId)?.name;
+                  const institutionName = screen.institutions.find((i) => i.id === tx.institutionId)?.name;
+                  const schedule =
+                    tx.installmentIndex && tx.installmentCount
+                      ? `${tx.installmentIndex}/${tx.installmentCount}`
+                      : tx.recurrence === "monthly" && tx.recurrenceEndOn
+                        ? `mensal até ${tx.recurrenceEndOn.split("-").reverse().join("/")}`
+                        : null;
+                  const meta = [
+                    tx.occurredOn.split("-").reverse().join("/"),
+                    categoryName,
+                    institutionName,
+                    schedule,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  const isPaying = payingBillId === tx.id;
+                  return (
+                    <Card key={tx.id}>
+                      <View testID={`finance-pending-bill-${tx.id}`} style={{ gap: space.sm }}>
+                        <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>
+                          <Text style={{ fontWeight: "700", flex: 1, color: colors.foreground }}>
+                            {tx.description}
+                          </Text>
+                          <Text style={{ fontWeight: "700", color: colors.foreground }}>
+                            {formatBrl(tx.amountCents)}
+                          </Text>
+                        </View>
+                        <Subcopy>{meta}</Subcopy>
+                        {isPaying ? (
+                          <View style={{ gap: space.sm }}>
+                            <Field
+                              label="Valor pago (R$)"
+                              value={payingAmount}
+                              onChangeText={setPayingAmount}
+                              keyboardType="decimal-pad"
+                              testID={`finance-pay-amount-${tx.id}`}
+                            />
+                            <View style={{ flexDirection: "row", gap: space.sm }}>
+                              <Button
+                                label="Confirmar"
+                                loading={loading}
+                                onPress={() => void confirmPayBill(tx.id)}
+                              />
+                              <Button
+                                label="Cancelar"
+                                variant="ghost"
+                                disabled={loading}
+                                onPress={() => {
+                                  setPayingBillId(null);
+                                  setPayingAmount("");
+                                }}
+                              />
+                            </View>
+                          </View>
+                        ) : (
+                          <Button
+                            label="Marcar pago"
+                            variant="ghost"
+                            onPress={() => {
+                              setPayingBillId(tx.id);
+                              setPayingAmount(centsToInput(tx.amountCents));
+                            }}
+                          />
+                        )}
+                      </View>
+                    </Card>
+                  );
+                })
+              )}
+            </View>
             {screen.report.categoryRows.map((row) => (
               <Card key={row.categoryId ?? row.name}>
                 <Text style={{ fontWeight: "700" }}>{row.name}</Text>
@@ -267,7 +403,7 @@ export default function FinancasScreen() {
                     onPress={() => {
                       setEditing(tx.id);
                       setDescription(tx.description);
-                      setAmount((tx.amountCents / 100).toFixed(2).replace(".", ","));
+                      setAmount(centsToInput(tx.amountCents));
                       setCategoryId(tx.categoryId ?? "");
                     }}
                   />
