@@ -21,6 +21,7 @@ import {
   payFinanceTransaction,
   updateFinanceTransaction,
   type FinanceScreen,
+  type FinanceTransaction,
 } from "../../../lib/finance-api";
 import { useAuthenticatedSession } from "../../../lib/session-context";
 import { colors, space } from "../../../lib/theme";
@@ -52,6 +53,119 @@ const TYPE_LABEL: Record<string, string> = {
 
 type Section = "visao" | "lancamentos" | "orcamento" | "metas";
 
+type BillChildrenReveal =
+  | { state: "hidden" }
+  | { state: "shown"; children: FinanceTransaction[] };
+
+function billChildrenReveal(
+  isBill: boolean,
+  billId: string,
+  openBillIds: ReadonlySet<string>,
+  children: FinanceTransaction[],
+): BillChildrenReveal {
+  if (!isBill || !openBillIds.has(billId)) {
+    return { state: "hidden" };
+  }
+  return { state: "shown", children };
+}
+
+function buildLedgerGrouping(ledger: FinanceTransaction[]) {
+  const billIds = new Set(
+    ledger.filter((tx) => tx.entryKind === "bill").map((tx) => tx.id),
+  );
+  const childrenByParent = new Map<string, FinanceTransaction[]>();
+  const topLevel: FinanceTransaction[] = [];
+  for (const tx of ledger) {
+    if (tx.entryKind !== "bill" && tx.parentId && billIds.has(tx.parentId)) {
+      const list = childrenByParent.get(tx.parentId) ?? [];
+      list.push(tx);
+      childrenByParent.set(tx.parentId, list);
+    } else {
+      topLevel.push(tx);
+    }
+  }
+  return { childrenByParent, topLevel };
+}
+
+function childRecurrenceLabel(child: FinanceTransaction): string | null {
+  if (child.installmentIndex && child.installmentCount) {
+    return `${child.installmentIndex}/${child.installmentCount}`;
+  }
+  if (child.recurrence === "monthly") {
+    return child.recurrenceEndOn
+      ? `monthly until ${child.recurrenceEndOn.split("-").reverse().join("/")}`
+      : "monthly";
+  }
+  if (child.recurrence === "yearly") {
+    return child.recurrenceEndOn
+      ? `yearly until ${child.recurrenceEndOn.split("-").reverse().join("/")}`
+      : "yearly";
+  }
+  return null;
+}
+
+function BillChildrenList({
+  billId,
+  reveal,
+}: {
+  billId: string;
+  reveal: BillChildrenReveal;
+}) {
+  switch (reveal.state) {
+    case "hidden":
+      return null;
+    case "shown":
+      break;
+    default: {
+      const _exhaustive: never = reveal;
+      return _exhaustive;
+    }
+  }
+  if (reveal.children.length === 0) {
+    return (
+      <View testID={`finance-bill-children-${billId}`} style={{ marginTop: space.sm }}>
+        <Subcopy>No child transactions on this bill.</Subcopy>
+      </View>
+    );
+  }
+  return (
+    <View
+      testID={`finance-bill-children-${billId}`}
+      style={{
+        marginTop: space.sm,
+        paddingLeft: space.sm,
+        borderLeftWidth: 2,
+        borderLeftColor: colors.border,
+        gap: space.xs,
+      }}
+    >
+      {reveal.children.map((child) => {
+        const schedule = childRecurrenceLabel(child);
+        const meta = [
+          child.occurredOn.split("-").reverse().join("/"),
+          child.scope === "company" ? "Company" : "Personal",
+          schedule,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <View key={child.id} testID={`finance-bill-child-${child.id}`} style={{ gap: 2 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>
+              <Text style={{ fontWeight: "600", flex: 1, color: colors.foreground }}>
+                {child.description}
+              </Text>
+              <Text style={{ fontWeight: "600", color: colors.foreground }}>
+                {formatBrl(-child.amountCents)}
+              </Text>
+            </View>
+            <Subcopy>{meta}</Subcopy>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 function shiftMonth(yearMonth: string, delta: number): string {
   const [year, month] = yearMonth.split("-").map(Number);
   const cursor = new Date(Date.UTC(year, month - 1 + delta, 1));
@@ -76,6 +190,19 @@ export default function FinancasScreen() {
   const [editing, setEditing] = useState<string | null>(null);
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const [payingAmount, setPayingAmount] = useState("");
+  const [openBillIds, setOpenBillIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  const toggleBillExpanded = useCallback((billId: string) => {
+    setOpenBillIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(billId)) {
+        next.delete(billId);
+      } else {
+        next.add(billId);
+      }
+      return next;
+    });
+  }, []);
 
   const load = useCallback(
     async (nextMonth = month, nextScope = scope) => {
@@ -104,6 +231,10 @@ export default function FinancasScreen() {
   const overview = screen?.report.overview;
   const monthNumber = Number(month.slice(5, 7));
   const year = month.slice(0, 4);
+  const ledgerGrouping = screen
+    ? buildLedgerGrouping(screen.report.ledger)
+    : { childrenByParent: new Map<string, FinanceTransaction[]>(), topLevel: [] as FinanceTransaction[] };
+  const { childrenByParent, topLevel: ledgerTopLevel } = ledgerGrouping;
 
   async function saveTransaction() {
     const amountCents = parseBrlToCents(amount);
@@ -300,18 +431,39 @@ export default function FinancasScreen() {
                     .filter(Boolean)
                     .join(" · ");
                   const isPaying = payingBillId === tx.id;
+                  const isBill = tx.entryKind === "bill";
+                  const billChildren = isBill ? childrenByParent.get(tx.id) ?? [] : [];
+                  const childrenReveal = billChildrenReveal(isBill, tx.id, openBillIds, billChildren);
+                  const expanded = isBill && openBillIds.has(tx.id);
+                  const titleBlock = (
+                    <View style={{ gap: space.xs }}>
+                      <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>
+                        <Text style={{ fontWeight: "700", flex: 1, color: colors.foreground }}>
+                          {tx.description}
+                        </Text>
+                        <Text style={{ fontWeight: "700", color: colors.foreground }}>
+                          {formatBrl(tx.amountCents)}
+                        </Text>
+                      </View>
+                      <Subcopy>{meta}</Subcopy>
+                    </View>
+                  );
                   return (
                     <Card key={tx.id}>
                       <View testID={`finance-pending-bill-${tx.id}`} style={{ gap: space.sm }}>
-                        <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>
-                          <Text style={{ fontWeight: "700", flex: 1, color: colors.foreground }}>
-                            {tx.description}
-                          </Text>
-                          <Text style={{ fontWeight: "700", color: colors.foreground }}>
-                            {formatBrl(tx.amountCents)}
-                          </Text>
-                        </View>
-                        <Subcopy>{meta}</Subcopy>
+                        {isBill ? (
+                          <Pressable
+                            onPress={() => toggleBillExpanded(tx.id)}
+                            testID={`finance-bill-toggle-${tx.id}`}
+                            accessibilityRole="button"
+                            accessibilityState={{ expanded }}
+                          >
+                            {titleBlock}
+                          </Pressable>
+                        ) : (
+                          titleBlock
+                        )}
+                        {isBill ? <BillChildrenList billId={tx.id} reveal={childrenReveal} /> : null}
                         {isPaying ? (
                           <View style={{ gap: space.sm }}>
                             <Field
@@ -390,82 +542,77 @@ export default function FinancasScreen() {
               loading={loading}
               onPress={() => void saveTransaction()}
             />
-            {(() => {
-              const ledger = screen?.report.ledger ?? [];
-              const billIds = new Set(
-                ledger.filter((tx) => tx.entryKind === "bill").map((tx) => tx.id),
-              );
-              const childrenByParent = new Map<string, typeof ledger>();
-              const topLevel: typeof ledger = [];
-              for (const tx of ledger) {
-                if (tx.entryKind !== "bill" && tx.parentId && billIds.has(tx.parentId)) {
-                  const list = childrenByParent.get(tx.parentId) ?? [];
-                  list.push(tx);
-                  childrenByParent.set(tx.parentId, list);
-                } else {
-                  topLevel.push(tx);
-                }
-              }
-              return topLevel.map((tx) => {
-                const isBill = tx.entryKind === "bill";
-                const billSummary = isBill ? screen?.report.billSummaries?.[tx.id] : undefined;
-                const displayCents = billSummary ? billSummary.effectiveTotalCents : tx.amountCents;
-                const children = isBill ? childrenByParent.get(tx.id) ?? [] : [];
-                return (
-                  <Card key={tx.id}>
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      <Text style={{ fontWeight: "700", color: colors.foreground }}>{tx.description}</Text>
-                      {isBill ? <Badge tone="muted">Bill</Badge> : null}
-                    </View>
-                    <Subcopy>
-                      {tx.occurredOn.split("-").reverse().join("/")} · {TYPE_LABEL[tx.type]} · {tx.status === "pending" ? "Pending" : "Paid"}
-                      {tx.installmentIndex && tx.installmentCount ? ` · ${tx.installmentIndex}/${tx.installmentCount}` : ""}
-                      {tx.recurrence === "yearly" ? " · yearly" : tx.recurrence === "monthly" ? " · monthly" : ""}
-                      {isBill && billSummary && billSummary.childCount > 0
-                        ? ` · ${billSummary.childCount} ${billSummary.childCount === 1 ? "item" : "items"}`
-                        : ""}
-                      {tx.owedBackPending ? ` · owed back ${formatBrl(tx.owedBackCents)}` : ""}
-                    </Subcopy>
-                    <Text style={{ fontWeight: "700", color: colors.foreground }}>
-                      {formatBrl(tx.type === "expense" ? -displayCents : displayCents)}
-                    </Text>
-                    <View style={{ flexDirection: "row", gap: space.sm, flexWrap: "wrap" }}>
-                      {tx.status === "pending" && !tx.parentId ? (
-                        <Button label="Mark paid" variant="ghost" onPress={() => void payFinanceTransaction(cookieHeader, tx.id).then(() => load())} />
-                      ) : null}
-                      <Button
-                        label="Edit"
-                        variant="ghost"
-                        onPress={() => {
-                          setEditing(tx.id);
-                          setDescription(tx.description);
-                          setAmount(centsToInput(tx.amountCents));
-                          setCategoryId(tx.categoryId ?? "");
-                        }}
-                      />
-                      <Button label="Delete" variant="danger" onPress={() => void deleteFinanceTransaction(cookieHeader, tx.id).then(() => load())} />
-                    </View>
-                    {children.length > 0 ? (
-                      <View style={{ marginTop: space.sm, paddingLeft: space.sm, borderLeftWidth: 2, borderLeftColor: colors.border, gap: space.xs }}>
-                        {children.map((child) => (
-                          <View key={child.id} style={{ gap: 2 }}>
-                            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: space.sm }}>
-                              <Text style={{ fontWeight: "600", flex: 1, color: colors.foreground }}>{child.description}</Text>
-                              <Text style={{ fontWeight: "600", color: colors.foreground }}>{formatBrl(-child.amountCents)}</Text>
-                            </View>
-                            <Subcopy>
-                              {child.scope === "company" ? "Company" : "Personal"}
-                              {child.installmentIndex && child.installmentCount ? ` · ${child.installmentIndex}/${child.installmentCount}` : ""}
-                              {child.recurrence === "yearly" ? " · yearly" : ""}
-                            </Subcopy>
-                          </View>
-                        ))}
+            {ledgerTopLevel.map((tx) => {
+              const isBill = tx.entryKind === "bill";
+              const billSummary = isBill ? screen?.report.billSummaries?.[tx.id] : undefined;
+              const displayCents = billSummary ? billSummary.effectiveTotalCents : tx.amountCents;
+              const billChildren = isBill ? childrenByParent.get(tx.id) ?? [] : [];
+              const childrenReveal = billChildrenReveal(isBill, tx.id, openBillIds, billChildren);
+              const expanded = isBill && openBillIds.has(tx.id);
+              return (
+                <Card key={tx.id}>
+                  {isBill ? (
+                    <Pressable
+                      onPress={() => toggleBillExpanded(tx.id)}
+                      testID={`finance-bill-toggle-${tx.id}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded }}
+                    >
+                      <View style={{ gap: space.xs }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <Text style={{ fontWeight: "700", color: colors.foreground }}>{tx.description}</Text>
+                          <Badge tone="muted">Bill</Badge>
+                        </View>
+                        <Subcopy>
+                          {tx.occurredOn.split("-").reverse().join("/")} · {TYPE_LABEL[tx.type]} · {tx.status === "pending" ? "Pending" : "Paid"}
+                          {tx.installmentIndex && tx.installmentCount ? ` · ${tx.installmentIndex}/${tx.installmentCount}` : ""}
+                          {tx.recurrence === "yearly" ? " · yearly" : tx.recurrence === "monthly" ? " · monthly" : ""}
+                          {billSummary && billSummary.childCount > 0
+                            ? ` · ${billSummary.childCount} ${billSummary.childCount === 1 ? "item" : "items"}`
+                            : ""}
+                          {tx.owedBackPending ? ` · owed back ${formatBrl(tx.owedBackCents)}` : ""}
+                        </Subcopy>
+                        <Text style={{ fontWeight: "700", color: colors.foreground }}>
+                          {formatBrl(tx.type === "expense" ? -displayCents : displayCents)}
+                        </Text>
                       </View>
+                    </Pressable>
+                  ) : (
+                    <>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                        <Text style={{ fontWeight: "700", color: colors.foreground }}>{tx.description}</Text>
+                      </View>
+                      <Subcopy>
+                        {tx.occurredOn.split("-").reverse().join("/")} · {TYPE_LABEL[tx.type]} · {tx.status === "pending" ? "Pending" : "Paid"}
+                        {tx.installmentIndex && tx.installmentCount ? ` · ${tx.installmentIndex}/${tx.installmentCount}` : ""}
+                        {tx.recurrence === "yearly" ? " · yearly" : tx.recurrence === "monthly" ? " · monthly" : ""}
+                        {tx.owedBackPending ? ` · owed back ${formatBrl(tx.owedBackCents)}` : ""}
+                      </Subcopy>
+                      <Text style={{ fontWeight: "700", color: colors.foreground }}>
+                        {formatBrl(tx.type === "expense" ? -displayCents : displayCents)}
+                      </Text>
+                    </>
+                  )}
+                  {isBill ? <BillChildrenList billId={tx.id} reveal={childrenReveal} /> : null}
+                  <View style={{ flexDirection: "row", gap: space.sm, flexWrap: "wrap", marginTop: space.sm }}>
+                    {tx.status === "pending" && !tx.parentId ? (
+                      <Button label="Mark paid" variant="ghost" onPress={() => void payFinanceTransaction(cookieHeader, tx.id).then(() => load())} />
                     ) : null}
-                  </Card>
-                );
-              });
-            })()}
+                    <Button
+                      label="Edit"
+                      variant="ghost"
+                      onPress={() => {
+                        setEditing(tx.id);
+                        setDescription(tx.description);
+                        setAmount(centsToInput(tx.amountCents));
+                        setCategoryId(tx.categoryId ?? "");
+                      }}
+                    />
+                    <Button label="Delete" variant="danger" onPress={() => void deleteFinanceTransaction(cookieHeader, tx.id).then(() => load())} />
+                  </View>
+                </Card>
+              );
+            })}
             {screen && screen.report.ledger.length === 0 ? <Subcopy>No transactions in this month.</Subcopy> : null}
           </View>
         ) : null}

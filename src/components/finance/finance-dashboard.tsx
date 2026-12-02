@@ -1,5 +1,6 @@
 "use client";
 
+import type React from "react";
 import { useMemo, useState } from "react";
 import axios from "axios";
 import { useRouter } from "next/navigation";
@@ -158,6 +159,131 @@ function scheduleLabel(tx: FinanceTransaction): string | null {
   return null;
 }
 
+type BillCardSurface = "pending" | "ledger";
+
+type BillChildrenReveal =
+  | { state: "hidden" }
+  | { state: "shown"; children: FinanceTransaction[] };
+
+function billRevealKey(surface: BillCardSurface, billId: string): `${BillCardSurface}:${string}` {
+  return `${surface}:${billId}`;
+}
+
+function billChildrenReveal(
+  openBillIds: ReadonlySet<string>,
+  key: `${BillCardSurface}:${string}`,
+  children: FinanceTransaction[],
+): BillChildrenReveal {
+  if (!openBillIds.has(key)) {
+    return { state: "hidden" };
+  }
+  return { state: "shown", children };
+}
+
+function nextOpenBillIds(prev: ReadonlySet<string>, key: string): ReadonlySet<string> {
+  const next = new Set(prev);
+  if (next.has(key)) {
+    next.delete(key);
+  } else {
+    next.add(key);
+  }
+  return next;
+}
+
+type BillChildrenSectionProps = {
+  billId: string;
+  reveal: BillChildrenReveal;
+  categoryNameById: Map<string, string>;
+  busy: boolean;
+  onEdit: (child: FinanceTransaction) => void;
+  onDelete: (childId: string) => void;
+};
+
+function BillChildrenSection({
+  billId,
+  reveal,
+  categoryNameById,
+  busy,
+  onEdit,
+  onDelete,
+}: BillChildrenSectionProps) {
+  switch (reveal.state) {
+    case "hidden":
+      return null;
+    case "shown":
+      break;
+    default: {
+      const _exhaustive: never = reveal;
+      return _exhaustive;
+    }
+  }
+  const { children } = reveal;
+  return (
+    <ul
+      className="mt-2 flex flex-col gap-2 border-l-2 pl-3"
+      data-testid={`finance-bill-children-${billId}`}
+    >
+      {children.length === 0 ? (
+        <li className="text-sm text-muted-foreground">No child transactions on this bill.</li>
+      ) : (
+        children.map((child) => {
+          const childSchedule = scheduleLabel(child);
+          const categoryName = child.categoryId ? categoryNameById.get(child.categoryId) : null;
+          const recurrenceNote =
+            childSchedule == null && child.recurrence !== "none"
+              ? RECURRENCE_LABEL[child.recurrence]
+              : null;
+          const meta = [
+            formatDateBr(child.occurredOn),
+            categoryName,
+            childSchedule ?? recurrenceNote,
+            SCOPE_LABEL[child.scope],
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            <li
+              key={child.id}
+              className="flex flex-wrap items-center justify-between gap-2 text-sm"
+              data-testid={`finance-bill-child-${child.id}`}
+            >
+              <div>
+                <p className="font-medium">{child.description}</p>
+                <p className="text-xs text-muted-foreground">{meta}</p>
+                {child.notes ? <p className="text-xs text-muted-foreground">{child.notes}</p> : null}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-medium">{formatBrl(-child.amountCents)}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onEdit(child);
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onDelete(child.id);
+                  }}
+                >
+                  Delete
+                </Button>
+              </div>
+            </li>
+          );
+        })
+      )}
+    </ul>
+  );
+}
+
 export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   const router = useRouter();
   const [screen, setScreen] = useState(initial);
@@ -168,6 +294,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   const [busy, setBusy] = useState(false);
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const [payingAmount, setPayingAmount] = useState("");
+  const [openBillIds, setOpenBillIds] = useState<ReadonlySet<string>>(() => new Set());
   const [budgets, setBudgets] = useState<Record<string, string>>(() => {
     const month =
       initial.report.query.period.kind === "month"
@@ -417,87 +544,127 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                 .filter(Boolean)
                 .join(" · ");
               const isPaying = payingBillId === tx.id;
+              const isBill = tx.entryKind === "bill";
+              const pendingKey = billRevealKey("pending", tx.id);
+              const billChildren = isBill ? (childrenByParentId.get(tx.id) ?? []) : [];
+              const pendingReveal = isBill
+                ? billChildrenReveal(openBillIds, pendingKey, billChildren)
+                : ({ state: "hidden" } as const);
+              const titleBlock = (
+                <>
+                  <p className="font-medium text-left">
+                    {isBill ? (
+                      <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
+                        Bill
+                      </span>
+                    ) : null}
+                    {tx.description}
+                  </p>
+                  <p className="text-xs text-muted-foreground text-left">{meta}</p>
+                </>
+              );
               return (
                 <li
                   key={tx.id}
-                  className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm first:border-0 first:pt-0"
+                  className="flex flex-col gap-2 border-t pt-2 text-sm first:border-0 first:pt-0"
                   data-testid={`finance-pending-bill-${tx.id}`}
                 >
-                  <div>
-                    <p className="font-medium">
-                      {tx.entryKind === "bill" ? (
-                        <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
-                          Bill
-                        </span>
-                      ) : null}
-                      {tx.description}
-                    </p>
-                    <p className="text-xs text-muted-foreground">{meta}</p>
-                  </div>
-                  {isPaying ? (
-                    <form
-                      className="flex flex-wrap items-center gap-2"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        void run(async () => {
-                          const actualCents = parseBrlToCents(payingAmount);
-                          if (actualCents == null) {
-                            throw new Error("Enter an amount in BRL, e.g. 12,34");
-                          }
-                          await call("POST", `/api/finance/transactions/${tx.id}/pay`, {
-                            amountCents: actualCents,
-                          });
-                          setPayingBillId(null);
-                          setPayingAmount("");
-                        });
-                      }}
-                    >
-                      <input
-                        className="w-28 rounded-md border px-2 py-1 text-sm"
-                        inputMode="decimal"
-                        placeholder="0,00"
-                        aria-label="Amount paid"
-                        data-testid={`finance-pay-amount-${tx.id}`}
-                        value={payingAmount}
-                        onChange={(event) => setPayingAmount(event.target.value)}
-                      />
-                      <Button
-                        type="submit"
-                        size="sm"
-                        disabled={busy}
-                        data-testid={`finance-pay-confirm-${tx.id}`}
-                      >
-                        Confirm
-                      </Button>
-                      <Button
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {isBill ? (
+                      <button
                         type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => {
-                          setPayingBillId(null);
-                          setPayingAmount("");
-                        }}
+                        className="min-w-0 flex-1 cursor-pointer rounded-md text-left hover:bg-muted/50"
+                        data-testid={`finance-bill-toggle-${tx.id}`}
+                        aria-expanded={pendingReveal.state === "shown"}
+                        onClick={() => setOpenBillIds((prev) => nextOpenBillIds(prev, pendingKey))}
                       >
-                        Cancel
-                      </Button>
-                    </form>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{formatBrl(tx.amountCents)}</span>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() => {
-                          setPayingBillId(tx.id);
-                          setPayingAmount(centsToInput(tx.amountCents));
+                        {titleBlock}
+                      </button>
+                    ) : (
+                      <div className="min-w-0 flex-1">{titleBlock}</div>
+                    )}
+                    {isPaying ? (
+                      <form
+                        className="flex flex-wrap items-center gap-2"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          void run(async () => {
+                            const actualCents = parseBrlToCents(payingAmount);
+                            if (actualCents == null) {
+                              throw new Error("Enter an amount in BRL, e.g. 12,34");
+                            }
+                            await call("POST", `/api/finance/transactions/${tx.id}/pay`, {
+                              amountCents: actualCents,
+                            });
+                            setPayingBillId(null);
+                            setPayingAmount("");
+                          });
                         }}
+                        onClick={(event) => event.stopPropagation()}
                       >
-                        Mark paid
-                      </Button>
-                    </div>
-                  )}
+                        <input
+                          className="w-28 rounded-md border px-2 py-1 text-sm"
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          aria-label="Amount paid"
+                          data-testid={`finance-pay-amount-${tx.id}`}
+                          value={payingAmount}
+                          onChange={(event) => setPayingAmount(event.target.value)}
+                        />
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={busy}
+                          data-testid={`finance-pay-confirm-${tx.id}`}
+                        >
+                          Confirm
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setPayingBillId(null);
+                            setPayingAmount("");
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      </form>
+                    ) : (
+                      <div
+                        className="flex items-center gap-2"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <span className="font-medium">{formatBrl(tx.amountCents)}</span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setPayingBillId(tx.id);
+                            setPayingAmount(centsToInput(tx.amountCents));
+                          }}
+                        >
+                          Mark paid
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                  {isBill ? (
+                    <BillChildrenSection
+                      billId={tx.id}
+                      reveal={pendingReveal}
+                      categoryNameById={categoryNameById}
+                      busy={busy}
+                      onEdit={(child) => setForm(formFrom(child))}
+                      onDelete={(childId) => void run(() => call("DELETE", `/api/finance/transactions/${childId}`))}
+                    />
+                  ) : null}
                 </li>
               );
             })}
@@ -804,10 +971,18 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
               const effectiveTotal = summary ? summary.effectiveTotalCents : tx.amountCents;
               const childCount = summary ? summary.childCount : children.length;
               const hasBreakdown = Boolean(summary && summary.unitemizedCents > 0 && children.length > 0);
+              const ledgerKey = billRevealKey("ledger", tx.id);
+              const ledgerReveal = billChildrenReveal(openBillIds, ledgerKey, children);
               return (
                 <li key={tx.id} className="rounded-lg border p-3 text-sm" data-testid={`finance-tx-${tx.id}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 cursor-pointer rounded-md text-left hover:bg-muted/50"
+                      data-testid={`finance-bill-toggle-${tx.id}`}
+                      aria-expanded={ledgerReveal.state === "shown"}
+                      onClick={() => setOpenBillIds((prev) => nextOpenBillIds(prev, ledgerKey))}
+                    >
                       <p className="font-medium">
                         <span className="mr-1.5 rounded bg-muted px-1.5 py-0.5 text-xs font-medium">
                           Bill
@@ -823,18 +998,30 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                         </span>
                       </p>
                       {tx.notes ? <p className="text-xs text-muted-foreground">{tx.notes}</p> : null}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    </button>
+                    <div
+                      className="flex flex-wrap items-center gap-2"
+                      onClick={(event) => event.stopPropagation()}
+                    >
                       <span className="font-medium">{formatBrl(-effectiveTotal)}</span>
                       {tx.status === "pending" ? (
-                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("POST", `/api/finance/transactions/${tx.id}/pay`, {}))}>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void run(() => call("POST", `/api/finance/transactions/${tx.id}/pay`, {}));
+                          }}
+                        >
                           Mark paid
                         </Button>
                       ) : null}
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() =>
+                        onClick={(event) => {
+                          event.stopPropagation();
                           setForm({
                             ...emptyForm(tx.occurredOn),
                             entryKind: "transaction",
@@ -844,58 +1031,44 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                             paymentMethod: tx.paymentMethod,
                             status: tx.status,
                             scope: tx.scope,
-                          })
-                        }
+                          });
+                        }}
                       >
                         + Add item
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => setForm(formFrom(tx))}>Edit</Button>
-                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("DELETE", `/api/finance/transactions/${tx.id}`))}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setForm(formFrom(tx));
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void run(() => call("DELETE", `/api/finance/transactions/${tx.id}`));
+                        }}
+                      >
                         Delete
                       </Button>
                     </div>
                   </div>
-                  {children.length > 0 ? (
-                    <ul className="mt-2 flex flex-col gap-2 border-l-2 pl-3">
-                      {children.map((child) => {
-                        const childSchedule = scheduleLabel(child);
-                        const categoryName = child.categoryId
-                          ? categoryNameById.get(child.categoryId)
-                          : null;
-                        return (
-                          <li key={child.id} className="flex flex-wrap items-center justify-between gap-2 text-sm" data-testid={`finance-tx-${child.id}`}>
-                            <div>
-                              <p className="font-medium">
-                                {child.description}{" "}
-                                <span className="ml-1 rounded bg-muted px-1.5 py-0.5 text-xs font-normal">
-                                  {SCOPE_LABEL[child.scope]}
-                                </span>
-                                <span className="font-normal text-muted-foreground">
-                                  {categoryName ? ` · ${categoryName}` : ""}
-                                  {childSchedule ? ` · ${childSchedule}` : ""}
-                                  {child.owedBackPending
-                                    ? ` · owed back ${formatBrl(child.owedBackCents)}`
-                                    : ""}
-                                </span>
-                              </p>
-                              {child.notes ? (
-                                <p className="text-xs text-muted-foreground">{child.notes}</p>
-                              ) : null}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span>{formatBrl(-child.amountCents)}</span>
-                              <Button size="sm" variant="outline" onClick={() => setForm(formFrom(child))}>
-                                Edit
-                              </Button>
-                              <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("DELETE", `/api/finance/transactions/${child.id}`))}>
-                                Delete
-                              </Button>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : null}
+                  <BillChildrenSection
+                    billId={tx.id}
+                    reveal={ledgerReveal}
+                    categoryNameById={categoryNameById}
+                    busy={busy}
+                    onEdit={(child) => setForm(formFrom(child))}
+                    onDelete={(childId) =>
+                      void run(() => call("DELETE", `/api/finance/transactions/${childId}`))
+                    }
+                  />
                 </li>
               );
             }

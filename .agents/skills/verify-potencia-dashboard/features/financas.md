@@ -7,6 +7,7 @@ Signed-in users open `/financas` to review personal and company monthly finances
 - `financas-overview` renders monthly totals (`Receitas`, `Despesas`, `Saldo`) and category/institution breakdowns.
 - `financas-scope-month` switches between `Tudo`, `Pessoal`, and `Empresa` scopes and adjacent months.
 - `financas-ledger` creates, marks paid, edits, and deletes BRL transactions.
+- `financas-bill-children` expands pending bill cards and ledger bill rows to reveal child line items (collapsed by default; toggle on title/meta).
 
 ## How to get to it (user POV)
 

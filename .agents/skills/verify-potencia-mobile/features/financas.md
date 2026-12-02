@@ -7,6 +7,7 @@ Signed-in users open the `Finanças` tab to view monthly personal and company fi
 - `mobile-financas-overview` renders `[data-testid="finance-overview"]` with `Receitas`, `Despesas`, and `Saldo` totals.
 - `mobile-financas-scope` switches between `Tudo`, `Pessoal`, and `Empresa` pills inside `[data-testid="finance-scope"]` and shifts months via `Mês anterior` / `Próximo`.
 - `mobile-financas-ledger` opens `[data-testid="finance-tab-lancamentos"]` and manages BRL transactions (`finance-description`, `finance-amount`, `Adicionar despesa`, `Marcar pago`, `Editar`, `Excluir`).
+- `mobile-financas-bill-children` tap bill headers in Overview pending bills (`[data-testid="finance-pending-bills"]`) or Ledger bill rows to expand/collapse child transactions (`finance-bill-toggle-{billId}`, `finance-bill-children-{billId}`, `finance-bill-child-{childId}`). Children stay hidden until expanded; action buttons do not toggle the list.
 
 ## How to get to it (user POV)
 
