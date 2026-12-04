@@ -14,7 +14,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { type KanbanCardData } from "@/types/kanban";
-import { MoreHorizontal, Pencil, Trash2, GripVertical, Clock } from "lucide-react";
+import {
+  CheckCircle2,
+  Clock,
+  GripVertical,
+  MoreHorizontal,
+  Paperclip,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 
 interface KanbanCardProps {
   card: KanbanCardData;
@@ -95,6 +103,9 @@ export function KanbanCard({
           <div
             {...attributes}
             {...listeners}
+            onClick={() => {
+              if (!isOverlay) onEdit(card);
+            }}
             className="flex-1 cursor-grab active:cursor-grabbing select-none"
           >
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1">
@@ -121,6 +132,30 @@ export function KanbanCard({
               <p className="mt-1.5 text-xs text-muted-foreground line-clamp-2 leading-relaxed text-left">
                 {card.description}
               </p>
+            )}
+
+            {card.attachment_counts && card.attachment_counts.total > 0 && (
+              <div
+                className="mt-2 flex flex-wrap items-center gap-1.5"
+                data-testid="card-attachment-badges"
+              >
+                {card.attachment_counts.report > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                    <Paperclip className="h-2.5 w-2.5" />
+                    {card.attachment_counts.report}{" "}
+                    {card.attachment_counts.report === 1 ? "report" : "reports"}
+                  </span>
+                )}
+                {card.attachment_counts.resolution > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="h-2.5 w-2.5" />
+                    {card.attachment_counts.resolution}{" "}
+                    {card.attachment_counts.resolution === 1
+                      ? "fix proof"
+                      : "fix proofs"}
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
