@@ -19,6 +19,7 @@
     "db:migrate:finance": "node scripts/apply-finance-migration.mjs",
     "db:migrate:finance-hierarchy": "node scripts/apply-finance-hierarchy-migration.mjs",
     "db:migrate:downloads": "node scripts/apply-downloads-migration.mjs",
+    "db:migrate:card-attachments": "node scripts/apply-card-attachments-migration.mjs",
     "test:downloads": "vitest run src/lib/downloads",
     "test:downloads-mcp": "vitest run src/lib/downloads/__tests__/mcp.test.ts",
     "test:finance": "vitest run src/lib/finance",
