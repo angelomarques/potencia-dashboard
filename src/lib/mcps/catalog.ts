@@ -1,0 +1,611 @@
+export type McpAuthKind = "personal-token" | "admin-token" | "env-token";
+
+export interface McpToolDoc {
+  name: string;
+  summary: string;
+  keyArgs?: string[];
+  badge?: string;
+}
+
+export interface McpStdioProxyDoc {
+  scriptPath: string;
+  tokenEnvVar: string;
+  urlEnvVar: string;
+  note: string;
+}
+
+export interface McpServerDoc {
+  id: "kanban" | "leads" | "finance" | "daisy" | "downloads";
+  serverKey: string;
+  name: string;
+  tagline: string;
+  description: string;
+  category: "Workspace" | "Growth" | "Operations" | "Design" | "Distribution";
+  endpointPath: string;
+  transport: string;
+  authKind: McpAuthKind;
+  authLabel: string;
+  authDetails: string;
+  tokenPlaceholder: string;
+  dashboardPath?: string;
+  dashboardLabel?: string;
+  publicFeedPath?: string;
+  highlights: string[];
+  tools: McpToolDoc[];
+  stdioProxy?: McpStdioProxyDoc;
+}
+
+export const DEFAULT_MCP_BASE_URL = "https://dashboard.potenciaapps.com.br";
+
+export const MCP_CATALOG: readonly McpServerDoc[] = [
+  {
+    id: "kanban",
+    serverKey: "potencia-kanban",
+    name: "Kanban MCP",
+    tagline: "Projects, sprint columns, and task cards",
+    description:
+      "Connect AI coding agents directly to Potencia Dashboard Kanban boards. List projects and columns, create tasks, inspect card details, and move work across Backlog, To do, In Progress, Review, and Done with atomic reordering.",
+    category: "Workspace",
+    endpointPath: "/api/kanban/mcp",
+    transport: "Streamable HTTP (stateless JSON)",
+    authKind: "personal-token",
+    authLabel: "Personal Bearer Token (kbn_)",
+    authDetails:
+      "Mint a personal kbn_ token in the dashboard under /projects → MCP Access. Stored as a SHA-256 hash in D1 and shared with Leads and Downloads MCP.",
+    tokenPlaceholder: "<YOUR_KANBAN_MCP_TOKEN>",
+    dashboardPath: "/projects",
+    dashboardLabel: "Open Projects & Boards",
+    highlights: [
+      "Shared domain layer with the web board UI",
+      "Atomic D1 batch card moves & reordering",
+      "All created projects and cards are attributed to the token owner",
+    ],
+    tools: [
+      {
+        name: "list_projects",
+        summary:
+          "List available Kanban projects (slug, name, tagline, boardId) along with their status columns.",
+      },
+      {
+        name: "create_project",
+        summary:
+          "Create a new dashboard project and its default Kanban board columns.",
+        keyArgs: ["name", "slug?", "tagline?"],
+      },
+      {
+        name: "list_tasks",
+        summary:
+          "Retrieve tasks for a project with optional filtering by status column, priority, text search, and limit.",
+        keyArgs: ["projectSlug?", "status?", "priority?", "search?", "limit?"],
+      },
+      {
+        name: "get_task",
+        summary: "Retrieve full details of a single Kanban task by its cardId.",
+        keyArgs: ["cardId"],
+      },
+      {
+        name: "create_task",
+        summary:
+          "Create a new Kanban task card on a project board (defaults to 'To do' and 'medium' priority).",
+        keyArgs: [
+          "title",
+          "projectSlug?",
+          "description?",
+          "status?",
+          "priority?",
+          "position?",
+        ],
+      },
+      {
+        name: "change_task_status",
+        summary:
+          "Move a task card to another status column by name or columnId, with optional target position.",
+        keyArgs: ["cardId", "status", "position?"],
+      },
+      {
+        name: "update_task",
+        summary:
+          "Update title, description, priority, and/or status column of an existing task. Omitted fields stay unchanged.",
+        keyArgs: ["cardId", "title?", "description?", "priority?", "status?"],
+      },
+    ],
+  },
+  {
+    id: "leads",
+    serverKey: "potencia-leads",
+    name: "Leads MCP",
+    tagline: "Outbound lead tracker, outreach logs, and funnel reporting",
+    description:
+      "Manage outbound sales pipelines across dashboard projects. Deduplicate leads by email, record multi-channel outreach touches with automatic status progression, schedule follow-ups, and compute real-time conversion reports.",
+    category: "Growth",
+    endpointPath: "/api/leads/mcp",
+    transport: "Streamable HTTP (stateless JSON)",
+    authKind: "personal-token",
+    authLabel: "Personal Bearer Token (kbn_)",
+    authDetails:
+      "Uses the same personal kbn_ bearer token as Kanban MCP. Mint or revoke tokens anytime from /leads or /projects → MCP Access.",
+    tokenPlaceholder: "<YOUR_KANBAN_MCP_TOKEN>",
+    dashboardPath: "/leads",
+    dashboardLabel: "Open Leads Tracker",
+    highlights: [
+      "Built-in email deduplication (return_existing or error)",
+      "Automatic status advancement on outreach outcomes",
+      "Dual ISO 8601 + epoch-ms timestamps on every response",
+    ],
+    tools: [
+      {
+        name: "list_projects",
+        summary:
+          "List all registered dashboard projects with their slugs, names, taglines, and board IDs.",
+      },
+      {
+        name: "create_project",
+        summary:
+          "Create a new dashboard project workspace with an automatic default Kanban board.",
+        keyArgs: ["name", "slug?", "tagline?"],
+      },
+      {
+        name: "list_leads",
+        summary:
+          "List outbound leads filtered by projectSlug, status, substring search, and limit (1–500).",
+        keyArgs: ["projectSlug?", "status?", "search?", "limit?"],
+      },
+      {
+        name: "get_lead",
+        summary:
+          "Retrieve full details of a single lead by leadId along with its chronological outreach logs.",
+        keyArgs: ["leadId"],
+      },
+      {
+        name: "find_lead_by_email",
+        summary:
+          "Find leads matching an email address (case-insensitive, trimmed), optionally scoped to a project.",
+        keyArgs: ["email", "projectSlug?"],
+      },
+      {
+        name: "create_lead",
+        summary:
+          "Create a new outbound lead with email deduplication and an optional initialApproach logged immediately.",
+        keyArgs: [
+          "projectSlug",
+          "name",
+          "email?",
+          "company?",
+          "onDuplicate?",
+          "initialApproach?",
+        ],
+      },
+      {
+        name: "update_lead",
+        summary:
+          "Update lead metadata, status, nextFollowUpAt, or lastContactedAt. Unspecified fields remain unchanged.",
+        keyArgs: ["leadId", "status?", "notes?", "nextFollowUpAt?"],
+      },
+      {
+        name: "delete_lead",
+        summary:
+          "Delete a lead by leadId and cascade-delete all associated outreach logs.",
+        keyArgs: ["leadId"],
+      },
+      {
+        name: "log_approach",
+        summary:
+          "Record an outreach touch (email, LinkedIn, call, WhatsApp, etc.) with automatic status progression.",
+        keyArgs: [
+          "leadId",
+          "channel?",
+          "direction?",
+          "outcome?",
+          "subject?",
+          "message?",
+          "nextFollowUpAt?",
+        ],
+      },
+      {
+        name: "list_lead_logs",
+        summary:
+          "Retrieve the complete outreach interaction log history for a specific lead.",
+        keyArgs: ["leadId"],
+      },
+      {
+        name: "delete_lead_log",
+        summary:
+          "Delete an outreach log entry and recalculate the lead's last_contacted_at timestamp.",
+        keyArgs: ["leadId", "logId"],
+      },
+      {
+        name: "leads_report",
+        summary:
+          "Compute real-time outbound funnel metrics, stage counts, reply/conversion rates, and follow-up queues.",
+        keyArgs: ["projectSlug?"],
+      },
+    ],
+  },
+  {
+    id: "finance",
+    serverKey: "potencia-finance",
+    name: "Finance MCP",
+    tagline: "Personal & company ledger, budgets, and income goals",
+    description:
+      "Read and write personal and company financial ledgers with integer-centavo precision. Track expenses, bills, itemized bill children, installment series, categories, banks/wallets, monthly budgets, income goals, and computed summaries.",
+    category: "Operations",
+    endpointPath: "/api/finance/mcp",
+    transport: "Streamable HTTP (stateless JSON)",
+    authKind: "env-token",
+    authLabel: "Owner Bearer Token (FINANCE_MCP_TOKEN)",
+    authDetails:
+      "Authenticated in constant time against FINANCE_MCP_TOKEN and scoped strictly to FINANCE_MCP_OWNER_EMAIL's user ID.",
+    tokenPlaceholder: "<FINANCE_MCP_TOKEN>",
+    dashboardPath: "/financas",
+    dashboardLabel: "Open Finanças",
+    highlights: [
+      "Integer centavos in arguments (R$ 12,34 = 1234) with formatted amountBrl outputs",
+      "Supports personal & company scopes, bills, and installment expansion",
+      "All overviews and summaries are computed live from ledger rows",
+    ],
+    tools: [
+      {
+        name: "list_transactions",
+        summary:
+          "List ledger rows and bill summaries for a month (YYYY-MM) or year (YYYY), filtered by scope.",
+        keyArgs: ["month?", "year?", "scope?"],
+      },
+      {
+        name: "create_transaction",
+        summary:
+          "Create a ledger row, parent bill, itemized bill child, or expanded monthly installment series.",
+        keyArgs: [
+          "occurredOn",
+          "description",
+          "type",
+          "amountCents",
+          "paymentMethod",
+          "status",
+        ],
+      },
+      {
+        name: "update_transaction",
+        summary:
+          "Update an existing ledger row owned by the user. Omitted fields stay unchanged.",
+        keyArgs: ["id", "amountCents?", "status?", "categoryId?", "notes?"],
+      },
+      {
+        name: "delete_transaction",
+        summary: "Delete one ledger row owned by the user.",
+        keyArgs: ["id"],
+      },
+      {
+        name: "mark_transaction_paid",
+        summary:
+          "Mark a ledger row completed, optionally updating amountCents to the actual settled amount.",
+        keyArgs: ["id", "amountCents?"],
+      },
+      {
+        name: "list_categories",
+        summary:
+          "List expense categories for the user, seeding starter categories on first use.",
+      },
+      {
+        name: "create_category",
+        summary: "Create a new expense category.",
+        keyArgs: ["name"],
+      },
+      {
+        name: "update_category",
+        summary: "Rename an existing expense category.",
+        keyArgs: ["id", "name"],
+      },
+      {
+        name: "delete_category",
+        summary:
+          "Delete a category that has no ledger rows (removes associated budgets).",
+        keyArgs: ["id"],
+      },
+      {
+        name: "list_institutions",
+        summary: "List banks and wallets along with their short role notes.",
+      },
+      {
+        name: "create_institution",
+        summary: "Create a bank or wallet with an optional role note.",
+        keyArgs: ["name", "roleNote?"],
+      },
+      {
+        name: "update_institution",
+        summary: "Rename an institution or update its role note.",
+        keyArgs: ["id", "name", "roleNote?"],
+      },
+      {
+        name: "delete_institution",
+        summary: "Delete an institution that has no ledger rows.",
+        keyArgs: ["id"],
+      },
+      {
+        name: "list_budgets",
+        summary: "List monthly category budgets for a given year (YYYY).",
+        keyArgs: ["year"],
+      },
+      {
+        name: "set_budget",
+        summary:
+          "Set a category budget for a month in centavos (0 removes it), or pass items to replace the whole month.",
+        keyArgs: ["yearMonth", "categoryId?", "amountCents?", "items?"],
+      },
+      {
+        name: "list_income_goals",
+        summary: "List monthly income targets for a year.",
+        keyArgs: ["year"],
+      },
+      {
+        name: "set_income_goal",
+        summary:
+          "Set a monthly income target by revenue stream, or pass items to replace the entire year.",
+        keyArgs: ["year", "month?", "stream?", "amountCents?", "items?"],
+      },
+      {
+        name: "get_overview",
+        summary:
+          "Computed overview for a month or year: income, paid/pending expenses, net, savings rate, budgets, and goals.",
+        keyArgs: ["month?", "year?", "scope?", "asOf?"],
+      },
+      {
+        name: "get_month_summary",
+        summary:
+          "Computed month summary from the ledger with the same payload as get_overview.",
+        keyArgs: ["month", "scope?", "asOf?"],
+      },
+      {
+        name: "get_year_summary",
+        summary:
+          "Computed year summary from the ledger, including all 12 income-goal months.",
+        keyArgs: ["year", "scope?", "asOf?"],
+      },
+    ],
+  },
+  {
+    id: "daisy",
+    serverKey: "daisy-studio",
+    name: "Daisy Studio MCP",
+    tagline: "Design sketch delivery, R2 hosting, and owner feedback loop",
+    description:
+      "Push design and UI sketch iterations straight into Daisy Studio and read back owner feedback, pinned sketch comments, chosen/rejected alternatives, and section gates for rapid visual iteration.",
+    category: "Design",
+    endpointPath: "/api/mcp",
+    transport: "Streamable HTTP + optional local stdio proxy",
+    authKind: "env-token",
+    authLabel: "Per-Agent Bearer Token (DAISY_MCP_TOKENS)",
+    authDetails:
+      "Configured via comma-separated agent:token pairs in DAISY_MCP_TOKENS. Agent names are attached to event IDs and chat messages; revoke an agent by removing its entry.",
+    tokenPlaceholder: "<DAISY_MCP_TOKEN>",
+    dashboardPath: "/daisy",
+    dashboardLabel: "Open Daisy Studio",
+    highlights: [
+      "Reuses the idempotent webhook domain path (applyInboundEvent)",
+      "Supports imageUrl, imageBase64, sourceUrl (auto-hosted to R2), or local filePath via stdio",
+      "Cursor-based get_feedback returns pinned x/y comments and gate notes",
+    ],
+    tools: [
+      {
+        name: "list_projects",
+        summary:
+          "List Daisy Studio projects ordered by newest activity (optional status filter).",
+        keyArgs: ["status?"],
+      },
+      {
+        name: "upsert_project",
+        summary: "Create or update a Daisy Studio project by projectId.",
+        keyArgs: ["projectId", "name", "status?", "summary?", "currentSection?"],
+      },
+      {
+        name: "push_sketch",
+        summary:
+          "Add or replace a sketch using imageUrl, imageBase64, sourceUrl (re-hosted to R2), or local filePath via stdio proxy.",
+        keyArgs: [
+          "projectId",
+          "label",
+          "sketchId?",
+          "round?",
+          "groupId?",
+          "imageUrl | imageBase64 | sourceUrl",
+        ],
+      },
+      {
+        name: "update_sketch",
+        summary:
+          "Partial update of an existing sketch (label, imageUrl, url, section, groupId, kind).",
+        keyArgs: ["projectId", "sketchId", "label?", "section?", "groupId?"],
+      },
+      {
+        name: "post_message",
+        summary:
+          "Post a Markdown run summary to the project chat thread, shown as [<agent>] …, with optional idempotencyKey.",
+        keyArgs: ["projectId", "body", "idempotencyKey?"],
+      },
+      {
+        name: "get_feedback",
+        summary:
+          "Read owner chat messages, pinned sketch comments (x/y 0..1), chosen/rejected status, and section gates with cursor pagination.",
+        keyArgs: ["projectId", "since?", "sketchId?", "includeAgentMessages?"],
+      },
+    ],
+    stdioProxy: {
+      scriptPath: "/path/to/potencia-dashboard/scripts/daisy-mcp-stdio.mjs",
+      tokenEnvVar: "DAISY_MCP_TOKEN",
+      urlEnvVar: "DAISY_MCP_URL",
+      note: "Forwards every tool to the remote HTTP endpoint and adds local `filePath` support to `push_sketch` so models never emit raw base64.",
+    },
+  },
+  {
+    id: "downloads",
+    serverKey: "potencia-downloads",
+    name: "Downloads MCP",
+    tagline: "Versioned R2 binary distribution & release rollbacks",
+    description:
+      "Publish and manage downloadable binaries (Android APKs, desktop installers, archives, PDFs) in Cloudflare R2 and serve them live via the public downloads feed with immutable versioned keys and instant rollbacks.",
+    category: "Distribution",
+    endpointPath: "/api/downloads/mcp",
+    transport: "Streamable HTTP + optional local stdio proxy",
+    authKind: "admin-token",
+    authLabel: "Personal Token (kbn_) + Admin Allowlist",
+    authDetails:
+      "Uses the same personal kbn_ token as Kanban & Leads MCP, plus an admin email allowlist (DOWNLOADS_ADMIN_EMAILS; fails closed with 403 if unset).",
+    tokenPlaceholder: "<YOUR_KBN_TOKEN>",
+    publicFeedPath: "/api/downloads/public",
+    highlights: [
+      "Immutable R2 keys (downloads/<slug>/<version>/<fileName>) prevent CDN staleness",
+      "Presigned PUT URLs support large binaries up to 500 MB",
+      "Version history with one-call rollbackToVersion & protected legacy APK key",
+    ],
+    tools: [
+      {
+        name: "list_downloads",
+        summary:
+          "List cataloged downloads with public R2 URLs, landing URLs, versions, sizes, and dual timestamps.",
+        keyArgs: ["includeUnpublished?"],
+      },
+      {
+        name: "get_download",
+        summary:
+          "Retrieve full details of a single download by slug along with its download_versions history.",
+        keyArgs: ["slug"],
+      },
+      {
+        name: "create_upload_url",
+        summary:
+          "Generate a short-lived presigned R2 PUT URL (60–3600s) and curlExample for large binaries.",
+        keyArgs: [
+          "slug",
+          "version",
+          "fileName",
+          "contentType?",
+          "contentLength?",
+          "expiresInSeconds?",
+        ],
+      },
+      {
+        name: "create_download",
+        summary:
+          "Register an uploaded R2 object as a download; HEADs R2 for authoritative size, ETag, and Content-Type.",
+        keyArgs: [
+          "slug",
+          "title",
+          "description",
+          "platform",
+          "version",
+          "uploadKey",
+        ],
+      },
+      {
+        name: "update_download",
+        summary:
+          "Edit metadata, publish/unpublish, replace the file with a new version, or roll back via rollbackToVersion.",
+        keyArgs: [
+          "slug",
+          "title?",
+          "published?",
+          "version?",
+          "uploadKey?",
+          "rollbackToVersion?",
+        ],
+      },
+      {
+        name: "delete_download",
+        summary:
+          "Delete a download and its version history (confirm: true required), optionally deleting its R2 objects.",
+        keyArgs: ["slug", "confirm", "deleteFiles?"],
+      },
+      {
+        name: "upload_file_base64",
+        summary:
+          "Server-side R2 PUT for small files (≤ 3 MB decoded), returning an uploadKey for create_download or update_download.",
+        keyArgs: ["slug", "version", "fileName", "dataBase64", "contentType?"],
+      },
+      {
+        name: "upload_local_file",
+        summary:
+          "Streams a local file from disk straight to R2, computes SHA-256, infers platform/MIME, and commits the download in one step.",
+        keyArgs: ["slug", "version", "filePath", "title?", "description?"],
+        badge: "stdio proxy",
+      },
+    ],
+    stdioProxy: {
+      scriptPath: "/path/to/potencia-dashboard/scripts/downloads-mcp-stdio.mjs",
+      tokenEnvVar: "DOWNLOADS_MCP_TOKEN",
+      urlEnvVar: "DOWNLOADS_MCP_URL",
+      note: "Adds `upload_local_file` so agents can upload local APKs or installers straight to R2 with SHA-256 verification in one tool call.",
+    },
+  },
+];
+
+export function getMcpCatalogStats(catalog: readonly McpServerDoc[] = MCP_CATALOG) {
+  const serverCount = catalog.length;
+  const totalTools = catalog.reduce((sum, server) => sum + server.tools.length, 0);
+  const stdioProxyCount = catalog.filter((server) => Boolean(server.stdioProxy)).length;
+  return { serverCount, totalTools, stdioProxyCount };
+}
+
+export function buildAntigravityConfig(
+  server: McpServerDoc,
+  baseUrl: string = DEFAULT_MCP_BASE_URL,
+): string {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  return JSON.stringify(
+    {
+      mcpServers: {
+        [server.serverKey]: {
+          serverUrl: `${cleanBase}${server.endpointPath}`,
+          headers: {
+            Authorization: `Bearer ${server.tokenPlaceholder}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+
+export function buildCursorConfig(
+  server: McpServerDoc,
+  baseUrl: string = DEFAULT_MCP_BASE_URL,
+): string {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  return JSON.stringify(
+    {
+      mcpServers: {
+        [server.serverKey]: {
+          url: `${cleanBase}${server.endpointPath}`,
+          headers: {
+            Authorization: `Bearer ${server.tokenPlaceholder}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
+
+export function buildStdioConfig(
+  server: McpServerDoc,
+  baseUrl: string = DEFAULT_MCP_BASE_URL,
+): string | null {
+  if (!server.stdioProxy) return null;
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  return JSON.stringify(
+    {
+      mcpServers: {
+        [server.serverKey]: {
+          command: "node",
+          args: [server.stdioProxy.scriptPath],
+          env: {
+            [server.stdioProxy.tokenEnvVar]: server.tokenPlaceholder,
+            [server.stdioProxy.urlEnvVar]: `${cleanBase}${server.endpointPath}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+}
