@@ -12,6 +12,7 @@ import type { FinanceScreen, FinanceTransaction } from "../types";
 function makeScreen(
   period: FinanceScreen["report"]["query"]["period"],
   transactions: FinanceTransaction[],
+  overrides: Partial<Pick<FinanceScreen, "projects" | "projectIncomes">> = {},
 ): FinanceScreen {
   const categories = [
     { id: "cat_housing", name: "Moradia", sortOrder: 0, createdAt: 1, updatedAt: 1 },
@@ -23,6 +24,8 @@ function makeScreen(
     storageConfigured: true,
     categories,
     institutions,
+    projects: overrides.projects ?? [],
+    projectIncomes: overrides.projectIncomes ?? [],
     budgets: [],
     goals: [],
     report: buildFinanceReport({
@@ -65,6 +68,8 @@ describe("FinanceDashboard rendering", () => {
         transferDirection: null,
         entryKind: "transaction",
         parentId: null,
+        projectId: null,
+        projectIncomeId: null,
         createdAt: 1,
         updatedAt: 1,
       },
@@ -90,6 +95,8 @@ describe("FinanceDashboard rendering", () => {
         transferDirection: null,
         entryKind: "transaction",
         parentId: null,
+        projectId: null,
+        projectIncomeId: null,
         createdAt: 1,
         updatedAt: 1,
       },
@@ -115,6 +122,8 @@ describe("FinanceDashboard rendering", () => {
         transferDirection: null,
         entryKind: "transaction",
         parentId: null,
+        projectId: null,
+        projectIncomeId: null,
         createdAt: 1,
         updatedAt: 1,
       },
@@ -166,6 +175,8 @@ describe("FinanceDashboard rendering", () => {
         transferDirection: null,
         entryKind: "bill",
         parentId: null,
+        projectId: null,
+        projectIncomeId: null,
         createdAt: 1,
         updatedAt: 1,
       },
@@ -191,6 +202,8 @@ describe("FinanceDashboard rendering", () => {
         transferDirection: null,
         entryKind: "transaction",
         parentId: "bill_santander",
+        projectId: null,
+        projectIncomeId: null,
         createdAt: 2,
         updatedAt: 2,
       },
@@ -209,5 +222,78 @@ describe("FinanceDashboard rendering", () => {
     expect(html).toContain("Parent bill");
     expect(html).toContain("Recurrence");
     expect(html.match(/Mark paid/g)).toHaveLength(2);
+  });
+
+  it("renders project filter, recurring project income schedule, and project badge on linked income", () => {
+    const screen = makeScreen(
+      { kind: "month", yearMonth: "2026-05" },
+      [
+        {
+          id: "tx_proj_1",
+          occurredOn: "2026-05-10",
+          description: "Lawa retainer",
+          categoryId: null,
+          type: "income",
+          amountCents: 500_000,
+          institutionId: null,
+          paymentMethod: "pix",
+          status: "pending",
+          notes: null,
+          installmentIndex: 1,
+          installmentCount: 6,
+          recurrence: "monthly",
+          recurrenceEndOn: "2026-10-10",
+          owedBackCents: 0,
+          owedBackPending: false,
+          scope: "company",
+          revenueStream: "freelance",
+          transferDirection: null,
+          entryKind: "transaction",
+          parentId: null,
+          projectId: "app_lawa",
+          projectIncomeId: "pinc_1",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      {
+        projects: [{ id: "app_lawa", slug: "lawa", name: "Lawa" }],
+        projectIncomes: [
+          {
+            id: "pinc_1",
+            projectId: "app_lawa",
+            projectSlug: "lawa",
+            projectName: "Lawa",
+            description: "Lawa retainer",
+            amountCents: 500_000,
+            startOn: "2026-05-10",
+            endOn: "2026-10-10",
+            monthCount: 6,
+            totalAmountCents: 3_000_000,
+            scope: "company",
+            revenueStream: "freelance",
+            institutionId: null,
+            paymentMethod: "pix",
+            notes: null,
+            receivedCount: 0,
+            pendingCount: 6,
+            receivedCents: 0,
+            pendingCents: 3_000_000,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+    );
+
+    const html = renderToStaticMarkup(<FinanceDashboard initial={screen} />);
+    expect(html).toContain('data-testid="finance-project-filter"');
+    expect(html).toContain('data-testid="finance-project-incomes"');
+    expect(html).toContain('data-testid="finance-project-income-pinc_1"');
+    expect(html).toContain('data-testid="finance-tx-project-tx_proj_1"');
+    expect(html).toContain("Lawa retainer");
+    expect(html).toContain("R$ 5.000,00/mo · 6 months");
+    expect(html).toContain("0/6 received");
+    expect(html).toContain("Mark received");
   });
 });

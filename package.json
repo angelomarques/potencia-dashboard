@@ -18,6 +18,7 @@
     "db:migrate:push-devices": "node scripts/apply-push-devices-migration.mjs",
     "db:migrate:finance": "node scripts/apply-finance-migration.mjs",
     "db:migrate:finance-hierarchy": "node scripts/apply-finance-hierarchy-migration.mjs",
+    "db:migrate:finance-project-incomes": "node scripts/apply-finance-project-incomes-migration.mjs",
     "db:migrate:downloads": "node scripts/apply-downloads-migration.mjs",
     "db:migrate:card-attachments": "node scripts/apply-card-attachments-migration.mjs",
     "test:downloads": "vitest run src/lib/downloads",
