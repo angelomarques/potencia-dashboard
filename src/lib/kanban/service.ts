@@ -6,6 +6,11 @@ import {
   type ProjectDbDeps,
 } from "@/lib/projects/registry";
 import {
+  cleanupCardAttachmentsStorage,
+  getAttachmentCountsForBoard,
+  getAttachmentCountsForCard,
+} from "@/lib/kanban/attachments";
+import {
   defaultColumnsForBoard,
   loadKanbanBoardForProject,
 } from "@/lib/kanban/load-board-data";
@@ -223,8 +228,15 @@ export async function listTasks(
       ? sorted.slice(0, input.limit)
       : sorted;
 
+  const boardCounts = await getAttachmentCountsForBoard(project.boardId, {
+    query: deps.query,
+  });
+
   const tasks: EnrichedKanbanCard[] = limited.map((card) => ({
     ...card,
+    attachment_counts:
+      card.attachment_counts ??
+      boardCounts.get(card.id) ?? { report: 0, resolution: 0, total: 0 },
     status_name: colById.get(card.column_id)?.name ?? card.column_id,
     project_slug: project.slug,
   }));
@@ -256,11 +268,15 @@ export async function getTask(
     throw new KanbanServiceError(404, `Card '${trimmedId}' not found`);
   }
 
-  const columns = await getColumnsForBoard(card.board_id, deps);
+  const [columns, attachmentCounts] = await Promise.all([
+    getColumnsForBoard(card.board_id, deps),
+    getAttachmentCountsForCard(card.id, { query: deps.query }),
+  ]);
   const col = columns.find((c) => c.id === card.column_id);
 
   return {
     ...card,
+    attachment_counts: attachmentCounts,
     status_name: col?.name ?? card.column_id,
     project_slug: projectSlugForBoard(
       card.board_id,
@@ -737,6 +753,8 @@ export async function deleteTask(
   if (!card) {
     throw new KanbanServiceError(404, "Card not found");
   }
+
+  await cleanupCardAttachmentsStorage(card.id, { query: deps.query });
 
   await deps.batch([
     { sql: "DELETE FROM cards WHERE id = ?", params: [card.id] },

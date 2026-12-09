@@ -44,6 +44,10 @@ function scopeOk(scope: FinanceScope, query: FinanceQuery): boolean {
   return query.scope === "all" || query.scope === scope;
 }
 
+function projectOk(projectId: string | null, query: FinanceQuery): boolean {
+  return !query.projectId || projectId === query.projectId;
+}
+
 function reportYear(query: FinanceQuery): number {
   if (query.period.kind === "year") return Number(query.period.year);
   return Number(query.period.yearMonth.slice(0, 4));
@@ -339,12 +343,20 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
   const { accountingLines, billSummariesById, billsById, childrenByBillId } =
     resolveEffectiveEntries(input.transactions);
   const yearTxs = accountingLines.filter(
-    (tx) => tx.occurredOn.startsWith(String(year)) && scopeOk(tx.scope, query),
+    (tx) =>
+      tx.occurredOn.startsWith(String(year)) &&
+      scopeOk(tx.scope, query) &&
+      projectOk(tx.projectId, query),
   );
   const periodTxs = accountingLines.filter(
-    (tx) => inPeriod(tx.occurredOn, query) && scopeOk(tx.scope, query),
+    (tx) =>
+      inPeriod(tx.occurredOn, query) &&
+      scopeOk(tx.scope, query) &&
+      projectOk(tx.projectId, query),
   );
-  const periodAllScopes = accountingLines.filter((tx) => inPeriod(tx.occurredOn, query));
+  const periodAllScopes = accountingLines.filter(
+    (tx) => inPeriod(tx.occurredOn, query) && projectOk(tx.projectId, query),
+  );
 
   const overview: FinanceOverview = {
     incomeCents: 0,
@@ -535,14 +547,22 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
   const ledger = input.transactions
     .filter((tx) => {
       if (tx.entryKind === "bill") {
-        const billMatches = inPeriod(tx.occurredOn, query) && scopeOk(tx.scope, query);
+        const billMatches =
+          inPeriod(tx.occurredOn, query) &&
+          scopeOk(tx.scope, query) &&
+          projectOk(tx.projectId, query);
         const childMatches = (childrenByBillId.get(tx.id) ?? []).some(
-          (child) => inPeriod(tx.occurredOn, query) && scopeOk(child.scope, query),
+          (child) =>
+            inPeriod(tx.occurredOn, query) &&
+            scopeOk(child.scope, query) &&
+            projectOk(child.projectId, query),
         );
         return billMatches || childMatches;
       }
       return (
-        inPeriod(effectiveOccurredOn(tx, billsById), query) && scopeOk(tx.scope, query)
+        inPeriod(effectiveOccurredOn(tx, billsById), query) &&
+        scopeOk(tx.scope, query) &&
+        projectOk(tx.projectId, query)
       );
     })
     .sort((a, b) => {
@@ -567,14 +587,22 @@ export function buildFinanceReport(input: FinanceReportInput): FinanceReport {
         const ownPortionMatches =
           inPeriod(tx.occurredOn, query) &&
           scopeOk(tx.scope, query) &&
+          projectOk(tx.projectId, query) &&
           (!summary || summary.childCount === 0 || summary.unitemizedCents > 0);
         const childMatches = (childrenByBillId.get(tx.id) ?? []).some(
-          (child) => inPeriod(tx.occurredOn, query) && scopeOk(child.scope, query),
+          (child) =>
+            inPeriod(tx.occurredOn, query) &&
+            scopeOk(child.scope, query) &&
+            projectOk(child.projectId, query),
         );
         return ownPortionMatches || childMatches;
       }
       if (tx.parentId && billsById.has(tx.parentId)) return false;
-      return inPeriod(tx.occurredOn, query) && scopeOk(tx.scope, query);
+      return (
+        inPeriod(tx.occurredOn, query) &&
+        scopeOk(tx.scope, query) &&
+        projectOk(tx.projectId, query)
+      );
     })
     .map((tx) => {
       if (tx.entryKind !== "bill") return tx;

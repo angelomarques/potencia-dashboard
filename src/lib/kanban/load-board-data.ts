@@ -1,4 +1,5 @@
 import { d1Query } from "@/lib/db/d1-http";
+import { getAttachmentCountsForBoard } from "@/lib/kanban/attachments";
 import type {
   KanbanBoardData,
   KanbanCardData,
@@ -63,7 +64,7 @@ export async function loadKanbanBoardForProject(
 ): Promise<LoadedKanbanBoard> {
   const boardId = project.boardId;
 
-  const [boardRes, colRes, cardRes] = await Promise.all([
+  const [boardRes, colRes, cardRes, attachmentCounts] = await Promise.all([
     d1Query<KanbanBoardData>("SELECT * FROM boards WHERE id = ? LIMIT 1", [
       boardId,
     ]),
@@ -75,6 +76,7 @@ export async function loadKanbanBoardForProject(
       "SELECT * FROM cards WHERE board_id = ? ORDER BY position ASC, created_at ASC",
       [boardId],
     ),
+    getAttachmentCountsForBoard(boardId),
   ]);
 
   const board = boardRes.results[0] || {
@@ -92,7 +94,10 @@ export async function loadKanbanBoardForProject(
       ? colRes.results
       : defaultColumnsForBoard(boardId);
 
-  const cards = cardRes.results || [];
+  const cards = (cardRes.results || []).map((card) => {
+    const counts = attachmentCounts.get(card.id);
+    return counts ? { ...card, attachment_counts: counts } : card;
+  });
 
   return { board, columns, cards };
 }
