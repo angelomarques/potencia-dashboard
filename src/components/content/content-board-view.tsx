@@ -32,6 +32,7 @@ import {
   Image as ImageIcon,
   Layers,
   MessageSquare,
+  Paperclip,
   Play,
   Plus,
   Sparkles,
@@ -358,6 +359,18 @@ export function ContentBoardView({
                               <AlertCircle className="h-2.5 w-2.5" />
                               {item.openFixCount}{" "}
                               {item.openFixCount === 1 ? "fix" : "fixes"}
+                            </Badge>
+                          )}
+
+                          {item.attachmentCount > 0 && (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] h-5 px-1.5 gap-1 border-border/80 bg-muted/60 text-muted-foreground font-medium"
+                              title={`${item.attachmentCount} ${item.attachmentCount === 1 ? "attachment" : "attachments"}`}
+                              data-testid="card-attachments-badge"
+                            >
+                              <Paperclip className="h-2.5 w-2.5" />
+                              {item.attachmentCount}
                             </Badge>
                           )}
 
