@@ -1,4 +1,4 @@
-import { type AnySQLiteColumn, sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import { type AnySQLiteColumn, sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core";
 
 export const apps = sqliteTable("apps", {
   id: text("id").primaryKey(),
@@ -491,4 +491,100 @@ export const downloadVersions = sqliteTable(
 
 export type DownloadRow = typeof downloads.$inferSelect;
 export type DownloadVersionRow = typeof downloadVersions.$inferSelect;
+
+export const contentItems = sqliteTable(
+  "content_items",
+  {
+    id: text("id").primaryKey(),
+    projectSlug: text("project_slug").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    mediaType: text("media_type").notNull().default("video"),
+    status: text("status").notNull().default("in_review"),
+    generatorTool: text("generator_tool").notNull().default("other"),
+    mediaUrl: text("media_url"),
+    r2Key: text("r2_key"),
+    thumbnailUrl: text("thumbnail_url"),
+    durationSeconds: real("duration_seconds"),
+    targetPlatformsJson: text("target_platforms_json").notNull().default("[]"),
+    caption: text("caption"),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    scheduledFor: integer("scheduled_for", { mode: "number" }),
+    publishedAt: integer("published_at", { mode: "number" }),
+    publishedUrl: text("published_url"),
+    externalPostIdsJson: text("external_post_ids_json").notNull().default("{}"),
+    sourcePrompt: text("source_prompt"),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_items_project_slug").on(t.projectSlug),
+    index("idx_content_items_status").on(t.status),
+    index("idx_content_items_scheduled_for").on(t.scheduledFor),
+    index("idx_content_items_created_at").on(t.createdAt),
+  ],
+);
+
+export const contentReviewMessages = sqliteTable(
+  "content_review_messages",
+  {
+    id: text("id").primaryKey(),
+    contentItemId: text("content_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "cascade" }),
+    authorType: text("author_type").notNull().default("human"),
+    authorName: text("author_name").notNull(),
+    kind: text("kind").notNull().default("comment"),
+    body: text("body").notNull(),
+    clipStartSec: real("clip_start_sec"),
+    clipEndSec: real("clip_end_sec"),
+    clipLabel: text("clip_label"),
+    status: text("status").notNull().default("open"),
+    resolvedAt: integer("resolved_at", { mode: "number" }),
+    resolvedBy: text("resolved_by"),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_review_item").on(t.contentItemId, t.createdAt),
+    index("idx_content_review_status").on(t.status, t.kind),
+  ],
+);
+
+export const contentInsights = sqliteTable(
+  "content_insights",
+  {
+    id: text("id").primaryKey(),
+    contentItemId: text("content_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "cascade" }),
+    platform: text("platform").notNull(),
+    source: text("source").notNull().default("manual"),
+    externalPostId: text("external_post_id"),
+    recordedAt: integer("recorded_at", { mode: "number" }).notNull(),
+    views: integer("views", { mode: "number" }).notNull().default(0),
+    likes: integer("likes", { mode: "number" }).notNull().default(0),
+    comments: integer("comments", { mode: "number" }).notNull().default(0),
+    shares: integer("shares", { mode: "number" }).notNull().default(0),
+    saves: integer("saves", { mode: "number" }).notNull().default(0),
+    watchTimeSeconds: integer("watch_time_seconds", { mode: "number" }).notNull().default(0),
+    avgViewDurationSeconds: real("avg_view_duration_seconds"),
+    ctrPercent: real("ctr_percent"),
+    followersGained: integer("followers_gained", { mode: "number" }).notNull().default(0),
+    notes: text("notes"),
+    rawPayloadJson: text("raw_payload_json"),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_insights_item").on(t.contentItemId, t.recordedAt),
+    index("idx_content_insights_platform").on(t.platform, t.recordedAt),
+    index("idx_content_insights_recorded_at").on(t.recordedAt),
+  ],
+);
+
+export type ContentItemRow = typeof contentItems.$inferSelect;
+export type ContentReviewMessageRow = typeof contentReviewMessages.$inferSelect;
+export type ContentInsightRow = typeof contentInsights.$inferSelect;
 
