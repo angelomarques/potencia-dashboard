@@ -21,6 +21,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  ATTACHMENT_ROLES,
+  ATTACHMENT_ROLE_META,
   CONTENT_STATUSES,
   CONTENT_STATUS_META,
   formatClipRange,
@@ -30,6 +32,9 @@ import {
   REVIEW_MESSAGE_KIND_META,
   SOCIAL_PLATFORMS,
   SOCIAL_PLATFORM_META,
+  type AttachmentKind,
+  type AttachmentRole,
+  type ContentAttachment,
   type ContentInsight,
   type ContentItem,
   type ContentItemWithStats,
@@ -47,15 +52,24 @@ import {
 import {
   BarChart3,
   Bot,
+  Box,
   CalendarClock,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Copy,
+  Download,
   ExternalLink,
+  FileText,
   Film,
   Image as ImageIcon,
   Layers,
   Loader2,
   MessageSquare,
+  Music,
+  Paperclip,
   Pencil,
   Play,
   RotateCcw,
@@ -63,7 +77,9 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Upload,
   User,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -92,11 +108,774 @@ function formatFullTimestamp(ms: number | null | undefined): string {
   }
 }
 
+const ATTACHMENT_FILE_ACCEPT =
+  "image/*,video/*,audio/*,.glb,.gltf,.obj,.fbx,.blend,.pdf,.txt,.md,.json,.svg,.zip";
+
+function formatAttachmentBytes(bytes: number | null | undefined): string | null {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
+    return null;
+  }
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1).replace(/\.0$/, "")} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
+}
+
+function inferRoleFromUploadedFile(
+  contentType: string | null | undefined,
+  fileName: string | null | undefined,
+): AttachmentRole | null {
+  const mime = (contentType ?? "").toLowerCase();
+  const name = (fileName ?? "").toLowerCase();
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("audio/")) return "audio";
+  if (mime.startsWith("video/")) return "video";
+  if (/\.(glb|gltf|obj|fbx|blend)$/i.test(name)) return "model_3d";
+  return null;
+}
+
+function AttachmentKindIcon({
+  attachment,
+  className = "h-4 w-4",
+}: {
+  attachment: ContentAttachment;
+  className?: string;
+}) {
+  if (attachment.kind === "text") {
+    return <FileText className={`${className} text-violet-500`} />;
+  }
+  const mime = (attachment.contentType ?? "").toLowerCase();
+  const fileHint = (
+    attachment.fileName ??
+    attachment.fileUrl ??
+    ""
+  ).toLowerCase();
+  if (mime.startsWith("image/") || attachment.role === "image") {
+    return <ImageIcon className={`${className} text-emerald-500`} />;
+  }
+  if (mime.startsWith("audio/") || attachment.role === "audio") {
+    return <Music className={`${className} text-cyan-500`} />;
+  }
+  if (
+    attachment.role === "model_3d" ||
+    /\.(glb|gltf|obj|fbx|blend)$/i.test(fileHint)
+  ) {
+    return <Box className={`${className} text-indigo-500`} />;
+  }
+  if (mime.startsWith("video/") || attachment.role === "video") {
+    return <Film className={`${className} text-rose-500`} />;
+  }
+  return <Paperclip className={`${className} text-muted-foreground`} />;
+}
+
+interface ContentAttachmentsSectionProps {
+  contentItemId: string;
+  projectSlug: string;
+  r2Configured: boolean;
+  attachments: ContentAttachment[];
+  isLoading: boolean;
+  onAttachmentsUpdate: (nextAttachments: ContentAttachment[]) => void;
+}
+
+function ContentAttachmentsSection({
+  contentItemId,
+  projectSlug,
+  r2Configured,
+  attachments,
+  isLoading,
+  onAttachmentsUpdate,
+}: ContentAttachmentsSectionProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [kind, setKind] = useState<AttachmentKind>("text");
+  const [role, setRole] = useState<AttachmentRole>("prompt");
+  const [roleTouched, setRoleTouched] = useState(false);
+  const [title, setTitle] = useState("");
+  const [notes, setNotes] = useState("");
+  const [textContent, setTextContent] = useState("");
+  const [fileUrl, setFileUrl] = useState("");
+  const [r2Key, setR2Key] = useState<string | null>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [contentType, setContentType] = useState<string | null>(null);
+  const [sizeBytes, setSizeBytes] = useState<number | null>(null);
+
+  const [uploading, setUploading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+
+  const switchKind = (nextKind: AttachmentKind) => {
+    setKind(nextKind);
+    if (!roleTouched) {
+      setRole(nextKind === "text" ? "prompt" : "reference");
+    }
+  };
+
+  const clearUploadedFileMetadata = () => {
+    setR2Key(null);
+    setFileName(null);
+    setContentType(null);
+    setSizeBytes(null);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("projectSlug", projectSlug);
+      formData.append("purpose", "attachment");
+
+      const res = await fetch("/api/content/upload", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to upload attachment file");
+      }
+
+      const uploadedUrl =
+        (typeof data.fileUrl === "string" && data.fileUrl) ||
+        (typeof data.mediaUrl === "string" && data.mediaUrl) ||
+        "";
+      const uploadedName =
+        typeof data.fileName === "string" && data.fileName
+          ? data.fileName
+          : file.name || null;
+      const uploadedType =
+        typeof data.contentType === "string" && data.contentType
+          ? data.contentType
+          : file.type || null;
+      const uploadedSize =
+        typeof data.sizeBytes === "number" ? data.sizeBytes : file.size;
+
+      setFileUrl(uploadedUrl);
+      setR2Key(typeof data.r2Key === "string" ? data.r2Key : null);
+      setFileName(uploadedName);
+      setContentType(uploadedType);
+      setSizeBytes(uploadedSize);
+
+      if (!title.trim() && uploadedName) {
+        setTitle(uploadedName);
+      }
+      if (!roleTouched) {
+        const inferred = inferRoleFromUploadedFile(uploadedType, uploadedName);
+        if (inferred) setRole(inferred);
+      }
+
+      toast.success("File uploaded to R2");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      toast.error("Please enter a title for this input or attachment.");
+      return;
+    }
+
+    if (kind === "text" && !textContent.trim()) {
+      toast.error("Please enter text content for this snippet.");
+      return;
+    }
+
+    if (kind === "file" && !fileUrl.trim() && !r2Key) {
+      toast.error("Please upload a file or enter an external file URL.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload =
+        kind === "text"
+          ? {
+              kind: "text" as const,
+              role,
+              title: trimmedTitle,
+              notes: notes.trim() || null,
+              textContent,
+            }
+          : {
+              kind: "file" as const,
+              role,
+              title: trimmedTitle,
+              notes: notes.trim() || null,
+              fileUrl: fileUrl.trim() || null,
+              r2Key,
+              fileName,
+              contentType,
+              sizeBytes,
+            };
+
+      const res = await fetch(`/api/content/${contentItemId}/attachments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || "Failed to add attachment");
+      }
+
+      const created = data.attachment as ContentAttachment;
+      onAttachmentsUpdate([...attachments, created]);
+
+      setTitle("");
+      setNotes("");
+      setTextContent("");
+      setFileUrl("");
+      clearUploadedFileMetadata();
+      setRoleTouched(false);
+      setRole(kind === "text" ? "prompt" : "reference");
+      toast.success(
+        kind === "text" ? "Text snippet attached" : "File attachment added",
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save attachment",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (attachmentId: string) => {
+    setDeletingId(attachmentId);
+    try {
+      const res = await fetch(
+        `/api/content/${contentItemId}/attachments/${attachmentId}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.error || "Failed to delete attachment");
+      }
+      onAttachmentsUpdate(
+        attachments.filter((att) => att.id !== attachmentId),
+      );
+      toast.success("Attachment deleted");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to delete attachment",
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleCopySnippet = async (att: ContentAttachment) => {
+    try {
+      await navigator.clipboard.writeText(att.textContent ?? "");
+      setCopiedId(att.id);
+      setTimeout(() => {
+        setCopiedId((cur) => (cur === att.id ? null : cur));
+      }, 2000);
+      toast.success("Copied to clipboard");
+    } catch {
+      toast.error("Failed to copy");
+    }
+  };
+
+  const canSubmit =
+    !submitting &&
+    !uploading &&
+    Boolean(title.trim()) &&
+    (kind === "text"
+      ? Boolean(textContent.trim())
+      : Boolean(fileUrl.trim() || r2Key));
+
+  return (
+    <div className="space-y-4">
+      {/* MCP Discoverability Helper Banner */}
+      <div className="flex items-start gap-2.5 rounded-lg border border-violet-500/25 bg-violet-500/5 px-3 py-2.5 text-xs">
+        <Bot className="h-4 w-4 text-violet-500 mt-0.5 shrink-0" />
+        <p className="text-muted-foreground leading-relaxed">
+          Attached files and text snippets are automatically readable by
+          external AI tools (Blender, Three.js, video/image agents) via{" "}
+          <code className="rounded bg-background/80 px-1 py-0.5 font-mono text-[11px] text-foreground">
+            /api/content/mcp
+          </code>{" "}
+          (
+          <code className="font-mono text-[11px] text-foreground">
+            list_content_attachments
+          </code>
+          ,{" "}
+          <code className="font-mono text-[11px] text-foreground">
+            get_content_item
+          </code>
+          ).
+        </p>
+      </div>
+
+      {/* Add Attachment Composer */}
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-lg border border-border/80 bg-muted/25 p-3.5 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold">Add Input / Attachment</span>
+          <div className="flex items-center gap-1 rounded-md border border-border/70 bg-background p-0.5">
+            <Button
+              type="button"
+              variant={kind === "text" ? "default" : "ghost"}
+              size="sm"
+              className="h-7 gap-1.5 px-2.5 text-xs"
+              onClick={() => switchKind("text")}
+              disabled={submitting || uploading}
+              data-testid="attach-mode-text"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              Attach Text
+            </Button>
+            <Button
+              type="button"
+              variant={kind === "file" ? "default" : "ghost"}
+              size="sm"
+              className="h-7 gap-1.5 px-2.5 text-xs"
+              onClick={() => switchKind("file")}
+              disabled={submitting || uploading}
+              data-testid="attach-mode-file"
+            >
+              <Paperclip className="h-3.5 w-3.5" />
+              Attach File
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="sm:col-span-2 space-y-1">
+            <Label htmlFor="attachment-title" className="text-[11px]">
+              Title *
+            </Label>
+            <Input
+              id="attachment-title"
+              placeholder={
+                kind === "text"
+                  ? "e.g. Voiceover script, Camera prompt, Shot list"
+                  : "e.g. Hero product PNG, Rigged .glb model, Voiceover MP3"
+              }
+              maxLength={200}
+              className="h-8 text-xs bg-background"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              disabled={submitting || uploading}
+              data-testid="attachment-title-input"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-[11px]">Role</Label>
+            <Select
+              value={role}
+              onValueChange={(v) => {
+                setRole(v as AttachmentRole);
+                setRoleTouched(true);
+              }}
+              disabled={submitting || uploading}
+            >
+              <SelectTrigger
+                className="h-8 text-xs bg-background"
+                data-testid="attachment-role-select"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {ATTACHMENT_ROLES.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {ATTACHMENT_ROLE_META[r].label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <Label htmlFor="attachment-notes" className="text-[11px]">
+            Instructions / Notes for AI tool (optional)
+          </Label>
+          <Input
+            id="attachment-notes"
+            placeholder="e.g. Use this tone for scene 2"
+            maxLength={10000}
+            className="h-8 text-xs bg-background"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            disabled={submitting || uploading}
+            data-testid="attachment-notes-input"
+          />
+        </div>
+
+        {kind === "text" ? (
+          <div className="space-y-1">
+            <Label htmlFor="attachment-text-content" className="text-[11px]">
+              Text Content * (script, prompt, shot list, JSON)
+            </Label>
+            <Textarea
+              id="attachment-text-content"
+              rows={5}
+              placeholder="Paste voiceover script, prompt instructions, shot list, or JSON config..."
+              className="font-mono text-xs bg-background min-h-[110px]"
+              value={textContent}
+              onChange={(e) => setTextContent(e.target.value)}
+              disabled={submitting}
+              data-testid="attachment-text-input"
+            />
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="attachment-file-url" className="text-[11px]">
+                {r2Configured
+                  ? "Upload to R2 or paste File URL *"
+                  : "External File URL *"}
+              </Label>
+              {!r2Configured && (
+                <span className="text-[10px] text-muted-foreground">
+                  Paste any URL (configure R2 env vars for direct uploads)
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Input
+                id="attachment-file-url"
+                placeholder="https://... or /api/content/media?key=..."
+                className="h-8 text-xs bg-background flex-1"
+                value={fileUrl}
+                onChange={(e) => {
+                  setFileUrl(e.target.value);
+                  clearUploadedFileMetadata();
+                }}
+                disabled={submitting || uploading}
+                data-testid="attachment-file-url-input"
+              />
+              {r2Configured && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={ATTACHMENT_FILE_ACCEPT}
+                    className="hidden"
+                    onChange={handleFileUpload}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 shrink-0 gap-1.5 text-xs"
+                    disabled={submitting || uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    data-testid="attachment-upload-button"
+                  >
+                    {uploading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5" />
+                    )}
+                    {uploading ? "Uploading..." : "Upload File"}
+                  </Button>
+                </>
+              )}
+            </div>
+            {(fileName || r2Key || sizeBytes != null) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/60 bg-background/80 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  {fileName && (
+                    <span className="font-medium text-foreground truncate">
+                      {fileName}
+                    </span>
+                  )}
+                  {sizeBytes != null && (
+                    <span className="tabular-nums">
+                      ({formatAttachmentBytes(sizeBytes)})
+                    </span>
+                  )}
+                  {r2Key && (
+                    <code className="font-mono text-[10px] truncate max-w-[260px]">
+                      {r2Key}
+                    </code>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-5 px-1.5 text-[10px]"
+                  onClick={() => {
+                    setFileUrl("");
+                    clearUploadedFileMetadata();
+                  }}
+                >
+                  <X className="h-3 w-3 mr-0.5" />
+                  Clear
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex justify-end">
+          <Button
+            type="submit"
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            disabled={!canSubmit}
+            data-testid="attachment-submit-button"
+          >
+            {submitting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Paperclip className="h-3.5 w-3.5" />
+            )}
+            {submitting
+              ? "Saving..."
+              : kind === "text"
+                ? "Save Text Snippet"
+                : "Save File Attachment"}
+          </Button>
+        </div>
+      </form>
+
+      {/* Attachments List */}
+      {isLoading ? (
+        <div className="flex items-center justify-center py-8 text-xs text-muted-foreground">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          Loading inputs &amp; attachments...
+        </div>
+      ) : attachments.length === 0 ? (
+        <div
+          className="rounded-lg border border-dashed border-border/80 px-4 py-8 text-center"
+          data-testid="attachments-empty"
+        >
+          <p className="text-xs font-medium text-foreground">
+            No inputs or attachments yet
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Attach prompts, voiceover scripts, 3D models, audio tracks, or
+            reference images above for AI tools and collaborators.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {attachments.map((att) => {
+            const roleMeta =
+              ATTACHMENT_ROLE_META[att.role] ?? ATTACHMENT_ROLE_META.other;
+            const sizeLabel = formatAttachmentBytes(att.sizeBytes);
+            const resolvedUrl =
+              att.fileUrl ||
+              (att.r2Key
+                ? `/api/content/media?key=${encodeURIComponent(att.r2Key)}`
+                : null);
+            const isLongText =
+              att.kind === "text" &&
+              Boolean(att.textContent) &&
+              ((att.textContent?.length ?? 0) > 280 ||
+                (att.textContent?.split("\n").length ?? 0) > 6);
+            const isExpanded = Boolean(expandedIds[att.id]);
+            const isImageFile =
+              att.kind === "file" &&
+              Boolean(resolvedUrl) &&
+              Boolean(att.contentType?.startsWith("image/"));
+            const isAudioFile =
+              att.kind === "file" &&
+              Boolean(resolvedUrl) &&
+              Boolean(att.contentType?.startsWith("audio/"));
+
+            return (
+              <div
+                key={att.id}
+                className="rounded-lg border border-border/70 bg-card p-3.5 space-y-2.5"
+                data-testid="content-attachment-card"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <div className="mt-0.5 shrink-0">
+                      <AttachmentKindIcon attachment={att} />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-foreground break-words">
+                          {att.title}
+                        </span>
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] h-5 px-1.5 ${roleMeta.badgeClass}`}
+                        >
+                          {roleMeta.label}
+                        </Badge>
+                        {sizeLabel && (
+                          <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                            {sizeLabel}
+                          </span>
+                        )}
+                      </div>
+                      {att.fileName && att.fileName !== att.title && (
+                        <p className="text-[11px] font-mono text-muted-foreground truncate">
+                          {att.fileName}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {att.kind === "text" && att.textContent && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 gap-1 px-2 text-[11px]"
+                        onClick={() => handleCopySnippet(att)}
+                        data-testid="attachment-copy-button"
+                      >
+                        {copiedId === att.id ? (
+                          <Check className="h-3 w-3 text-emerald-500" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copiedId === att.id ? "Copied" : "Copy"}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={deletingId === att.id}
+                      onClick={() => handleDelete(att.id)}
+                      className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                      title="Delete attachment"
+                      data-testid="attachment-delete-button"
+                    >
+                      {deletingId === att.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  </div>
+                </div>
+
+                {att.notes && (
+                  <p className="rounded-md border border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground whitespace-pre-wrap">
+                    <span className="font-semibold text-foreground/80">
+                      AI Notes:{" "}
+                    </span>
+                    {att.notes}
+                  </p>
+                )}
+
+                {att.kind === "text" && att.textContent && (
+                  <div className="space-y-1.5">
+                    <pre
+                      className={`rounded-md border border-border/60 bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-words overflow-y-auto ${
+                        isExpanded ? "max-h-[420px]" : "max-h-36"
+                      }`}
+                    >
+                      {att.textContent}
+                    </pre>
+                    {isLongText && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                        onClick={() =>
+                          setExpandedIds((prev) => ({
+                            ...prev,
+                            [att.id]: !prev[att.id],
+                          }))
+                        }
+                      >
+                        {isExpanded ? (
+                          <>
+                            <ChevronUp className="h-3 w-3" />
+                            Show less
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="h-3 w-3" />
+                            Expand full text
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                {att.kind === "file" && resolvedUrl && (
+                  <div className="space-y-2">
+                    {isImageFile && (
+                      <div className="overflow-hidden rounded-md border border-border/60 bg-muted/30 p-1.5 flex justify-center">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={resolvedUrl}
+                          alt={att.title}
+                          className="max-h-48 w-auto rounded object-contain"
+                          loading="lazy"
+                        />
+                      </div>
+                    )}
+                    {isAudioFile && (
+                      <audio
+                        controls
+                        src={resolvedUrl}
+                        preload="metadata"
+                        className="w-full h-9"
+                      />
+                    )}
+                    <div className="flex flex-wrap items-center gap-3">
+                      <a
+                        href={resolvedUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                        data-testid="attachment-open-link"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        Open
+                      </a>
+                      <a
+                        href={resolvedUrl}
+                        download={att.fileName || att.title}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:underline"
+                        data-testid="attachment-download-link"
+                      >
+                        <Download className="h-3 w-3" />
+                        Download
+                      </a>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface ContentReviewSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   item: ContentItemWithStats | null;
   projectLabel: string;
+  r2Configured: boolean;
   onEditItem: (item: ContentItemWithStats) => void;
   onUpdateItem: (
     itemId: string,
@@ -110,6 +889,7 @@ interface ContentReviewSheetProps {
   ) => void;
   onInsightCreated: (insight: ContentInsight) => void;
   onInsightDeleted: (contentItemId: string, insightId: string) => void;
+  onAttachmentsChanged: (contentItemId: string, attachmentCount: number) => void;
 }
 
 export function ContentReviewSheet({
@@ -117,22 +897,27 @@ export function ContentReviewSheet({
   onOpenChange,
   item,
   projectLabel,
+  r2Configured,
   onEditItem,
   onUpdateItem,
   onDeleteItem,
   onSyncItemFromReview,
   onInsightCreated,
   onInsightDeleted,
+  onAttachmentsChanged,
 }: ContentReviewSheetProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const [detailItem, setDetailItem] = useState<ContentItem | null>(null);
   const [messages, setMessages] = useState<ContentReviewMessage[]>([]);
   const [itemInsights, setItemInsights] = useState<ContentInsight[]>([]);
+  const [attachments, setAttachments] = useState<ContentAttachment[]>([]);
   const [loadedItemId, setLoadedItemId] = useState<string | null>(null);
 
   // Sheet view tabs
-  const [sheetTab, setSheetTab] = useState<"review" | "insights">("review");
+  const [sheetTab, setSheetTab] = useState<
+    "review" | "attachments" | "insights"
+  >("review");
   const [messageFilter, setMessageFilter] = useState<"all" | "open_fixes">(
     "all",
   );
@@ -142,6 +927,7 @@ export function ContentReviewSheet({
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [quickScheduleStr, setQuickScheduleStr] = useState("");
   const [prevSyncedItemKey, setPrevSyncedItemKey] = useState<string>("");
+  const [prevItemId, setPrevItemId] = useState<string>("");
 
   // Review composer state
   const [messageKind, setMessageKind] =
@@ -172,6 +958,12 @@ export function ContentReviewSheet({
   const activeItem: ContentItem | null =
     detailItem && item && detailItem.id === item.id ? detailItem : item;
 
+  const currentItemId = item?.id ?? "";
+  if (currentItemId !== prevItemId) {
+    setPrevItemId(currentItemId);
+    setAttachments([]);
+  }
+
   const itemSyncKey = activeItem
     ? `${activeItem.id}:${activeItem.scheduledFor ?? ""}`
     : "";
@@ -200,6 +992,13 @@ export function ContentReviewSheet({
         if (data.item) setDetailItem(data.item);
         if (Array.isArray(data.messages)) setMessages(data.messages);
         if (Array.isArray(data.insights)) setItemInsights(data.insights);
+        if (Array.isArray(data.attachments)) {
+          const nextAttachments = data.attachments as ContentAttachment[];
+          setAttachments(nextAttachments);
+          onAttachmentsChanged(targetId, nextAttachments.length);
+        } else {
+          setAttachments([]);
+        }
         setLoadedItemId(targetId);
       } catch {
         // Keep base item rendered if detail fetch fails transiently
@@ -210,7 +1009,7 @@ export function ContentReviewSheet({
     return () => {
       cancelled = true;
     };
-  }, [open, item?.id]);
+  }, [open, item?.id, onAttachmentsChanged]);
 
   const isLoadingDetail = Boolean(open && item && loadedItemId !== item.id);
 
@@ -834,9 +1633,9 @@ export function ContentReviewSheet({
           </div>
         )}
 
-        {/* Sheet Inner Tabs: Review Chat vs Item Insights */}
-        <div className="flex items-center justify-between border-b border-border/70 pb-2">
-          <div className="flex items-center gap-1.5">
+        {/* Sheet Inner Tabs: Review Chat, Inputs & Attachments, Item Insights */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button"
               variant={sheetTab === "review" ? "default" : "ghost"}
@@ -855,6 +1654,25 @@ export function ContentReviewSheet({
                   {openFixesCount} open
                 </Badge>
               )}
+            </Button>
+            <Button
+              type="button"
+              variant={sheetTab === "attachments" ? "default" : "ghost"}
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
+              onClick={() => setSheetTab("attachments")}
+              data-testid="review-tab-attachments"
+            >
+              <Paperclip className="h-3.5 w-3.5" />
+              Inputs &amp; Attachments
+              <Badge
+                variant="secondary"
+                className="h-4 px-1.5 text-[10px] tabular-nums"
+              >
+                {loadedItemId === item.id
+                  ? attachments.length
+                  : item.attachmentCount}
+              </Badge>
             </Button>
             <Button
               type="button"
@@ -1190,8 +2008,22 @@ export function ContentReviewSheet({
               </div>
             </form>
           </div>
+        ) : sheetTab === "attachments" ? (
+          /* TAB 2: Inputs & Attachments */
+          <ContentAttachmentsSection
+            key={activeItem.id}
+            contentItemId={activeItem.id}
+            projectSlug={activeItem.projectSlug}
+            r2Configured={r2Configured}
+            attachments={attachments}
+            isLoading={isLoadingDetail}
+            onAttachmentsUpdate={(nextAttachments) => {
+              setAttachments(nextAttachments);
+              onAttachmentsChanged(activeItem.id, nextAttachments.length);
+            }}
+          />
         ) : (
-          /* TAB 2: Per-Item Insights */
+          /* TAB 3: Per-Item Insights */
           <div className="space-y-4">
             {itemInsightSummary && (
               <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">

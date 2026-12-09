@@ -250,6 +250,67 @@ export const REVIEW_MESSAGE_KIND_META: Record<
 export const REVIEW_MESSAGE_STATUSES = ["open", "resolved"] as const;
 export type ReviewMessageStatus = (typeof REVIEW_MESSAGE_STATUSES)[number];
 
+export const ATTACHMENT_KINDS = ["file", "text"] as const;
+export type AttachmentKind = (typeof ATTACHMENT_KINDS)[number];
+
+export const ATTACHMENT_ROLES = [
+  "reference",
+  "prompt",
+  "script",
+  "audio",
+  "model_3d",
+  "image",
+  "video",
+  "other",
+] as const;
+export type AttachmentRole = (typeof ATTACHMENT_ROLES)[number];
+
+export const ATTACHMENT_ROLE_META: Record<
+  AttachmentRole,
+  { label: string; badgeClass: string }
+> = {
+  reference: {
+    label: "Reference",
+    badgeClass:
+      "border-slate-500/30 bg-slate-500/10 text-slate-700 dark:text-slate-300",
+  },
+  prompt: {
+    label: "Prompt",
+    badgeClass:
+      "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+  },
+  script: {
+    label: "Script",
+    badgeClass:
+      "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  },
+  audio: {
+    label: "Audio",
+    badgeClass:
+      "border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300",
+  },
+  model_3d: {
+    label: "3D Model",
+    badgeClass:
+      "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300",
+  },
+  image: {
+    label: "Image",
+    badgeClass:
+      "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  },
+  video: {
+    label: "Video",
+    badgeClass:
+      "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
+  },
+  other: {
+    label: "Other",
+    badgeClass:
+      "border-zinc-500/30 bg-zinc-500/10 text-zinc-700 dark:text-zinc-300",
+  },
+};
+
 function isOneOf<const T extends readonly string[]>(
   allowed: T,
   val: unknown,
@@ -291,6 +352,14 @@ export function isValidReviewMessageStatus(
 
 export function isValidInsightSource(val: unknown): val is InsightSource {
   return isOneOf(INSIGHT_SOURCES, val);
+}
+
+export function isValidAttachmentKind(val: unknown): val is AttachmentKind {
+  return isOneOf(ATTACHMENT_KINDS, val);
+}
+
+export function isValidAttachmentRole(val: unknown): val is AttachmentRole {
+  return isOneOf(ATTACHMENT_ROLES, val);
 }
 
 function normalizeValidSeconds(val: number | null | undefined): number | null {
@@ -414,6 +483,7 @@ export interface ContentItem {
 export interface ContentItemWithStats extends ContentItem {
   openFixCount: number;
   messageCount: number;
+  attachmentCount: number;
   latestViews: number;
   latestLikes: number;
   latestEngagementRate: number;
@@ -518,6 +588,37 @@ export interface CreateReviewMessageInput {
   clipEndSec?: number | null;
   clipLabel?: string | null;
   autoTransitionStatus?: boolean;
+}
+
+export interface ContentAttachment {
+  id: string;
+  contentItemId: string;
+  kind: AttachmentKind;
+  role: AttachmentRole;
+  title: string;
+  notes: string | null;
+  textContent: string | null;
+  fileUrl: string | null;
+  r2Key: string | null;
+  fileName: string | null;
+  contentType: string | null;
+  sizeBytes: number | null;
+  createdBy: string | null;
+  createdAt: number;
+}
+
+export interface CreateContentAttachmentInput {
+  contentItemId: string;
+  kind: AttachmentKind;
+  role?: AttachmentRole;
+  title: string;
+  notes?: string | null;
+  textContent?: string | null;
+  fileUrl?: string | null;
+  r2Key?: string | null;
+  fileName?: string | null;
+  contentType?: string | null;
+  sizeBytes?: number | null;
 }
 
 export interface CreateInsightInput {

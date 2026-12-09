@@ -40,7 +40,8 @@ export function contentErrorResponse(
     error instanceof Error ? error.message : "Internal server error";
   if (
     message === "Content item not found" ||
-    message === "Review message not found"
+    message === "Review message not found" ||
+    message === "Attachment not found"
   ) {
     return NextResponse.json({ error: message }, { status: 404 });
   }

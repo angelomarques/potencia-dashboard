@@ -69,7 +69,23 @@ const CONTENT_MCP_TOOLS: Array<{
   {
     name: "get_content_item",
     description:
-      "Fetch full item details along with its review message history and insights.",
+      "Fetch full item details along with review messages, insights, and attached inputs.",
+  },
+  {
+    name: "list_content_attachments",
+    highlighted: true,
+    description:
+      "List attached files (R2/URLs) and inline text snippets (prompts, scripts, JSON) for an item.",
+  },
+  {
+    name: "add_content_attachment",
+    description:
+      "Attach a file reference or inline text snippet (prompt, script, note) to a content item.",
+  },
+  {
+    name: "delete_content_attachment",
+    description:
+      "Remove an input or attachment from a content item by attachmentId.",
   },
   {
     name: "list_content_projects",
@@ -414,12 +430,12 @@ export function ContentMcpDialog() {
           )}
         </div>
 
-        {/* 9 MCP Tools Reference */}
+        {/* 12 MCP Tools Reference */}
         <div className="space-y-2 pt-2 border-t border-border/60">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 text-violet-500" />
-              Available Content MCP Tools (9)
+              Available Content MCP Tools ({CONTENT_MCP_TOOLS.length})
             </span>
             <span className="text-[11px] text-muted-foreground">
               Highlighted = Core AI loop

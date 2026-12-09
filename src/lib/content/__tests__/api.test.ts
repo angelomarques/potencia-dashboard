@@ -24,6 +24,11 @@ import { GET as getAggregatedInsights } from "@/app/api/content/insights/route";
 import { GET as getCalendar } from "@/app/api/content/calendar/route";
 import { POST as uploadMedia } from "@/app/api/content/upload/route";
 import { GET as getSignedMedia } from "@/app/api/content/media/route";
+import {
+  GET as listAttachments,
+  POST as postAttachment,
+} from "@/app/api/content/[id]/attachments/route";
+import { DELETE as deleteAttachment } from "@/app/api/content/[id]/attachments/[attachmentId]/route";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 
@@ -123,6 +128,7 @@ function createSqliteTestDb(): SqliteDbInstance {
     ...readMigration("migrations/0002_youtube.sql"),
     ...readMigration("migrations/0007_video_editor.sql"),
     ...readMigration("migrations/0012_ai_content_studio.sql"),
+    ...readMigration("migrations/0013_content_attachments.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -246,6 +252,27 @@ describe("AI Content Studio REST API routes", () => {
           "http://localhost:3000/api/content/media?key=potencia-dashboard/content/lawa/a.mp4",
         ),
       ),
+      listAttachments(
+        nextReq("http://localhost:3000/api/content/ci_1/attachments"),
+        { params: Promise.resolve({ id: "ci_1" }) },
+      ),
+      postAttachment(
+        nextReq("http://localhost:3000/api/content/ci_1/attachments", {
+          method: "POST",
+          body: JSON.stringify({
+            kind: "text",
+            title: "Prompt",
+            textContent: "Hello",
+          }),
+        }),
+        { params: Promise.resolve({ id: "ci_1" }) },
+      ),
+      deleteAttachment(
+        nextReq("http://localhost:3000/api/content/ci_1/attachments/cat_1", {
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: "ci_1", attachmentId: "cat_1" }) },
+      ),
     ]);
 
     for (const res of routes) {
@@ -318,6 +345,7 @@ describe("AI Content Studio REST API routes", () => {
     expect(getJson.item.id).toBe(itemId);
     expect(getJson.messages).toEqual([]);
     expect(getJson.insights).toEqual([]);
+    expect(getJson.attachments).toEqual([]);
 
     const delRes = await deleteContent(
       nextReq(`http://localhost:3000/api/content/${itemId}`, {
@@ -561,5 +589,304 @@ describe("AI Content Studio REST API routes", () => {
       key: okJson.r2Key,
       expiresInSeconds: 900,
     });
+  });
+
+  it("handles attachments CRUD, filtering, cross-item 404 guard, and GET /api/content/[id] inclusion", async () => {
+    const itemARes = await createContent(
+      nextReq("http://localhost:3000/api/content", {
+        method: "POST",
+        body: JSON.stringify({ projectSlug: "lawa", title: "3D Scene A" }),
+      }),
+    );
+    const itemBRes = await createContent(
+      nextReq("http://localhost:3000/api/content", {
+        method: "POST",
+        body: JSON.stringify({ projectSlug: "lawa", title: "3D Scene B" }),
+      }),
+    );
+    const itemAId = (await itemARes.json()).item.id;
+    const itemBId = (await itemBRes.json()).item.id;
+
+    // 404 when parent content item does not exist
+    const missingGet = await listAttachments(
+      nextReq("http://localhost:3000/api/content/ci_missing/attachments"),
+      { params: Promise.resolve({ id: "ci_missing" }) },
+    );
+    expect(missingGet.status).toBe(404);
+
+    const missingPost = await postAttachment(
+      nextReq("http://localhost:3000/api/content/ci_missing/attachments", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "text",
+          title: "Prompt",
+          textContent: "Hello",
+        }),
+      }),
+      { params: Promise.resolve({ id: "ci_missing" }) },
+    );
+    expect(missingPost.status).toBe(404);
+
+    // 400 on invalid attachment payload
+    const badPost = await postAttachment(
+      nextReq(`http://localhost:3000/api/content/${itemAId}/attachments`, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "text",
+          title: "Empty text snippet",
+        }),
+      }),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(badPost.status).toBe(400);
+
+    // Create text attachment
+    const createTextRes = await postAttachment(
+      nextReq(`http://localhost:3000/api/content/${itemAId}/attachments`, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "text",
+          role: "prompt",
+          title: "Camera Prompt",
+          notes: "Keep subtle handheld sway",
+          textContent: "Slow dolly forward into sunlit desk",
+        }),
+      }),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(createTextRes.status).toBe(201);
+    const textAtt = (await createTextRes.json()).attachment;
+    expect(textAtt.id).toMatch(/^cat_/);
+    expect(textAtt.createdBy).toBe("user_angelo");
+    expect(textAtt.kind).toBe("text");
+    expect(textAtt.role).toBe("prompt");
+
+    // Create file attachment
+    const createFileRes = await postAttachment(
+      nextReq(`http://localhost:3000/api/content/${itemAId}/attachments`, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "file",
+          role: "model_3d",
+          title: "Bottle Mesh",
+          r2Key: "potencia-dashboard/content/lawa/attachments/bottle.glb",
+          fileUrl:
+            "/api/content/media?key=potencia-dashboard%2Fcontent%2Flawa%2Fattachments%2Fbottle.glb",
+          fileName: "bottle.glb",
+          contentType: "model/gltf-binary",
+          sizeBytes: 2048,
+        }),
+      }),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(createFileRes.status).toBe(201);
+    const fileAtt = (await createFileRes.json()).attachment;
+    expect(fileAtt.role).toBe("model_3d");
+    expect(fileAtt.sizeBytes).toBe(2048);
+
+    // List all, filter by kind, filter by role
+    const allRes = await listAttachments(
+      nextReq(`http://localhost:3000/api/content/${itemAId}/attachments`),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(allRes.status).toBe(200);
+    expect((await allRes.json()).attachments).toHaveLength(2);
+
+    const textOnlyRes = await listAttachments(
+      nextReq(
+        `http://localhost:3000/api/content/${itemAId}/attachments?kind=text`,
+      ),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(textOnlyRes.status).toBe(200);
+    expect(
+      (await textOnlyRes.json()).attachments.map((a: { id: string }) => a.id),
+    ).toEqual([textAtt.id]);
+
+    const modelOnlyRes = await listAttachments(
+      nextReq(
+        `http://localhost:3000/api/content/${itemAId}/attachments?role=model_3d`,
+      ),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(modelOnlyRes.status).toBe(200);
+    expect(
+      (await modelOnlyRes.json()).attachments.map((a: { id: string }) => a.id),
+    ).toEqual([fileAtt.id]);
+
+    // Invalid query filter returns 400
+    const badFilterRes = await listAttachments(
+      nextReq(
+        `http://localhost:3000/api/content/${itemAId}/attachments?kind=invalid`,
+      ),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(badFilterRes.status).toBe(400);
+
+    // GET /api/content/[id] includes attachments
+    const detailRes = await getContent(
+      nextReq(`http://localhost:3000/api/content/${itemAId}`),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(detailRes.status).toBe(200);
+    const detailJson = await detailRes.json();
+    expect(detailJson.attachments).toHaveLength(2);
+    expect(detailJson.attachments.map((a: { id: string }) => a.id)).toEqual([
+      textAtt.id,
+      fileAtt.id,
+    ]);
+
+    // Cross-item DELETE guard returns 404 without deleting
+    const crossDeleteRes = await deleteAttachment(
+      nextReq(
+        `http://localhost:3000/api/content/${itemBId}/attachments/${fileAtt.id}`,
+        { method: "DELETE" },
+      ),
+      { params: Promise.resolve({ id: itemBId, attachmentId: fileAtt.id }) },
+    );
+    expect(crossDeleteRes.status).toBe(404);
+
+    // Owning DELETE succeeds
+    const delRes = await deleteAttachment(
+      nextReq(
+        `http://localhost:3000/api/content/${itemAId}/attachments/${fileAtt.id}`,
+        { method: "DELETE" },
+      ),
+      { params: Promise.resolve({ id: itemAId, attachmentId: fileAtt.id }) },
+    );
+    expect(delRes.status).toBe(200);
+    expect(await delRes.json()).toEqual({ deleted: true });
+
+    const remainingRes = await listAttachments(
+      nextReq(`http://localhost:3000/api/content/${itemAId}/attachments`),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(
+      (await remainingRes.json()).attachments.map((a: { id: string }) => a.id),
+    ).toEqual([textAtt.id]);
+  });
+
+  it("accepts purpose=attachment uploads for .glb, .txt, and .mp3 files and stores under /attachments/", async () => {
+    // Default purpose=media still rejects .mp3
+    const mediaMp3Form = new FormData();
+    mediaMp3Form.set("projectSlug", "lawa");
+    mediaMp3Form.set(
+      "file",
+      new File(["mp3"], "voice.mp3", { type: "audio/mpeg" }),
+    );
+    const rejectedMediaMp3 = await uploadMedia(
+      nextReq("http://localhost:3000/api/content/upload", {
+        method: "POST",
+        body: mediaMp3Form,
+      }),
+    );
+    expect(rejectedMediaMp3.status).toBe(400);
+
+    // Invalid purpose returns 400
+    const badPurposeForm = new FormData();
+    badPurposeForm.set("projectSlug", "lawa");
+    badPurposeForm.set("purpose", "avatar");
+    badPurposeForm.set(
+      "file",
+      new File(["abc"], "hero.png", { type: "image/png" }),
+    );
+    const badPurposeRes = await uploadMedia(
+      nextReq("http://localhost:3000/api/content/upload", {
+        method: "POST",
+        body: badPurposeForm,
+      }),
+    );
+    expect(badPurposeRes.status).toBe(400);
+
+    // Unsupported executable attachment returns 400
+    const exeForm = new FormData();
+    exeForm.set("projectSlug", "lawa");
+    exeForm.set("purpose", "attachment");
+    exeForm.set(
+      "file",
+      new File(["MZ"], "installer.exe", { type: "application/x-msdownload" }),
+    );
+    const exeRes = await uploadMedia(
+      nextReq("http://localhost:3000/api/content/upload", {
+        method: "POST",
+        body: exeForm,
+      }),
+    );
+    expect(exeRes.status).toBe(400);
+
+    // 1. .glb with empty MIME inferred to model/gltf-binary
+    const glbForm = new FormData();
+    glbForm.set("projectSlug", "Lawa App");
+    glbForm.set("purpose", "attachment");
+    glbForm.set("file", new File([new Uint8Array([103, 108, 84, 70])], "hero bottle.glb"));
+    const glbRes = await uploadMedia(
+      nextReq("http://localhost:3000/api/content/upload", {
+        method: "POST",
+        body: glbForm,
+      }),
+    );
+    expect(glbRes.status).toBe(201);
+    const glbJson = await glbRes.json();
+    expect(glbJson.r2Key).toMatch(
+      /^potencia-dashboard\/content\/lawa_app\/attachments\/[0-9a-f-]+_hero_bottle\.glb$/,
+    );
+    expect(glbJson.fileUrl).toBe(glbJson.mediaUrl);
+    expect(glbJson.fileName).toBe("hero bottle.glb");
+    expect(glbJson.contentType).toBe("model/gltf-binary");
+    expect(glbJson.sizeBytes).toBe(4);
+
+    // Ensure /api/content/media serves the attachment R2 key seamlessly
+    const glbMediaRes = await getSignedMedia(
+      nextReq(
+        `http://localhost:3000/api/content/media?key=${encodeURIComponent(glbJson.r2Key)}`,
+      ),
+    );
+    expect(glbMediaRes.status).toBe(302);
+
+    // 2. .txt attachment
+    const txtForm = new FormData();
+    txtForm.set("projectSlug", "lawa");
+    txtForm.set("purpose", "attachment");
+    txtForm.set(
+      "file",
+      new File(["Scene shot list"], "shotlist.txt", { type: "text/plain" }),
+    );
+    const txtRes = await uploadMedia(
+      nextReq("http://localhost:3000/api/content/upload", {
+        method: "POST",
+        body: txtForm,
+      }),
+    );
+    expect(txtRes.status).toBe(201);
+    const txtJson = await txtRes.json();
+    expect(txtJson.r2Key).toMatch(
+      /^potencia-dashboard\/content\/lawa\/attachments\/[0-9a-f-]+_shotlist\.txt$/,
+    );
+    expect(txtJson.fileUrl).toBe(txtJson.mediaUrl);
+    expect(txtJson.fileName).toBe("shotlist.txt");
+    expect(txtJson.contentType).toBe("text/plain");
+
+    // 3. .mp3 attachment
+    const mp3Form = new FormData();
+    mp3Form.set("projectSlug", "lawa");
+    mp3Form.set("purpose", "attachment");
+    mp3Form.set(
+      "file",
+      new File(["ID3"], "narration.mp3", { type: "audio/mpeg" }),
+    );
+    const mp3Res = await uploadMedia(
+      nextReq("http://localhost:3000/api/content/upload", {
+        method: "POST",
+        body: mp3Form,
+      }),
+    );
+    expect(mp3Res.status).toBe(201);
+    const mp3Json = await mp3Res.json();
+    expect(mp3Json.r2Key).toMatch(
+      /^potencia-dashboard\/content\/lawa\/attachments\/[0-9a-f-]+_narration\.mp3$/,
+    );
+    expect(mp3Json.fileUrl).toBe(mp3Json.mediaUrl);
+    expect(mp3Json.fileName).toBe("narration.mp3");
+    expect(mp3Json.contentType).toBe("audio/mpeg");
   });
 });

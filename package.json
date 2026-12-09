@@ -22,6 +22,7 @@
     "db:migrate:downloads": "node scripts/apply-downloads-migration.mjs",
     "db:migrate:card-attachments": "node scripts/apply-card-attachments-migration.mjs",
     "db:migrate:content": "node scripts/apply-content-migration.mjs",
+    "db:migrate:content-attachments": "node scripts/apply-content-attachments-migration.mjs",
     "test:downloads": "vitest run src/lib/downloads",
     "test:downloads-mcp": "vitest run src/lib/downloads/__tests__/mcp.test.ts",
     "test:content": "vitest run src/lib/content",

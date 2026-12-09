@@ -5,6 +5,7 @@ import {
   contentStorageConfigured,
   deleteContentItem,
   getContentItemById,
+  listContentAttachments,
   listInsights,
   listReviewMessages,
   updateContentItem,
@@ -43,12 +44,13 @@ export async function GET(_request: NextRequest, context: RouteContext) {
       );
     }
 
-    const [messages, insights] = await Promise.all([
+    const [messages, insights, attachments] = await Promise.all([
       listReviewMessages(id),
       listInsights({ contentItemId: id }),
+      listContentAttachments(id),
     ]);
 
-    return NextResponse.json({ item, messages, insights });
+    return NextResponse.json({ item, messages, insights, attachments });
   } catch (error: unknown) {
     return contentErrorResponse(error, "Failed to load content item");
   }

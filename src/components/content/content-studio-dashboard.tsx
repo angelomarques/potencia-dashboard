@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -66,6 +66,7 @@ function mergeItemWithStats(
     ...next,
     openFixCount: next.openFixCount ?? prev?.openFixCount ?? 0,
     messageCount: next.messageCount ?? prev?.messageCount ?? 0,
+    attachmentCount: next.attachmentCount ?? prev?.attachmentCount ?? 0,
     latestViews: next.latestViews ?? prev?.latestViews ?? 0,
     latestLikes: next.latestLikes ?? prev?.latestLikes ?? 0,
     latestEngagementRate:
@@ -483,6 +484,17 @@ export function ContentStudioDashboard({
       ),
     );
   };
+
+  const handleAttachmentsChanged = useCallback(
+    (contentItemId: string, attachmentCount: number) => {
+      setItems((prev) =>
+        prev.map((item) =>
+          item.id === contentItemId ? { ...item, attachmentCount } : item,
+        ),
+      );
+    },
+    [],
+  );
 
   const openNewContentDialog = (opts?: {
     scheduledFor?: number | null;
@@ -919,6 +931,7 @@ export function ContentStudioDashboard({
               selectedItem.projectSlug)
             : ""
         }
+        r2Configured={initialR2Configured}
         onEditItem={(itemToEdit) => {
           setEditingItem(itemToEdit);
           setPrefilledScheduledFor(null);
@@ -930,6 +943,7 @@ export function ContentStudioDashboard({
         onSyncItemFromReview={handleSyncItemFromReview}
         onInsightCreated={handleInsightCreated}
         onInsightDeleted={handleInsightDeleted}
+        onAttachmentsChanged={handleAttachmentsChanged}
       />
     </div>
   );
