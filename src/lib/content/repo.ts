@@ -6,6 +6,8 @@ import {
   dedupeLatestInsights,
 } from "./insights";
 import {
+  isValidAttachmentKind,
+  isValidAttachmentRole,
   isValidContentStatus,
   isValidGeneratorTool,
   isValidInsightSource,
@@ -14,11 +16,15 @@ import {
   isValidReviewMessageKind,
   isValidReviewMessageStatus,
   isValidSocialPlatform,
+  type AttachmentKind,
+  type AttachmentRole,
+  type ContentAttachment,
   type ContentInsight,
   type ContentItem,
   type ContentItemWithStats,
   type ContentReviewMessage,
   type ContentStatus,
+  type CreateContentAttachmentInput,
   type CreateContentItemInput,
   type CreateInsightInput,
   type CreateReviewMessageInput,
@@ -58,6 +64,24 @@ type ContentItemDbRow = {
   updated_at: number;
   open_fix_count?: number;
   message_count?: number;
+  attachment_count?: number;
+};
+
+type ContentAttachmentDbRow = {
+  id: string;
+  content_item_id: string;
+  kind: string;
+  role: string;
+  title: string;
+  notes: string | null;
+  text_content: string | null;
+  file_url: string | null;
+  r2_key: string | null;
+  file_name: string | null;
+  content_type: string | null;
+  size_bytes: number | null;
+  created_by: string | null;
+  created_at: number;
 };
 
 type ReviewMessageDbRow = {
@@ -195,6 +219,24 @@ export async function ensureContentSchema(): Promise<void> {
       )`,
     },
     {
+      sql: `CREATE TABLE IF NOT EXISTS content_attachments (
+        id TEXT PRIMARY KEY NOT NULL,
+        content_item_id TEXT NOT NULL REFERENCES content_items(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL DEFAULT 'file',
+        role TEXT NOT NULL DEFAULT 'reference',
+        title TEXT NOT NULL,
+        notes TEXT,
+        text_content TEXT,
+        file_url TEXT,
+        r2_key TEXT,
+        file_name TEXT,
+        content_type TEXT,
+        size_bytes INTEGER,
+        created_by TEXT REFERENCES user(id) ON DELETE SET NULL,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
+      )`,
+    },
+    {
       sql: `CREATE INDEX IF NOT EXISTS idx_content_items_project_slug ON content_items(project_slug)`,
     },
     {
@@ -220,6 +262,9 @@ export async function ensureContentSchema(): Promise<void> {
     },
     {
       sql: `CREATE INDEX IF NOT EXISTS idx_content_insights_recorded_at ON content_insights(recorded_at DESC)`,
+    },
+    {
+      sql: `CREATE INDEX IF NOT EXISTS idx_content_attachments_item ON content_attachments(content_item_id, created_at ASC)`,
     },
   ]);
 
@@ -491,6 +536,34 @@ export function mapInsightRow(row: InsightDbRow): ContentInsight {
   };
 }
 
+export function mapContentAttachmentRow(
+  row: ContentAttachmentDbRow,
+): ContentAttachment {
+  const kind: AttachmentKind = isValidAttachmentKind(row.kind)
+    ? row.kind
+    : "file";
+  const role: AttachmentRole = isValidAttachmentRole(row.role)
+    ? row.role
+    : "reference";
+
+  return {
+    id: row.id,
+    contentItemId: row.content_item_id,
+    kind,
+    role,
+    title: row.title,
+    notes: row.notes ?? null,
+    textContent: row.text_content ?? null,
+    fileUrl: row.file_url ?? null,
+    r2Key: row.r2_key ?? null,
+    fileName: row.file_name ?? null,
+    contentType: row.content_type ?? null,
+    sizeBytes: toNullableNumber(row.size_bytes),
+    createdBy: row.created_by ?? null,
+    createdAt: Number(row.created_at),
+  };
+}
+
 export async function listAvailableContentProjects(): Promise<
   ContentProjectOption[]
 > {
@@ -617,7 +690,8 @@ export async function listContentItems(filters?: {
     SELECT
       ci.*,
       (SELECT COUNT(*) FROM content_review_messages crm WHERE crm.content_item_id = ci.id AND crm.kind = 'change_request' AND crm.status = 'open') AS open_fix_count,
-      (SELECT COUNT(*) FROM content_review_messages crm WHERE crm.content_item_id = ci.id) AS message_count
+      (SELECT COUNT(*) FROM content_review_messages crm WHERE crm.content_item_id = ci.id) AS message_count,
+      (SELECT COUNT(*) FROM content_attachments ca WHERE ca.content_item_id = ci.id) AS attachment_count
     FROM content_items ci
     ${whereSql}
     ORDER BY COALESCE(ci.scheduled_for, ci.updated_at, ci.created_at) DESC, ci.created_at DESC
@@ -669,6 +743,7 @@ export async function listContentItems(filters?: {
       ...base,
       openFixCount: Number(row.open_fix_count ?? 0),
       messageCount: Number(row.message_count ?? 0),
+      attachmentCount: Number(row.attachment_count ?? 0),
       latestViews: agg.views,
       latestLikes: agg.likes,
       latestEngagementRate: computeEngagementRatePercent(agg),
@@ -952,6 +1027,10 @@ export async function deleteContentItem(id: string): Promise<boolean> {
     },
     {
       sql: `DELETE FROM content_insights WHERE content_item_id = ?`,
+      params: [id],
+    },
+    {
+      sql: `DELETE FROM content_attachments WHERE content_item_id = ?`,
       params: [id],
     },
     {
@@ -1309,5 +1388,144 @@ export async function deleteInsight(id: string): Promise<boolean> {
   if (!results[0]) return false;
 
   await d1Query(`DELETE FROM content_insights WHERE id = ?`, [id]);
+  return true;
+}
+
+export async function listContentAttachments(
+  contentItemId: string,
+  filters?: { kind?: AttachmentKind; role?: AttachmentRole },
+): Promise<ContentAttachment[]> {
+  await ensureContentSchema();
+
+  const whereClauses: string[] = ["content_item_id = ?"];
+  const params: unknown[] = [contentItemId];
+
+  if (filters?.kind && isValidAttachmentKind(filters.kind)) {
+    whereClauses.push("kind = ?");
+    params.push(filters.kind);
+  }
+
+  if (filters?.role && isValidAttachmentRole(filters.role)) {
+    whereClauses.push("role = ?");
+    params.push(filters.role);
+  }
+
+  const { results } = await d1Query<ContentAttachmentDbRow>(
+    `SELECT * FROM content_attachments
+     WHERE ${whereClauses.join(" AND ")}
+     ORDER BY created_at ASC, rowid ASC`,
+    params,
+  );
+  return results.map(mapContentAttachmentRow);
+}
+
+export async function getContentAttachmentById(
+  id: string,
+): Promise<ContentAttachment | null> {
+  await ensureContentSchema();
+
+  const { results } = await d1Query<ContentAttachmentDbRow>(
+    `SELECT * FROM content_attachments WHERE id = ? LIMIT 1`,
+    [id],
+  );
+  return results[0] ? mapContentAttachmentRow(results[0]) : null;
+}
+
+export async function addContentAttachment(
+  input: CreateContentAttachmentInput,
+  createdBy?: string | null,
+): Promise<ContentAttachment> {
+  await ensureContentSchema();
+
+  const item = await getContentItemById(input.contentItemId);
+  if (!item) {
+    throw new Error("Content item not found");
+  }
+
+  if (!isValidAttachmentKind(input.kind)) {
+    throw new Error(`Invalid attachment kind '${String(input.kind)}'`);
+  }
+
+  const role: AttachmentRole =
+    input.role !== undefined ? input.role : "reference";
+  if (!isValidAttachmentRole(role)) {
+    throw new Error(`Invalid attachment role '${String(input.role)}'`);
+  }
+
+  const title = input.title?.trim();
+  if (!title) {
+    throw new Error("Attachment title is required");
+  }
+
+  const notes = cleanOptionalText(input.notes);
+  const textContent = cleanOptionalText(input.textContent);
+  const fileUrl = cleanOptionalText(input.fileUrl);
+  const r2Key = cleanOptionalText(input.r2Key);
+  const fileName = cleanOptionalText(input.fileName);
+  const contentType = cleanOptionalText(input.contentType);
+
+  let sizeBytes: number | null = null;
+  if (input.sizeBytes != null) {
+    if (
+      typeof input.sizeBytes !== "number" ||
+      !Number.isInteger(input.sizeBytes) ||
+      input.sizeBytes < 0
+    ) {
+      throw new Error("sizeBytes must be a non-negative integer");
+    }
+    sizeBytes = input.sizeBytes;
+  }
+
+  if (input.kind === "text" && !textContent) {
+    throw new Error("textContent is required for text attachments");
+  }
+  if (input.kind === "file" && !fileUrl && !r2Key) {
+    throw new Error("Either fileUrl or r2Key is required for file attachments");
+  }
+
+  const id = `cat_${crypto.randomUUID()}`;
+  const now = Date.now();
+
+  await d1Query(
+    `INSERT INTO content_attachments (
+      id, content_item_id, kind, role, title, notes, text_content,
+      file_url, r2_key, file_name, content_type, size_bytes,
+      created_by, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      input.contentItemId,
+      input.kind,
+      role,
+      title,
+      notes,
+      textContent,
+      fileUrl,
+      r2Key,
+      fileName,
+      contentType,
+      sizeBytes,
+      createdBy ?? null,
+      now,
+    ],
+  );
+
+  const created = await getContentAttachmentById(id);
+  if (!created) {
+    throw new Error("Failed to load newly created content attachment");
+  }
+  return created;
+}
+
+export async function deleteContentAttachment(id: string): Promise<boolean> {
+  await ensureContentSchema();
+
+  const { results } = await d1Query<{ id: string }>(
+    `SELECT id FROM content_attachments WHERE id = ? LIMIT 1`,
+    [id],
+  );
+  if (!results[0]) return false;
+
+  await d1Query(`DELETE FROM content_attachments WHERE id = ?`, [id]);
   return true;
 }

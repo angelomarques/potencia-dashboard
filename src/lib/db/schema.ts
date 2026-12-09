@@ -584,7 +584,33 @@ export const contentInsights = sqliteTable(
   ],
 );
 
+export const contentAttachments = sqliteTable(
+  "content_attachments",
+  {
+    id: text("id").primaryKey(),
+    contentItemId: text("content_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("file"),
+    role: text("role").notNull().default("reference"),
+    title: text("title").notNull(),
+    notes: text("notes"),
+    textContent: text("text_content"),
+    fileUrl: text("file_url"),
+    r2Key: text("r2_key"),
+    fileName: text("file_name"),
+    contentType: text("content_type"),
+    sizeBytes: integer("size_bytes", { mode: "number" }),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_attachments_item").on(t.contentItemId, t.createdAt),
+  ],
+);
+
 export type ContentItemRow = typeof contentItems.$inferSelect;
 export type ContentReviewMessageRow = typeof contentReviewMessages.$inferSelect;
 export type ContentInsightRow = typeof contentInsights.$inferSelect;
+export type ContentAttachmentRow = typeof contentAttachments.$inferSelect;
 

@@ -9,11 +9,16 @@ import {
   listSocialInsightsProviders,
 } from "../providers";
 import {
+  ATTACHMENT_KINDS,
+  ATTACHMENT_ROLES,
+  ATTACHMENT_ROLE_META,
   CONTENT_BOARD_COLUMNS,
   CONTENT_STATUSES,
   CONTENT_STATUS_META,
   SOCIAL_PLATFORMS,
   formatClipRange,
+  isValidAttachmentKind,
+  isValidAttachmentRole,
   isValidContentStatus,
   isValidGeneratorTool,
   isValidInsightSource,
@@ -24,6 +29,7 @@ import {
   type ContentInsight,
   type ContentItem,
 } from "../types";
+import { ContentValidationError, parseCreateAttachmentBody } from "../validation";
 
 function makeItem(overrides: Partial<ContentItem> = {}): ContentItem {
   return {
@@ -137,6 +143,22 @@ describe("AI Content Studio - Clip Timecodes & Type Guards", () => {
     expect(isValidInsightSource("manual")).toBe(true);
     expect(isValidInsightSource("youtube_api")).toBe(true);
     expect(isValidInsightSource("scraper")).toBe(false);
+
+    expect(isValidAttachmentKind("file")).toBe(true);
+    expect(isValidAttachmentKind("text")).toBe(true);
+    expect(isValidAttachmentKind("link")).toBe(false);
+
+    for (const kind of ATTACHMENT_KINDS) {
+      expect(isValidAttachmentKind(kind)).toBe(true);
+    }
+
+    for (const role of ATTACHMENT_ROLES) {
+      expect(isValidAttachmentRole(role)).toBe(true);
+      expect(ATTACHMENT_ROLE_META[role].label.length).toBeGreaterThan(0);
+      expect(ATTACHMENT_ROLE_META[role].badgeClass.length).toBeGreaterThan(0);
+    }
+    expect(isValidAttachmentRole("model_3d")).toBe(true);
+    expect(isValidAttachmentRole("unknown_role")).toBe(false);
 
     for (const status of CONTENT_STATUSES) {
       expect(CONTENT_STATUS_META[status].label.length).toBeGreaterThan(0);
@@ -393,5 +415,164 @@ describe("Migration 0012_ai_content_studio.sql", () => {
       /CREATE TABLE IF NOT EXISTS content_review_messages/i,
     );
     expect(statements[2]).toMatch(/CREATE TABLE IF NOT EXISTS content_insights/i);
+  });
+});
+
+describe("AI Content Studio - Attachment Validation", () => {
+  it("parses valid inline text attachments and defaults role to reference", () => {
+    const parsed = parseCreateAttachmentBody(
+      {
+        kind: "text",
+        title: "  Scene 1 Prompt  ",
+        textContent: "Cinematic slow push through neon alley",
+        notes: "  Use 24fps  ",
+      },
+      "ci_123",
+    );
+
+    expect(parsed).toEqual({
+      contentItemId: "ci_123",
+      kind: "text",
+      role: "reference",
+      title: "Scene 1 Prompt",
+      notes: "Use 24fps",
+      textContent: "Cinematic slow push through neon alley",
+      fileUrl: null,
+      r2Key: null,
+      fileName: null,
+      contentType: null,
+      sizeBytes: null,
+    });
+  });
+
+  it("parses valid file attachments via relative media URL, https URL, or r2Key", () => {
+    const withMediaPath = parseCreateAttachmentBody(
+      {
+        kind: "file",
+        role: "model_3d",
+        title: "Hero Bottle GLB",
+        fileUrl: "/api/content/media?key=potencia-dashboard%2Fcontent%2Flawa%2Fbottle.glb",
+        r2Key: "potencia-dashboard/content/lawa/bottle.glb",
+        fileName: "bottle.glb",
+        contentType: "model/gltf-binary",
+        sizeBytes: 4096,
+      },
+      "ci_123",
+    );
+
+    expect(withMediaPath.role).toBe("model_3d");
+    expect(withMediaPath.sizeBytes).toBe(4096);
+    expect(withMediaPath.fileName).toBe("bottle.glb");
+
+    const r2Only = parseCreateAttachmentBody(
+      {
+        kind: "file",
+        role: "audio",
+        title: "Voiceover Track",
+        r2Key: "potencia-dashboard/content/lawa/vo.wav",
+        sizeBytes: 0,
+      },
+      "ci_123",
+    );
+    expect(r2Only.fileUrl).toBeNull();
+    expect(r2Only.r2Key).toBe("potencia-dashboard/content/lawa/vo.wav");
+    expect(r2Only.sizeBytes).toBe(0);
+  });
+
+  it("rejects invalid attachment payloads with ContentValidationError", () => {
+    expect(() =>
+      parseCreateAttachmentBody({ title: "Missing kind", textContent: "abc" }, "ci_1"),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody(
+        { kind: "text", role: "invalid", title: "Bad role", textContent: "abc" },
+        "ci_1",
+      ),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody(
+        { kind: "text", title: "   ", textContent: "abc" },
+        "ci_1",
+      ),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody(
+        { kind: "text", title: "a".repeat(201), textContent: "abc" },
+        "ci_1",
+      ),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody({ kind: "text", title: "Empty text" }, "ci_1"),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody(
+        { kind: "text", title: "Too long", textContent: "x".repeat(100_001) },
+        "ci_1",
+      ),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody({ kind: "file", title: "Missing target" }, "ci_1"),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody(
+        { kind: "file", title: "Bad URL", fileUrl: "ftp://example.com/a.mp3" },
+        "ci_1",
+      ),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody(
+        { kind: "file", title: "Bad r2Key", r2Key: "../secret.glb" },
+        "ci_1",
+      ),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody(
+        {
+          kind: "file",
+          title: "Negative size",
+          fileUrl: "https://example.com/a.png",
+          sizeBytes: -1,
+        },
+        "ci_1",
+      ),
+    ).toThrow(ContentValidationError);
+
+    expect(() =>
+      parseCreateAttachmentBody(
+        {
+          kind: "file",
+          title: "Float size",
+          fileUrl: "https://example.com/a.png",
+          sizeBytes: 12.5,
+        },
+        "ci_1",
+      ),
+    ).toThrow(ContentValidationError);
+  });
+});
+
+describe("Migration 0013_content_attachments.sql", () => {
+  it("defines content_attachments table and item index", async () => {
+    const raw = await readFile(
+      resolve(process.cwd(), "migrations/0013_content_attachments.sql"),
+      "utf8",
+    );
+    const statements = splitSql(raw);
+    expect(statements.length).toBe(2);
+    expect(statements[0]).toMatch(
+      /CREATE TABLE IF NOT EXISTS content_attachments/i,
+    );
+    expect(statements[1]).toMatch(
+      /CREATE INDEX IF NOT EXISTS idx_content_attachments_item/i,
+    );
   });
 });

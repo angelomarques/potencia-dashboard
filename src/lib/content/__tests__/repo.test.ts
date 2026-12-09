@@ -4,12 +4,16 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { splitSql } from "../../../../scripts/d1-migrate-lib.mjs";
 import {
+  addContentAttachment,
   addInsight,
   addReviewMessage,
   createContentItem,
+  deleteContentAttachment,
   deleteContentItem,
   deleteInsight,
+  getContentAttachmentById,
   getContentItemById,
+  listContentAttachments,
   listContentItems,
   listInsights,
   listPendingFixes,
@@ -66,6 +70,7 @@ function createSqliteTestDb(): SqliteDbInstance {
   const migrations = [
     ...readMigration("migrations/0001_init.sql"),
     ...readMigration("migrations/0012_ai_content_studio.sql"),
+    ...readMigration("migrations/0013_content_attachments.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -309,5 +314,121 @@ describe("AI Content Studio - Repository (SQLite)", () => {
 
     await deleteContentItem(item.id);
     expect(await listInsights({ contentItemId: item.id })).toHaveLength(0);
+  });
+
+  it("creates, filters, counts, deletes, and cascades content attachments", async () => {
+    const itemA = await createContentItem(
+      {
+        projectSlug: "lawa",
+        title: "Courtroom Render",
+        generatorTool: "blender",
+      },
+      "user_angelo",
+    );
+    const itemB = await createContentItem({
+      projectSlug: "lawa",
+      title: "Separate Item",
+    });
+
+    const initialList = await listContentItems({ projectSlug: "lawa" });
+    expect(initialList.find((i) => i.id === itemA.id)?.attachmentCount).toBe(0);
+
+    const promptAtt = await addContentAttachment(
+      {
+        contentItemId: itemA.id,
+        kind: "text",
+        role: "prompt",
+        title: "Camera & Lighting Prompt",
+        notes: "Primary Blender MCP prompt",
+        textContent: "Volumetric dusk light through tall courtroom windows",
+      },
+      "user_angelo",
+    );
+    expect(promptAtt.id).toMatch(/^cat_/);
+    expect(promptAtt.kind).toBe("text");
+    expect(promptAtt.role).toBe("prompt");
+    expect(promptAtt.createdBy).toBe("user_angelo");
+    expect(promptAtt.fileUrl).toBeNull();
+
+    const modelAtt = await addContentAttachment(
+      {
+        contentItemId: itemA.id,
+        kind: "file",
+        role: "model_3d",
+        title: "Gavel Mesh",
+        r2Key: "potencia-dashboard/content/lawa/gavel.glb",
+        fileUrl: "/api/content/media?key=potencia-dashboard%2Fcontent%2Flawa%2Fgavel.glb",
+        fileName: "gavel.glb",
+        contentType: "model/gltf-binary",
+        sizeBytes: 24576,
+      },
+      "user_angelo",
+    );
+    expect(modelAtt.kind).toBe("file");
+    expect(modelAtt.role).toBe("model_3d");
+    expect(modelAtt.sizeBytes).toBe(24576);
+
+    const refAtt = await addContentAttachment({
+      contentItemId: itemA.id,
+      kind: "file",
+      title: "Moodboard Link",
+      fileUrl: "https://example.com/moodboard.png",
+    });
+    expect(refAtt.role).toBe("reference");
+
+    const itemBAtt = await addContentAttachment({
+      contentItemId: itemB.id,
+      kind: "text",
+      role: "script",
+      title: "VO Script",
+      textContent: "Opening narration line",
+    });
+
+    expect((await getContentAttachmentById(promptAtt.id))?.title).toBe(
+      "Camera & Lighting Prompt",
+    );
+    expect(await getContentAttachmentById("cat_missing")).toBeNull();
+
+    const allItemA = await listContentAttachments(itemA.id);
+    expect(allItemA.map((a) => a.id)).toEqual([
+      promptAtt.id,
+      modelAtt.id,
+      refAtt.id,
+    ]);
+
+    const textOnly = await listContentAttachments(itemA.id, { kind: "text" });
+    expect(textOnly.map((a) => a.id)).toEqual([promptAtt.id]);
+
+    const filesOnly = await listContentAttachments(itemA.id, { kind: "file" });
+    expect(filesOnly.map((a) => a.id)).toEqual([modelAtt.id, refAtt.id]);
+
+    const modelsOnly = await listContentAttachments(itemA.id, {
+      role: "model_3d",
+    });
+    expect(modelsOnly.map((a) => a.id)).toEqual([modelAtt.id]);
+
+    const listedAfterAdd = await listContentItems({ projectSlug: "lawa" });
+    expect(listedAfterAdd.find((i) => i.id === itemA.id)?.attachmentCount).toBe(3);
+    expect(listedAfterAdd.find((i) => i.id === itemB.id)?.attachmentCount).toBe(1);
+
+    expect(await deleteContentAttachment(refAtt.id)).toBe(true);
+    expect(await deleteContentAttachment(refAtt.id)).toBe(false);
+    expect(await getContentAttachmentById(refAtt.id)).toBeNull();
+
+    const listedAfterDelete = await listContentItems({ projectSlug: "lawa" });
+    expect(
+      listedAfterDelete.find((i) => i.id === itemA.id)?.attachmentCount,
+    ).toBe(2);
+
+    // Deleting parent content item removes its attachments (via deleteContentItem)
+    expect(await deleteContentItem(itemA.id)).toBe(true);
+    expect(await listContentAttachments(itemA.id)).toHaveLength(0);
+
+    // Raw SQL DELETE on parent content_items triggers SQLite ON DELETE CASCADE
+    instance.db
+      .prepare("DELETE FROM content_items WHERE id = ?")
+      .run(itemB.id);
+    expect(await getContentAttachmentById(itemBAtt.id)).toBeNull();
+    expect(await listContentAttachments(itemB.id)).toHaveLength(0);
   });
 });

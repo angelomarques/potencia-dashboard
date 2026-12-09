@@ -6,6 +6,8 @@ import {
   ContentValidationError,
   MAX_CONTENT_UPLOAD_BYTES,
   parseRequiredString,
+  parseUploadPurpose,
+  resolveAndValidateAttachmentContentType,
   resolveAndValidateMediaContentType,
 } from "@/lib/content/validation";
 import { putR2Object } from "@/lib/r2/client";
@@ -43,6 +45,7 @@ export async function POST(request: NextRequest) {
       "projectSlug",
       64,
     );
+    const purpose = parseUploadPurpose(form.get("purpose"));
     const file = form.get("file");
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "file is required" }, { status: 400 });
@@ -63,7 +66,10 @@ export async function POST(request: NextRequest) {
     }
 
     const filename = file.name || "upload";
-    const contentType = resolveAndValidateMediaContentType(file.type, filename);
+    const contentType =
+      purpose === "attachment"
+        ? resolveAndValidateAttachmentContentType(file.type, filename)
+        : resolveAndValidateMediaContentType(file.type, filename);
 
     const buf = Buffer.from(await file.arrayBuffer());
     if (buf.byteLength <= 0) {
@@ -79,7 +85,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const r2Key = buildContentR2Key(projectSlug, filename);
+    const r2Key = buildContentR2Key(projectSlug, filename, { purpose });
     await putR2Object({
       key: r2Key,
       body: buf,
@@ -92,6 +98,8 @@ export async function POST(request: NextRequest) {
       {
         r2Key,
         mediaUrl,
+        fileUrl: mediaUrl,
+        fileName: filename,
         contentType,
         sizeBytes: buf.byteLength,
       },

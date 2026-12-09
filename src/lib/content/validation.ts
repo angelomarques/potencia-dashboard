@@ -1,5 +1,7 @@
 import { getMonthRange } from "./calendar";
 import {
+  isValidAttachmentKind,
+  isValidAttachmentRole,
   isValidContentStatus,
   isValidGeneratorTool,
   isValidInsightSource,
@@ -8,6 +10,8 @@ import {
   isValidReviewMessageKind,
   isValidSocialPlatform,
   parseTimestampSeconds,
+  type AttachmentRole,
+  type CreateContentAttachmentInput,
   type CreateContentItemInput,
   type CreateInsightInput,
   type SocialPlatform,
@@ -35,6 +39,55 @@ const EXTENSION_MEDIA_MIME: Record<string, string> = {
   ".gif": "image/gif",
   ".avif": "image/avif",
 };
+
+const EXTENSION_ATTACHMENT_MIME: Record<string, string> = {
+  ...EXTENSION_MEDIA_MIME,
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".opus": "audio/opus",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".markdown": "text/markdown",
+  ".csv": "text/csv",
+  ".tsv": "text/tab-separated-values",
+  ".vtt": "text/vtt",
+  ".srt": "text/plain",
+  ".yaml": "text/yaml",
+  ".yml": "text/yaml",
+  ".py": "text/x-python",
+  ".json": "application/json",
+  ".pdf": "application/pdf",
+  ".zip": "application/zip",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".obj": "model/obj",
+  ".fbx": "application/octet-stream",
+  ".blend": "application/octet-stream",
+  ".usdz": "model/vnd.usdz+zip",
+  ".stl": "model/stl",
+};
+
+const ATTACHMENT_ALLOWED_PREFIXES = [
+  "video/",
+  "image/",
+  "audio/",
+  "text/",
+  "model/",
+] as const;
+
+const ATTACHMENT_ALLOWED_EXACT_TYPES = new Set([
+  "application/json",
+  "application/pdf",
+  "application/zip",
+  "application/octet-stream",
+]);
+
+export type ContentUploadPurpose = "media" | "attachment";
 
 export class ContentValidationError extends Error {
   readonly status: 400 | 413;
@@ -313,13 +366,38 @@ export function sanitizeContentFilename(raw: string): string {
   return safe || "upload";
 }
 
+export function parseUploadPurpose(
+  raw: FormDataEntryValue | string | null | undefined,
+): ContentUploadPurpose {
+  if (raw == null) return "media";
+  if (typeof raw !== "string") {
+    throw new ContentValidationError("purpose must be 'media' or 'attachment'");
+  }
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || trimmed === "media") return "media";
+  if (trimmed === "attachment") return "attachment";
+  throw new ContentValidationError(
+    `Invalid upload purpose '${raw}'. Expected 'media' or 'attachment'`,
+  );
+}
+
 export function buildContentR2Key(
   projectSlug: string,
   filename: string,
+  opts?: { purpose?: ContentUploadPurpose },
 ): string {
   const safeProjectSlug = sanitizeContentProjectSlug(projectSlug);
   const safeFilename = sanitizeContentFilename(filename);
-  return `${CONTENT_MEDIA_PREFIX}${safeProjectSlug}/${crypto.randomUUID()}_${safeFilename}`;
+  const folder =
+    opts?.purpose === "attachment"
+      ? `${safeProjectSlug}/attachments`
+      : safeProjectSlug;
+  return `${CONTENT_MEDIA_PREFIX}${folder}/${crypto.randomUUID()}_${safeFilename}`;
+}
+
+function getLowercaseExtension(filename: string): string {
+  const idx = filename.lastIndexOf(".");
+  return idx > 0 ? filename.slice(idx).toLowerCase() : "";
 }
 
 export function resolveAndValidateMediaContentType(
@@ -336,15 +414,44 @@ export function resolveAndValidateMediaContentType(
     return normalized;
   }
 
-  const idx = filename.lastIndexOf(".");
-  const ext = idx > 0 ? filename.slice(idx).toLowerCase() : "";
-  const inferred = EXTENSION_MEDIA_MIME[ext];
+  const inferred = EXTENSION_MEDIA_MIME[getLowercaseExtension(filename)];
   if (inferred) {
     return inferred;
   }
   throw new ContentValidationError(
     "Unsupported or missing media content type. Only video/* and image/* are allowed",
   );
+}
+
+export function resolveAndValidateAttachmentContentType(
+  rawType: string | undefined,
+  filename: string,
+): string {
+  const normalized = (rawType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const inferred = EXTENSION_ATTACHMENT_MIME[getLowercaseExtension(filename)];
+
+  if (!normalized || normalized === "application/octet-stream") {
+    if (inferred) {
+      return inferred;
+    }
+    if (normalized === "application/octet-stream") {
+      return normalized;
+    }
+    throw new ContentValidationError(
+      "Unsupported or missing attachment content type",
+    );
+  }
+
+  const allowed =
+    ATTACHMENT_ALLOWED_PREFIXES.some((prefix) =>
+      normalized.startsWith(prefix),
+    ) || ATTACHMENT_ALLOWED_EXACT_TYPES.has(normalized);
+  if (!allowed) {
+    throw new ContentValidationError(
+      `Unsupported attachment content type "${rawType}". Allowed: video/*, image/*, audio/*, text/*, model/*, application/json, application/pdf, application/zip, application/octet-stream`,
+    );
+  }
+  return normalized;
 }
 
 function parseTargetPlatforms(val: unknown): SocialPlatform[] | undefined {
@@ -653,6 +760,88 @@ export function validateCreateInsightBody(
       "rawPayloadJson",
       20000,
     ),
+  };
+}
+
+export function parseCreateAttachmentBody(
+  body: Record<string, unknown>,
+  contentItemId: string,
+): CreateContentAttachmentInput {
+  const normalizedContentItemId = parseRequiredString(
+    contentItemId,
+    "contentItemId",
+    128,
+  );
+
+  if (!isValidAttachmentKind(body.kind)) {
+    throw new ContentValidationError(
+      `Invalid or missing attachment kind '${String(body.kind)}'`,
+    );
+  }
+  const kind = body.kind;
+
+  let role: AttachmentRole = "reference";
+  if (body.role !== undefined) {
+    if (!isValidAttachmentRole(body.role)) {
+      throw new ContentValidationError(
+        `Invalid attachment role '${String(body.role)}'`,
+      );
+    }
+    role = body.role;
+  }
+
+  const title = parseRequiredString(body.title, "title", 200);
+  const notes = parseOptionalString(body.notes, "notes", 10000) ?? null;
+
+  const fileUrl =
+    validateContentUrl(body.fileUrl, "fileUrl", {
+      allowRelativePath: true,
+    }) ?? null;
+  const r2Key = validateR2KeyInput(body.r2Key, "r2Key") ?? null;
+  const fileName =
+    parseOptionalString(body.fileName, "fileName", 255) ?? null;
+  const contentType =
+    parseOptionalString(body.contentType, "contentType", 255) ?? null;
+
+  let sizeBytes: number | null = null;
+  if (body.sizeBytes !== undefined && body.sizeBytes !== null) {
+    if (
+      typeof body.sizeBytes !== "number" ||
+      !Number.isInteger(body.sizeBytes) ||
+      body.sizeBytes < 0
+    ) {
+      throw new ContentValidationError(
+        "sizeBytes must be a non-negative integer",
+      );
+    }
+    sizeBytes = body.sizeBytes;
+  }
+
+  let textContent: string | null;
+  if (kind === "text") {
+    textContent = parseRequiredString(body.textContent, "textContent", 100_000);
+  } else {
+    textContent =
+      parseOptionalString(body.textContent, "textContent", 100_000) ?? null;
+    if (!fileUrl && !r2Key) {
+      throw new ContentValidationError(
+        "Either fileUrl or r2Key is required for file attachments",
+      );
+    }
+  }
+
+  return {
+    contentItemId: normalizedContentItemId,
+    kind,
+    role,
+    title,
+    notes,
+    textContent,
+    fileUrl,
+    r2Key,
+    fileName,
+    contentType,
+    sizeBytes,
   };
 }
 

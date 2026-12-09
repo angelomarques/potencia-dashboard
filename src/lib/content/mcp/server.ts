@@ -2,12 +2,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { buildScheduleCalendar } from "@/lib/content/calendar";
 import {
+  addContentAttachment,
   addInsight,
   addReviewMessage,
   contentStorageConfigured,
   createContentItem,
+  deleteContentAttachment,
+  getContentAttachmentById,
   getContentItemById,
   listAvailableContentProjects,
+  listContentAttachments,
   listContentItems,
   listInsights,
   listPendingFixes,
@@ -16,6 +20,8 @@ import {
   updateContentItem,
 } from "@/lib/content/repo";
 import {
+  ATTACHMENT_KINDS,
+  ATTACHMENT_ROLES,
   CONTENT_STATUSES,
   formatClipRange,
   GENERATOR_TOOLS,
@@ -24,6 +30,7 @@ import {
   REVIEW_AUTHOR_TYPES,
   REVIEW_MESSAGE_KINDS,
   SOCIAL_PLATFORMS,
+  type ContentAttachment,
   type ContentInsight,
   type ContentItem,
   type ContentItemWithStats,
@@ -32,6 +39,7 @@ import {
 import {
   ContentValidationError,
   parseClipSeconds,
+  parseCreateAttachmentBody,
   parseOptionalString,
   parseTimestampMs,
   validateCalendarQuery,
@@ -39,6 +47,8 @@ import {
   validateR2KeyInput,
 } from "@/lib/content/validation";
 import type { KanbanMcpActor } from "@/lib/kanban/mcp/tokens";
+import { presignR2GetUrl } from "@/lib/r2/client";
+import { r2Configured } from "@/lib/r2/config";
 
 type ToolResult = {
   content: { type: "text"; text: string }[];
@@ -101,6 +111,7 @@ function formatContentItem(item: ContentItem | ContentItemWithStats) {
       ? {
           openFixCount: item.openFixCount,
           messageCount: item.messageCount,
+          attachmentCount: item.attachmentCount,
           latestViews: item.latestViews,
           latestLikes: item.latestLikes,
           latestEngagementRate: item.latestEngagementRate,
@@ -157,6 +168,52 @@ function formatInsight(insight: ContentInsight) {
   };
 }
 
+const ATTACHMENT_PRESIGN_TTL_SECONDS = 900;
+
+async function serializeAttachmentForMcp(attachment: ContentAttachment) {
+  let downloadUrl: string | null = null;
+  let downloadUrlExpiresInSeconds: number | null = null;
+
+  if (attachment.r2Key) {
+    if (r2Configured()) {
+      try {
+        const signed = await presignR2GetUrl({
+          key: attachment.r2Key,
+          expiresInSeconds: ATTACHMENT_PRESIGN_TTL_SECONDS,
+        });
+        downloadUrl = signed.url;
+        downloadUrlExpiresInSeconds =
+          signed.expiresIn ?? ATTACHMENT_PRESIGN_TTL_SECONDS;
+      } catch {
+        downloadUrl = null;
+        downloadUrlExpiresInSeconds = null;
+      }
+    }
+  } else if (attachment.fileUrl && /^https?:\/\//i.test(attachment.fileUrl)) {
+    downloadUrl = attachment.fileUrl;
+  }
+
+  return {
+    id: attachment.id,
+    contentItemId: attachment.contentItemId,
+    kind: attachment.kind,
+    role: attachment.role,
+    title: attachment.title,
+    notes: attachment.notes,
+    textContent: attachment.textContent,
+    fileUrl: attachment.fileUrl,
+    r2Key: attachment.r2Key,
+    fileName: attachment.fileName,
+    contentType: attachment.contentType,
+    sizeBytes: attachment.sizeBytes,
+    downloadUrl,
+    downloadUrlExpiresInSeconds,
+    createdBy: attachment.createdBy,
+    createdAt: new Date(attachment.createdAt).toISOString(),
+    createdAtMs: attachment.createdAt,
+  };
+}
+
 export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
   const server = new McpServer(
     { name: "potencia-content", version: "1.0.0" },
@@ -164,7 +221,8 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
       instructions:
         "Potencia AI Content Studio MCP. Coordinate video/image/3D deliverables (Blender, Three.js, Veo, Runway, Sora, Midjourney, HyperFrames) with human reviewers. " +
         "Call list_content_projects and list_content_items to inspect existing content. " +
-        "Call get_pending_fixes to see clip-timestamped change requests (start/end seconds, clipLabel, parent sourcePrompt, and mediaUrl) so you know exactly which clips to re-render. " +
+        "Call get_pending_fixes to see clip-timestamped change requests (start/end seconds, clipLabel, parent sourcePrompt, mediaUrl, and attachment summaries) so you know exactly which clips to re-render. " +
+        "Use list_content_attachments, add_content_attachment, and delete_content_attachment to read reference files (with short-lived presigned downloadUrl links), inline prompts/scripts, or attach generated assets. " +
         "Use upsert_content_item to submit new assets or updated renders, post_review_message / resolve_review_comment to communicate in the review thread and move items back to in_review, log_content_insight to record metrics, and get_schedule_gaps to find missing calendar days.",
     },
   );
@@ -265,7 +323,7 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
     "get_content_item",
     {
       description:
-        "Retrieve full details for a content item by ID, including its chronological review thread, open clip fix requests, and insight snapshots.",
+        "Retrieve full details for a content item by ID, including its chronological review thread, open clip fix requests, insight snapshots, and attached reference files/snippets.",
       inputSchema: {
         id: z
           .string()
@@ -283,10 +341,14 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
         if (!item) {
           return fail(`Content item '${id}' not found`);
         }
-        const [messages, insights] = await Promise.all([
+        const [messages, insights, rawAttachments] = await Promise.all([
           listReviewMessages(id),
           listInsights({ contentItemId: id }),
+          listContentAttachments(id),
         ]);
+        const attachments = await Promise.all(
+          rawAttachments.map(serializeAttachmentForMcp),
+        );
         const openFixes = messages.filter(
           (m) => m.kind === "change_request" && m.status === "open",
         );
@@ -296,6 +358,8 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
           messages: messages.map(formatReviewMessage),
           openFixes: openFixes.map(formatReviewMessage),
           insights: insights.map(formatInsight),
+          attachments,
+          attachmentCount: attachments.length,
         });
       } catch (err) {
         return formatError(err);
@@ -307,7 +371,7 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
     "get_pending_fixes",
     {
       description:
-        "Get all open clip-anchored change requests across content items (or scoped to a project/item), with formatted clipRange, clipStartSec/clipEndSec, clipLabel, and parent item details (title, projectSlug, mediaUrl, generatorTool, sourcePrompt).",
+        "Get all open clip-anchored change requests across content items (or scoped to a project/item), with formatted clipRange, clipStartSec/clipEndSec, clipLabel, parent item details (title, projectSlug, mediaUrl, generatorTool, sourcePrompt), and attachment summaries.",
       inputSchema: {
         projectSlug: z
           .string()
@@ -333,15 +397,31 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
           new Set(fixes.map((f) => f.contentItemId)),
         );
         const parentEntries = await Promise.all(
-          uniqueItemIds.map(async (id) => [id, await getContentItemById(id)] as const),
+          uniqueItemIds.map(async (id) => {
+            const [item, rawAttachments] = await Promise.all([
+              getContentItemById(id),
+              listContentAttachments(id),
+            ]);
+            const serialized = await Promise.all(
+              rawAttachments.map(serializeAttachmentForMcp),
+            );
+            return [id, item, serialized] as const;
+          }),
         );
         const parentById = new Map<string, ContentItem>();
-        for (const [id, item] of parentEntries) {
+        const attachmentsByItemId = new Map<
+          string,
+          Awaited<ReturnType<typeof serializeAttachmentForMcp>>[]
+        >();
+        for (const [id, item, serialized] of parentEntries) {
           if (item) parentById.set(id, item);
+          attachmentsByItemId.set(id, serialized);
         }
 
         const formattedFixes = fixes.map((fix) => {
           const parent = parentById.get(fix.contentItemId);
+          const itemAttachments =
+            attachmentsByItemId.get(fix.contentItemId) ?? [];
           return {
             id: fix.id,
             messageId: fix.id,
@@ -365,6 +445,18 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
             generatorTool: parent?.generatorTool ?? fix.generatorTool,
             itemStatus: parent?.status ?? fix.itemStatus,
             sourcePrompt: parent?.sourcePrompt ?? null,
+            attachmentCount: itemAttachments.length,
+            attachments: itemAttachments.map((att) => ({
+              id: att.id,
+              kind: att.kind,
+              role: att.role,
+              title: att.title,
+              notes: att.notes,
+              fileName: att.fileName,
+              contentType: att.contentType,
+              fileUrl: att.fileUrl,
+              downloadUrl: att.downloadUrl,
+            })),
             item: parent
               ? formatContentItem(parent)
               : {
@@ -954,6 +1046,197 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
           missingDates,
           partialDates,
           readyUnscheduledItems,
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "list_content_attachments",
+    {
+      description:
+        "List attachments (reference files, 3D models, audio, prompts, scripts, notes) for a content item, returning inline textContent and short-lived presigned downloadUrl links for R2 files.",
+      inputSchema: {
+        contentItemId: z
+          .string()
+          .min(1)
+          .max(128)
+          .describe("Target content item ID."),
+        kind: z
+          .enum(ATTACHMENT_KINDS)
+          .optional()
+          .describe("Optional filter by attachment kind ('file' or 'text')."),
+        role: z
+          .enum(ATTACHMENT_ROLES)
+          .optional()
+          .describe("Optional filter by attachment role."),
+      },
+    },
+    async ({ contentItemId, kind, role }) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const item = await getContentItemById(contentItemId);
+        if (!item) {
+          return fail(`Content item '${contentItemId}' not found`);
+        }
+
+        const rawAttachments = await listContentAttachments(contentItemId, {
+          kind,
+          role,
+        });
+        const attachments = await Promise.all(
+          rawAttachments.map(serializeAttachmentForMcp),
+        );
+
+        return ok({
+          contentItemId,
+          count: attachments.length,
+          attachments,
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "add_content_attachment",
+    {
+      description:
+        "Attach a reference file (via r2Key and/or fileUrl) or an inline text snippet (prompt, script, notes) to a content item.",
+      inputSchema: {
+        contentItemId: z
+          .string()
+          .min(1)
+          .max(128)
+          .describe("Target content item ID."),
+        kind: z
+          .enum(ATTACHMENT_KINDS)
+          .describe("Attachment kind: 'file' or 'text'."),
+        title: z
+          .string()
+          .min(1)
+          .max(200)
+          .describe("Display title for the attachment."),
+        role: z
+          .enum(ATTACHMENT_ROLES)
+          .optional()
+          .describe("Attachment role (defaults to 'reference')."),
+        notes: z
+          .string()
+          .max(10000)
+          .nullable()
+          .optional()
+          .describe("Optional usage notes or guidance for AI tools/reviewers."),
+        textContent: z
+          .string()
+          .max(100_000)
+          .nullable()
+          .optional()
+          .describe("Inline text content (required when kind is 'text')."),
+        fileUrl: z
+          .string()
+          .max(2048)
+          .nullable()
+          .optional()
+          .describe(
+            "HTTP(S) URL or '/api/content/media?key=...' path (for file attachments).",
+          ),
+        r2Key: z
+          .string()
+          .max(512)
+          .nullable()
+          .optional()
+          .describe("R2 object key (for file attachments stored in R2)."),
+        fileName: z
+          .string()
+          .max(255)
+          .nullable()
+          .optional()
+          .describe("Original file name."),
+        contentType: z
+          .string()
+          .max(255)
+          .nullable()
+          .optional()
+          .describe("MIME content type."),
+        sizeBytes: z
+          .number()
+          .int()
+          .nonnegative()
+          .nullable()
+          .optional()
+          .describe("File size in bytes."),
+      },
+    },
+    async (args) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const item = await getContentItemById(args.contentItemId);
+        if (!item) {
+          return fail(`Content item '${args.contentItemId}' not found`);
+        }
+
+        const parsed = parseCreateAttachmentBody(
+          args as Record<string, unknown>,
+          args.contentItemId,
+        );
+        const created = await addContentAttachment(parsed, actor.userId);
+        const attachment = await serializeAttachmentForMcp(created);
+
+        return ok({ attachment });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "delete_content_attachment",
+    {
+      description:
+        "Delete an attachment belonging to a content item (verifies content item ownership).",
+      inputSchema: {
+        contentItemId: z
+          .string()
+          .min(1)
+          .max(128)
+          .describe("Parent content item ID."),
+        attachmentId: z
+          .string()
+          .min(1)
+          .max(128)
+          .describe("Attachment ID to delete (e.g. 'cat_...')."),
+      },
+    },
+    async ({ contentItemId, attachmentId }) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const existing = await getContentAttachmentById(attachmentId);
+        if (!existing || existing.contentItemId !== contentItemId) {
+          return fail(
+            `Attachment '${attachmentId}' not found for content item '${contentItemId}'`,
+          );
+        }
+
+        const deleted = await deleteContentAttachment(attachmentId);
+        if (!deleted) {
+          return fail(
+            `Attachment '${attachmentId}' not found for content item '${contentItemId}'`,
+          );
+        }
+
+        return ok({
+          deleted: true,
+          attachmentId,
         });
       } catch (err) {
         return formatError(err);

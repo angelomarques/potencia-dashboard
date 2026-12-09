@@ -65,6 +65,7 @@ function createSqliteTestDb(): SqliteDbInstance {
     ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
     ...readMigration("migrations/0007_video_editor.sql"),
     ...readMigration("migrations/0012_ai_content_studio.sql"),
+    ...readMigration("migrations/0013_content_attachments.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -159,13 +160,16 @@ describe("AI Content Studio MCP server (node:sqlite + InMemoryTransport)", () =>
     testDb.db.close();
   });
 
-  it("tools/list registers all 9 content studio tools", async () => {
+  it("tools/list registers all 12 content studio tools", async () => {
     const { tools } = await client.listTools();
     const toolNames = tools.map((t) => t.name).sort();
     expect(toolNames).toEqual([
+      "add_content_attachment",
+      "delete_content_attachment",
       "get_content_item",
       "get_pending_fixes",
       "get_schedule_gaps",
+      "list_content_attachments",
       "list_content_items",
       "list_content_projects",
       "log_content_insight",
@@ -417,6 +421,237 @@ describe("AI Content Studio MCP server (node:sqlite + InMemoryTransport)", () =>
     expect(gaps.json.readyUnscheduledItems[0].title).toBe(
       "Ready Asset Waiting for Slot",
     );
+  });
+
+  it("supports add_content_attachment, list_content_attachments, get_content_item, get_pending_fixes, and delete_content_attachment", async () => {
+    const itemARes = await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "Courtroom Scene v1",
+      generatorTool: "blender",
+    });
+    const itemBRes = await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "Other Scene",
+      generatorTool: "threejs",
+    });
+    const itemAId = itemARes.json.item.id;
+    const itemBId = itemBRes.json.item.id;
+
+    // Validation and missing-item guards
+    const missingItem = await call("add_content_attachment", {
+      contentItemId: "ci_missing",
+      kind: "text",
+      title: "Prompt",
+      textContent: "Hello",
+    });
+    expect(missingItem.isError).toBe(true);
+
+    const missingTextBody = await call("add_content_attachment", {
+      contentItemId: itemAId,
+      kind: "text",
+      title: "Missing body",
+    });
+    expect(missingTextBody.isError).toBe(true);
+
+    const missingFileTarget = await call("add_content_attachment", {
+      contentItemId: itemAId,
+      kind: "file",
+      title: "Missing URL/R2",
+    });
+    expect(missingFileTarget.isError).toBe(true);
+
+    // 1. Add inline text attachment
+    const textAdded = await call("add_content_attachment", {
+      contentItemId: itemAId,
+      kind: "text",
+      role: "prompt",
+      title: "Blender Camera & Lighting Prompt",
+      notes: "Use 35mm lens",
+      textContent: "Warm key light across mahogany bench",
+    });
+    expect(textAdded.isError).toBe(false);
+    expect(textAdded.json.attachment.id).toMatch(/^cat_/);
+    expect(textAdded.json.attachment.kind).toBe("text");
+    expect(textAdded.json.attachment.role).toBe("prompt");
+    expect(textAdded.json.attachment.textContent).toBe(
+      "Warm key light across mahogany bench",
+    );
+    expect(textAdded.json.attachment.downloadUrl).toBeNull();
+    expect(textAdded.json.attachment.createdBy).toBe("user_angelo");
+
+    // 2. Add R2-backed file attachment (gracefully returns downloadUrl: null when R2 env is unconfigured)
+    const r2Added = await call("add_content_attachment", {
+      contentItemId: itemAId,
+      kind: "file",
+      role: "model_3d",
+      title: "Gavel Mesh",
+      notes: "Subsurf level 2",
+      r2Key: "potencia-dashboard/content/lawa/attachments/gavel.glb",
+      fileUrl:
+        "/api/content/media?key=potencia-dashboard%2Fcontent%2Flawa%2Fattachments%2Fgavel.glb",
+      fileName: "gavel.glb",
+      contentType: "model/gltf-binary",
+      sizeBytes: 4096,
+    });
+    expect(r2Added.isError).toBe(false);
+    expect(r2Added.json.attachment.kind).toBe("file");
+    expect(r2Added.json.attachment.role).toBe("model_3d");
+    expect(r2Added.json.attachment.downloadUrl).toBeNull();
+    expect(r2Added.json.attachment.downloadUrlExpiresInSeconds).toBeNull();
+
+    // 3. Add external HTTP(S) file attachment (uses fileUrl directly as downloadUrl)
+    const extAdded = await call("add_content_attachment", {
+      contentItemId: itemAId,
+      kind: "file",
+      role: "reference",
+      title: "Moodboard Frame",
+      fileUrl: "https://cdn.example.com/moodboard.png",
+    });
+    expect(extAdded.isError).toBe(false);
+    expect(extAdded.json.attachment.downloadUrl).toBe(
+      "https://cdn.example.com/moodboard.png",
+    );
+
+    // Unfiltered & filtered list_content_attachments
+    const listAll = await call("list_content_attachments", {
+      contentItemId: itemAId,
+    });
+    expect(listAll.isError).toBe(false);
+    expect(listAll.json.contentItemId).toBe(itemAId);
+    expect(listAll.json.count).toBe(3);
+    expect(listAll.json.attachments).toHaveLength(3);
+
+    const listText = await call("list_content_attachments", {
+      contentItemId: itemAId,
+      kind: "text",
+    });
+    expect(listText.json.count).toBe(1);
+    expect(listText.json.attachments[0].id).toBe(textAdded.json.attachment.id);
+    expect(listText.json.attachments[0].textContent).toBe(
+      "Warm key light across mahogany bench",
+    );
+
+    const listModel = await call("list_content_attachments", {
+      contentItemId: itemAId,
+      kind: "file",
+      role: "model_3d",
+    });
+    expect(listModel.json.count).toBe(1);
+    expect(listModel.json.attachments[0].id).toBe(r2Added.json.attachment.id);
+
+    // get_content_item surfaces attachments + attachmentCount
+    const detail = await call("get_content_item", { id: itemAId });
+    expect(detail.isError).toBe(false);
+    expect(detail.json.attachmentCount).toBe(3);
+    expect(detail.json.attachments).toHaveLength(3);
+
+    // get_pending_fixes surfaces attachmentCount and attachment summaries
+    await call("post_review_message", {
+      contentItemId: itemAId,
+      authorType: "human",
+      authorName: "Angelo",
+      kind: "change_request",
+      body: "Use attached gavel mesh at 0:03",
+      clipStartSec: 3,
+      clipEndSec: 5,
+    });
+    const pending = await call("get_pending_fixes", { contentItemId: itemAId });
+    expect(pending.isError).toBe(false);
+    expect(pending.json.totalPending).toBe(1);
+    expect(pending.json.fixes[0].attachmentCount).toBe(3);
+    expect(pending.json.fixes[0].attachments).toHaveLength(3);
+    expect(pending.json.fixes[0].attachments[0]).toMatchObject({
+      id: textAdded.json.attachment.id,
+      kind: "text",
+      role: "prompt",
+      title: "Blender Camera & Lighting Prompt",
+      notes: "Use 35mm lens",
+    });
+
+    // delete_content_attachment enforces cross-item ownership
+    const wrongDelete = await call("delete_content_attachment", {
+      contentItemId: itemBId,
+      attachmentId: r2Added.json.attachment.id,
+    });
+    expect(wrongDelete.isError).toBe(true);
+
+    const afterWrongDelete = await call("list_content_attachments", {
+      contentItemId: itemAId,
+    });
+    expect(afterWrongDelete.json.count).toBe(3);
+
+    // Owning delete removes attachment
+    const okDelete = await call("delete_content_attachment", {
+      contentItemId: itemAId,
+      attachmentId: r2Added.json.attachment.id,
+    });
+    expect(okDelete.isError).toBe(false);
+    expect(okDelete.json).toEqual({
+      deleted: true,
+      attachmentId: r2Added.json.attachment.id,
+    });
+
+    const afterDelete = await call("list_content_attachments", {
+      contentItemId: itemAId,
+    });
+    expect(afterDelete.json.count).toBe(2);
+  });
+
+  it("generates short-lived presigned downloadUrl for R2 attachments when R2 is configured", async () => {
+    const prev = {
+      CLOUDFLARE_R2_ACCESS_KEY_ID: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
+      CLOUDFLARE_R2_SECRET_ACCESS_KEY:
+        process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
+      CLOUDFLARE_R2_BUCKET: process.env.CLOUDFLARE_R2_BUCKET,
+      CLOUDFLARE_R2_ENDPOINT: process.env.CLOUDFLARE_R2_ENDPOINT,
+    };
+
+    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID = "test-access-key";
+    process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY = "test-secret-key";
+    process.env.CLOUDFLARE_R2_BUCKET = "potencia-test";
+    process.env.CLOUDFLARE_R2_ENDPOINT =
+      "https://test-account.r2.cloudflarestorage.com";
+
+    try {
+      const created = await call("upsert_content_item", {
+        projectSlug: "lawa",
+        title: "Presign Test",
+      });
+      const itemId = created.json.item.id;
+
+      const added = await call("add_content_attachment", {
+        contentItemId: itemId,
+        kind: "file",
+        role: "audio",
+        title: "Voiceover WAV",
+        r2Key: "potencia-dashboard/content/lawa/attachments/vo.wav",
+        fileUrl:
+          "/api/content/media?key=potencia-dashboard%2Fcontent%2Flawa%2Fattachments%2Fvo.wav",
+      });
+
+      expect(added.isError).toBe(false);
+      expect(added.json.attachment.downloadUrl).toMatch(
+        /^https:\/\/.*r2\.cloudflarestorage\.com\/.*potencia-dashboard\/content\/lawa\/attachments\/vo\.wav/,
+      );
+      expect(added.json.attachment.downloadUrl).toContain("X-Amz-Signature=");
+      expect(added.json.attachment.downloadUrlExpiresInSeconds).toBe(900);
+
+      const listed = await call("list_content_attachments", {
+        contentItemId: itemId,
+      });
+      expect(listed.json.attachments[0].downloadUrl).toContain(
+        "X-Amz-Signature=",
+      );
+      expect(listed.json.attachments[0].downloadUrlExpiresInSeconds).toBe(900);
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) {
+          delete process.env[k];
+        } else {
+          process.env[k] = v;
+        }
+      }
+    }
   });
 
   it("handles unconfigured database storage cleanly", async () => {
