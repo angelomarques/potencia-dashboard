@@ -1,0 +1,542 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { buildScheduleCalendar, getMonthRange } from "@/lib/content/calendar";
+import {
+  CONTENT_STATUS_META,
+  GENERATOR_TOOL_META,
+  SOCIAL_PLATFORM_META,
+  type ContentItemWithStats,
+} from "@/lib/content/types";
+import type { ContentProjectOption } from "@/lib/content/repo";
+import {
+  AlertTriangle,
+  CalendarCheck2,
+  CalendarPlus,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Plus,
+  Sparkles,
+} from "lucide-react";
+
+const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function toDateMiddayUtcMs(isoDate: string): number {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return Date.UTC(y, m - 1, d, 12, 0, 0);
+}
+
+function getMondayLeadPadding(isoDate: string): number {
+  const utcDay = new Date(`${isoDate}T12:00:00Z`).getUTCDay();
+  return (utcDay + 6) % 7;
+}
+
+function formatMonthTitle(year: number, month: number): string {
+  return new Date(Date.UTC(year, month - 1, 15)).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+interface ContentCalendarViewProps {
+  items: ContentItemWithStats[];
+  projects: ContentProjectOption[];
+  storageConfigured: boolean;
+  dailyTarget: number;
+  nowMs: number;
+  onDailyTargetChange: (nextTarget: number) => void;
+  onSelectItem: (itemId: string) => void;
+  onScheduleItem: (itemId: string, scheduledForMs: number) => Promise<void>;
+  onCreateForDate: (scheduledForMs: number) => void;
+}
+
+export function ContentCalendarView({
+  items,
+  projects,
+  storageConfigured,
+  dailyTarget,
+  nowMs,
+  onDailyTargetChange,
+  onSelectItem,
+  onScheduleItem,
+  onCreateForDate,
+}: ContentCalendarViewProps) {
+  const initialDate = useMemo(() => new Date(nowMs), [nowMs]);
+  const [viewYear, setViewYear] = useState(() => initialDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(() => initialDate.getMonth() + 1);
+  const [schedulingId, setSchedulingId] = useState<string | null>(null);
+
+  const todayIso = useMemo(() => {
+    const d = new Date(nowMs);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }, [nowMs]);
+
+  const projectNameBySlug = useMemo(
+    () => new Map(projects.map((p) => [p.slug, p.name])),
+    [projects],
+  );
+
+  const { startDate, endDate } = useMemo(
+    () => getMonthRange(viewYear, viewMonth),
+    [viewYear, viewMonth],
+  );
+
+  const calendar = useMemo(
+    () =>
+      buildScheduleCalendar({
+        items,
+        startDate,
+        endDate,
+        dailyTarget,
+      }),
+    [items, startDate, endDate, dailyTarget],
+  );
+
+  const leadingBlanks = useMemo(
+    () => getMondayLeadPadding(startDate),
+    [startDate],
+  );
+
+  const readyUnscheduledItems = useMemo(
+    () =>
+      items.filter(
+        (item) => item.status === "ready" && item.scheduledFor == null,
+      ),
+    [items],
+  );
+
+  const nextMissingDate = useMemo(() => {
+    const upcomingGap = calendar.days.find(
+      (day) =>
+        day.date >= todayIso &&
+        (day.state === "missing" || day.state === "partial"),
+    );
+    if (upcomingGap) return upcomingGap.date;
+
+    const anyGap = calendar.days.find(
+      (day) => day.state === "missing" || day.state === "partial",
+    );
+    if (anyGap) return anyGap.date;
+
+    return todayIso;
+  }, [calendar.days, todayIso]);
+
+  const goPrevMonth = () => {
+    if (viewMonth === 1) {
+      setViewYear((y) => y - 1);
+      setViewMonth(12);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+  };
+
+  const goNextMonth = () => {
+    if (viewMonth === 12) {
+      setViewYear((y) => y + 1);
+      setViewMonth(1);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  };
+
+  const goToday = () => {
+    const d = new Date(nowMs);
+    setViewYear(d.getFullYear());
+    setViewMonth(d.getMonth() + 1);
+  };
+
+  const handleAssignItemToDate = async (itemId: string, isoDate: string) => {
+    setSchedulingId(itemId);
+    try {
+      await onScheduleItem(itemId, toDateMiddayUtcMs(isoDate));
+    } finally {
+      setSchedulingId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4" data-testid="content-calendar-view">
+      {/* Top Controls & Summary Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-card p-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs"
+              onClick={goPrevMonth}
+              data-testid="calendar-prev-month"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Prev
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs"
+              onClick={goToday}
+              data-testid="calendar-today"
+            >
+              Today
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 px-2.5 text-xs"
+              onClick={goNextMonth}
+              data-testid="calendar-next-month"
+            >
+              Next
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+
+          <h2
+            className="text-base font-semibold tracking-tight px-2"
+            data-testid="calendar-month-title"
+          >
+            {formatMonthTitle(viewYear, viewMonth)}
+          </h2>
+        </div>
+
+        {/* Summary Counters + Daily Target */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Badge
+            variant="outline"
+            className="h-7 gap-1.5 px-2.5 text-xs border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+          >
+            <CalendarCheck2 className="h-3.5 w-3.5" />
+            Covered: {calendar.coveredDays}
+          </Badge>
+          <Badge
+            variant="outline"
+            className="h-7 gap-1.5 px-2.5 text-xs border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+          >
+            <Clock className="h-3.5 w-3.5" />
+            Partial: {calendar.partialDays}
+          </Badge>
+          <Badge
+            variant="outline"
+            className={`h-7 gap-1.5 px-2.5 text-xs ${
+              calendar.missingDays > 0
+                ? "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold"
+                : "border-border text-muted-foreground"
+            }`}
+            data-testid="calendar-missing-days-badge"
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Missing days: {calendar.missingDays}
+          </Badge>
+
+          <div className="flex items-center gap-1.5 pl-1">
+            <span className="text-xs text-muted-foreground">Daily target:</span>
+            <Select
+              value={String(dailyTarget)}
+              onValueChange={(val) => onDailyTargetChange(Number(val) || 1)}
+            >
+              <SelectTrigger
+                className="h-8 w-[90px] text-xs"
+                data-testid="calendar-daily-target"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="1">1 / day</SelectItem>
+                <SelectItem value="2">2 / day</SelectItem>
+                <SelectItem value="3">3 / day</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Layout: 7-col Calendar Grid + Ready Queue Side Panel */}
+      <div className="grid grid-cols-1 xl:grid-cols-4 gap-4 items-start">
+        {/* 7-column Mon-Sun Calendar Grid */}
+        <div className="xl:col-span-3 rounded-xl border border-border/70 bg-card overflow-hidden">
+          <div className="grid grid-cols-7 border-b border-border/60 bg-muted/40">
+            {WEEKDAY_LABELS.map((dayLabel) => (
+              <div
+                key={dayLabel}
+                className="py-2 px-2.5 text-center text-xs font-semibold text-muted-foreground"
+              >
+                {dayLabel}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 auto-rows-[minmax(124px,auto)]">
+            {Array.from({ length: leadingBlanks }).map((_, idx) => (
+              <div
+                key={`blank-${idx}`}
+                className="border-b border-r border-border/40 bg-muted/15 p-2"
+              />
+            ))}
+
+            {calendar.days.map((day) => {
+              const dayNumber = Number(day.date.slice(8, 10));
+              const isToday = day.date === todayIso;
+              const isMissing = day.state === "missing";
+              const isPartial = day.state === "partial";
+              const isCovered = day.state === "covered";
+
+              const cellClass = isMissing
+                ? "border-b border-r border-dashed border-rose-500/35 bg-rose-500/[0.03]"
+                : isPartial
+                  ? "border-b border-r border-amber-500/35 bg-amber-500/[0.03]"
+                  : "border-b border-r border-border/50 bg-card";
+
+              return (
+                <div
+                  key={day.date}
+                  className={`p-2 flex flex-col gap-1.5 min-w-0 ${cellClass} ${
+                    isToday ? "ring-1 ring-inset ring-primary/50" : ""
+                  }`}
+                  data-testid={`calendar-day-${day.date}`}
+                >
+                  {/* Day Header */}
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1">
+                      <span
+                        className={`text-xs font-semibold tabular-nums ${
+                          isToday
+                            ? "rounded-full bg-primary px-1.5 py-0.5 text-primary-foreground"
+                            : "text-foreground"
+                        }`}
+                      >
+                        {dayNumber}
+                      </span>
+                    </div>
+
+                    {isCovered ? (
+                      <Badge
+                        variant="outline"
+                        className="h-4 px-1 text-[9px] border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      >
+                        Covered
+                      </Badge>
+                    ) : isPartial ? (
+                      <Badge
+                        variant="outline"
+                        className="h-4 px-1 text-[9px] border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                      >
+                        Needs {day.missingCount}
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="outline"
+                        className="h-4 px-1 text-[9px] border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                      >
+                        Needs {day.missingCount}{" "}
+                        {day.missingCount === 1 ? "post" : "posts"}
+                      </Badge>
+                    )}
+                  </div>
+
+                  {/* Scheduled / Posted Items */}
+                  <div className="space-y-1 flex-1 min-w-0">
+                    {day.scheduledItems.map((item) => {
+                      const statusMeta = CONTENT_STATUS_META[item.status];
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => onSelectItem(item.id)}
+                          className="w-full text-left rounded border border-border/70 bg-background/90 hover:border-primary/50 px-1.5 py-1 text-[11px] transition-colors flex items-center gap-1.5 min-w-0 cursor-pointer"
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: statusMeta.dotColor }}
+                          />
+                          <span className="truncate font-medium text-foreground">
+                            {item.title}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick Schedule Action */}
+                  {storageConfigured && (
+                    <div className="pt-0.5">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            type="button"
+                            variant={isMissing || isPartial ? "outline" : "ghost"}
+                            size="sm"
+                            className={`h-6 w-full px-1.5 text-[10px] gap-1 ${
+                              isMissing || isPartial
+                                ? "border-dashed border-border hover:border-primary/50"
+                                : "text-muted-foreground opacity-80 hover:opacity-100"
+                            }`}
+                            data-testid={`calendar-schedule-btn-${day.date}`}
+                          >
+                            <Plus className="h-3 w-3" />
+                            Schedule
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="start" className="w-64">
+                          {readyUnscheduledItems.length > 0 && (
+                            <>
+                              <DropdownMenuLabel className="text-[11px]">
+                                Assign Ready Content ({readyUnscheduledItems.length})
+                              </DropdownMenuLabel>
+                              {readyUnscheduledItems.slice(0, 6).map((ready) => (
+                                <DropdownMenuItem
+                                  key={ready.id}
+                                  disabled={schedulingId === ready.id}
+                                  onClick={() =>
+                                    handleAssignItemToDate(ready.id, day.date)
+                                  }
+                                  className="cursor-pointer text-xs flex items-center justify-between gap-2"
+                                >
+                                  <span className="truncate font-medium">
+                                    {ready.title}
+                                  </span>
+                                  <span className="text-[10px] text-muted-foreground uppercase shrink-0">
+                                    {ready.projectSlug}
+                                  </span>
+                                </DropdownMenuItem>
+                              ))}
+                              <DropdownMenuSeparator />
+                            </>
+                          )}
+                          <DropdownMenuItem
+                            onClick={() =>
+                              onCreateForDate(toDateMiddayUtcMs(day.date))
+                            }
+                            className="cursor-pointer text-xs gap-1.5"
+                          >
+                            <CalendarPlus className="h-3.5 w-3.5 text-primary" />
+                            New Content for {day.date}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Ready-but-Unscheduled Side Panel */}
+        <Card
+          className="border-border/70"
+          data-testid="calendar-ready-unscheduled-panel"
+        >
+          <CardContent className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">Ready Queue</h3>
+                <p className="text-[11px] text-muted-foreground">
+                  Approved assets waiting for a calendar slot
+                </p>
+              </div>
+              <Badge variant="secondary" className="text-xs">
+                {readyUnscheduledItems.length}
+              </Badge>
+            </div>
+
+            {readyUnscheduledItems.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border/80 px-3 py-6 text-center text-xs text-muted-foreground">
+                All ready items have schedule dates assigned.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-0.5">
+                {readyUnscheduledItems.map((item) => {
+                  const projectLabel =
+                    projectNameBySlug.get(item.projectSlug) ?? item.projectSlug;
+                  const toolLabel =
+                    GENERATOR_TOOL_META[item.generatorTool]?.label ??
+                    item.generatorTool;
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-lg border border-border/70 bg-muted/20 p-2.5 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onSelectItem(item.id)}
+                          className="text-left text-xs font-semibold text-foreground hover:text-primary transition-colors line-clamp-2 cursor-pointer"
+                        >
+                          {item.title}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] h-4 px-1.5 font-mono uppercase"
+                        >
+                          {projectLabel}
+                        </Badge>
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] h-4 px-1.5 gap-1"
+                        >
+                          <Sparkles className="h-2.5 w-2.5 text-violet-500" />
+                          {toolLabel}
+                        </Badge>
+                        {item.targetPlatforms.slice(0, 2).map((p) => (
+                          <Badge
+                            key={p}
+                            variant="outline"
+                            className={`text-[10px] h-4 px-1 ${SOCIAL_PLATFORM_META[p].badgeClass}`}
+                          >
+                            {SOCIAL_PLATFORM_META[p].label}
+                          </Badge>
+                        ))}
+                      </div>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={!storageConfigured || schedulingId === item.id}
+                        className="h-7 w-full text-[11px] gap-1.5"
+                        onClick={() =>
+                          handleAssignItemToDate(item.id, nextMissingDate)
+                        }
+                        data-testid={`schedule-next-missing-${item.id}`}
+                      >
+                        <CalendarPlus className="h-3 w-3 text-violet-500" />
+                        Schedule for {nextMissingDate}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
