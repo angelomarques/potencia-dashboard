@@ -61,6 +61,8 @@ export const config = {
     "/youtube/:path*",
     "/daisy/:path*",
     "/leads/:path*",
+    "/content",
+    "/content/:path*",
     "/financas",
     "/financas/:path*",
     "/api/:path*",

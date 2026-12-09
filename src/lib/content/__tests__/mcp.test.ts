@@ -1,0 +1,512 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { splitSql } from "../../../../scripts/d1-migrate-lib.mjs";
+import { DELETE, GET, POST } from "@/app/api/content/mcp/route";
+import {
+  authenticateKanbanMcpRequest,
+  createUserMcpToken,
+} from "@/lib/kanban/mcp/tokens";
+import { createContentMcpServer } from "../mcp/server";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+
+type SqliteDbInstance = {
+  db: InstanceType<typeof DatabaseSync>;
+  query: <T = Record<string, unknown>>(
+    sql: string,
+    params?: unknown[],
+  ) => Promise<{ results: T[]; meta?: Record<string, unknown> }>;
+  batch: (statements: { sql: string; params?: unknown[] }[]) => Promise<void>;
+};
+
+const { getTestDb, setTestDb } = vi.hoisted(() => {
+  let dbInstance: SqliteDbInstance | null = null;
+  return {
+    getTestDb: () => dbInstance,
+    setTestDb: (inst: SqliteDbInstance | null) => {
+      dbInstance = inst;
+    },
+  };
+});
+
+vi.mock("@/lib/db/d1-http", () => ({
+  d1Query: async <T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = [],
+  ) => {
+    const inst = getTestDb();
+    if (!inst) throw new Error("Test DB not initialized");
+    return inst.query<T>(sql, params);
+  },
+  d1Batch: async (statements: { sql: string; params?: unknown[] }[]) => {
+    const inst = getTestDb();
+    if (!inst) throw new Error("Test DB not initialized");
+    return inst.batch(statements);
+  },
+}));
+
+function readMigration(rel: string): string[] {
+  const full = path.resolve(process.cwd(), rel);
+  return splitSql(readFileSync(full, "utf8"));
+}
+
+function createSqliteTestDb(): SqliteDbInstance {
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
+
+  const migrations = [
+    ...readMigration("migrations/0001_init.sql"),
+    ...readMigration("migrations/0002_add_todo_column.sql"),
+    ...readMigration("migrations/0002_youtube.sql"),
+    ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
+    ...readMigration("migrations/0007_video_editor.sql"),
+    ...readMigration("migrations/0012_ai_content_studio.sql"),
+  ];
+  for (const stmt of migrations) {
+    db.exec(stmt);
+  }
+
+  db.prepare(
+    `INSERT INTO user (id, name, email, email_verified, image, created_at, updated_at)
+     VALUES (?, ?, ?, 1, NULL, ?, ?)`,
+  ).run("user_angelo", "Angelo", "angelo@potencia.test", 1000, 1000);
+
+  const query = async <T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = [],
+  ): Promise<{ results: T[]; meta?: Record<string, unknown> }> => {
+    const st = db.prepare(sql);
+    if (st.columns().length > 0) {
+      return { results: st.all(...params) as T[] };
+    }
+    const r = st.run(...params);
+    return { results: [], meta: { changes: Number(r.changes) } };
+  };
+
+  const batch = async (
+    statements: { sql: string; params?: unknown[] }[],
+  ): Promise<void> => {
+    db.exec("BEGIN");
+    try {
+      for (const s of statements) {
+        const st = db.prepare(s.sql);
+        const params = s.params ?? [];
+        if (st.columns().length > 0) {
+          st.all(...params);
+        } else {
+          st.run(...params);
+        }
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  };
+
+  return { db, query, batch };
+}
+
+describe("AI Content Studio MCP server (node:sqlite + InMemoryTransport)", () => {
+  let testDb: SqliteDbInstance;
+  let client: Client;
+
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const res = await client.callTool({ name, arguments: args });
+    const content =
+      "content" in res && Array.isArray(res.content) ? res.content : [];
+    const first = content[0] as { type?: string; text?: string } | undefined;
+    const textContent = typeof first?.text === "string" ? first.text : "";
+    const isError = "isError" in res ? Boolean(res.isError) : false;
+    return {
+      isError,
+      text: textContent,
+      json: isError || !textContent ? null : JSON.parse(textContent),
+    };
+  };
+
+  beforeEach(async () => {
+    process.env.CLOUDFLARE_ACCOUNT_ID = "dummy-account-id";
+    process.env.D1_DATABASE_ID = "dummy-database-id";
+    process.env.CLOUDFLARE_API_TOKEN = "dummy-api-token";
+
+    testDb = createSqliteTestDb();
+    setTestDb(testDb);
+
+    const server = createContentMcpServer({
+      userId: "user_angelo",
+      userName: "Angelo",
+      userEmail: "angelo@potencia.test",
+      tokenId: "kmcp_angelo",
+      tokenName: "Blender Studio Agent",
+    });
+
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+
+    client = new Client({ name: "test-content-agent", version: "1.0.0" });
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    await client.close();
+    setTestDb(null);
+    testDb.db.close();
+  });
+
+  it("tools/list registers all 9 content studio tools", async () => {
+    const { tools } = await client.listTools();
+    const toolNames = tools.map((t) => t.name).sort();
+    expect(toolNames).toEqual([
+      "get_content_item",
+      "get_pending_fixes",
+      "get_schedule_gaps",
+      "list_content_items",
+      "list_content_projects",
+      "log_content_insight",
+      "post_review_message",
+      "resolve_review_comment",
+      "upsert_content_item",
+    ]);
+  });
+
+  it("list_content_projects returns available dashboard projects", async () => {
+    const res = await call("list_content_projects");
+    expect(res.isError).toBe(false);
+    expect(Array.isArray(res.json.projects)).toBe(true);
+    const lawa = res.json.projects.find(
+      (p: { slug: string }) => p.slug === "lawa",
+    );
+    expect(lawa).toBeDefined();
+    expect(lawa.name).toBe("Lawa");
+  });
+
+  it("upsert_content_item creates and updates items with URL and timestamp handling", async () => {
+    const scheduledIso = "2026-06-15T14:00:00.000Z";
+    const created = await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "3D Courtroom Flythrough v1",
+      mediaType: "video",
+      status: "in_review",
+      generatorTool: "blender",
+      mediaUrl: "https://cdn.example.com/flythrough-v1.mp4",
+      thumbnailUrl: "/api/content/media?key=potencia-dashboard%2Fcontent%2Flawa%2Fthumb.png",
+      durationSeconds: 24.5,
+      targetPlatforms: ["youtube", "instagram"],
+      caption: "See how Lawa organizes evidence in 3D",
+      sourcePrompt: "Cinematic camera push through dark glass courtroom",
+      scheduledFor: scheduledIso,
+    });
+
+    expect(created.isError).toBe(false);
+    expect(created.json.created).toBe(true);
+    const itemId = created.json.item.id;
+    expect(itemId).toMatch(/^ci_/);
+    expect(created.json.item.createdBy).toBe("user_angelo");
+    expect(created.json.item.generatorTool).toBe("blender");
+    expect(created.json.item.scheduledFor).toBe(scheduledIso);
+    expect(created.json.item.scheduledForMs).toBe(Date.parse(scheduledIso));
+
+    const updated = await call("upsert_content_item", {
+      id: itemId,
+      title: "3D Courtroom Flythrough v2",
+      mediaUrl: "https://cdn.example.com/flythrough-v2.mp4",
+      durationSeconds: 26,
+    });
+    expect(updated.isError).toBe(false);
+    expect(updated.json.created).toBe(false);
+    expect(updated.json.item.title).toBe("3D Courtroom Flythrough v2");
+    expect(updated.json.item.mediaUrl).toBe(
+      "https://cdn.example.com/flythrough-v2.mp4",
+    );
+    expect(updated.json.item.projectSlug).toBe("lawa");
+
+    // Rejects invalid URL schemes
+    const badUrl = await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "Bad URL",
+      mediaUrl: "javascript:alert(1)",
+    });
+    expect(badUrl.isError).toBe(true);
+    expect(badUrl.text).toContain("http:// or https://");
+  });
+
+  it("handles clip-anchored change_request, get_pending_fixes, resolve_review_comment, and moveToInReview", async () => {
+    const created = await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "Three.js Feature Teaser",
+      mediaType: "video",
+      status: "in_review",
+      generatorTool: "threejs",
+      mediaUrl: "https://cdn.example.com/teaser-v1.mp4",
+      sourcePrompt: "Orbit around floating legal timeline cards",
+    });
+    const itemId = created.json.item.id;
+
+    // Human posts clip-anchored change_request -> transitions item to changes_requested
+    const humanFix = await call("post_review_message", {
+      contentItemId: itemId,
+      authorType: "human",
+      authorName: "Angelo",
+      kind: "change_request",
+      body: "Lighting pops too brightly during card transition",
+      clipStartSec: 4.5,
+      clipEndSec: 8,
+      clipLabel: "Hook transition",
+    });
+    expect(humanFix.isError).toBe(false);
+    expect(humanFix.json.message.clipRange).toBe("0:04.5 - 0:08");
+    expect(humanFix.json.message.status).toBe("open");
+    expect(humanFix.json.item.status).toBe("changes_requested");
+
+    // External agent queries pending fixes queue
+    const pending = await call("get_pending_fixes", { projectSlug: "lawa" });
+    expect(pending.isError).toBe(false);
+    expect(pending.json.totalPending).toBe(1);
+    const fix = pending.json.fixes[0];
+    expect(fix.messageId).toBe(humanFix.json.message.id);
+    expect(fix.clipRange).toBe("0:04.5 - 0:08");
+    expect(fix.clipStartSec).toBe(4.5);
+    expect(fix.clipEndSec).toBe(8);
+    expect(fix.clipLabel).toBe("Hook transition");
+    expect(fix.body).toBe("Lighting pops too brightly during card transition");
+    expect(fix.title).toBe("Three.js Feature Teaser");
+    expect(fix.projectSlug).toBe("lawa");
+    expect(fix.mediaUrl).toBe("https://cdn.example.com/teaser-v1.mp4");
+    expect(fix.generatorTool).toBe("threejs");
+    expect(fix.sourcePrompt).toBe("Orbit around floating legal timeline cards");
+
+    // Agent resolves the review comment with an agent_update reply
+    const resolved = await call("resolve_review_comment", {
+      messageId: fix.messageId,
+      resolved: true,
+      replyBody: "Softened key light curve between 4.5s and 8.0s in Three.js pass",
+    });
+    expect(resolved.isError).toBe(false);
+    expect(resolved.json.message.status).toBe("resolved");
+    expect(resolved.json.message.resolvedBy).toBe("Blender Studio Agent");
+    expect(resolved.json.replyMessage).not.toBeNull();
+    expect(resolved.json.replyMessage.kind).toBe("agent_update");
+    expect(resolved.json.replyMessage.authorType).toBe("agent");
+
+    // Queue is now empty
+    const pendingAfter = await call("get_pending_fixes", { contentItemId: itemId });
+    expect(pendingAfter.json.totalPending).toBe(0);
+
+    // Agent posts follow-up message and transitions item back to in_review
+    const reReview = await call("post_review_message", {
+      contentItemId: itemId,
+      body: "Uploaded teaser-v2.mp4 for final look",
+      moveToInReview: true,
+    });
+    expect(reReview.isError).toBe(false);
+    expect(reReview.json.message.kind).toBe("agent_update");
+    expect(reReview.json.message.authorName).toBe("Blender Studio Agent");
+    expect(reReview.json.item.status).toBe("in_review");
+
+    // List items and get full item bundle
+    const listed = await call("list_content_items", {
+      projectSlug: "lawa",
+      status: "in_review",
+    });
+    expect(listed.isError).toBe(false);
+    expect(listed.json.totalMatched).toBe(1);
+
+    const detail = await call("get_content_item", { id: itemId });
+    expect(detail.isError).toBe(false);
+    expect(detail.json.messages).toHaveLength(3);
+    expect(detail.json.openFixes).toHaveLength(0);
+  });
+
+  it("log_content_insight records snapshots and surfaces them in get_content_item", async () => {
+    const created = await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "Launch Reel",
+      status: "posted",
+      targetPlatforms: ["youtube"],
+      publishedAt: "2026-06-01T12:00:00.000Z",
+    });
+    const itemId = created.json.item.id;
+
+    const logged = await call("log_content_insight", {
+      contentItemId: itemId,
+      platform: "youtube",
+      source: "manual",
+      views: 2400,
+      likes: 180,
+      comments: 24,
+      shares: 12,
+      saves: 24,
+      watchTimeSeconds: 18500,
+      avgViewDurationSeconds: 15.4,
+      ctrPercent: 6.2,
+      followersGained: 19,
+      externalPostId: "yt_vid_999",
+      notes: "24h check-in",
+    });
+
+    expect(logged.isError).toBe(false);
+    expect(logged.json.insight.views).toBe(2400);
+    expect(logged.json.insight.likes).toBe(180);
+    expect(logged.json.insight.ctrPercent).toBe(6.2);
+    expect(logged.json.insight.createdBy).toBe("user_angelo");
+
+    const detail = await call("get_content_item", { id: itemId });
+    expect(detail.isError).toBe(false);
+    expect(detail.json.insights).toHaveLength(1);
+    expect(detail.json.insights[0].externalPostId).toBe("yt_vid_999");
+
+    const listed = await call("list_content_items", { projectSlug: "lawa" });
+    expect(listed.json.items[0].latestViews).toBe(2400);
+    expect(listed.json.items[0].latestEngagementRate).toBe(10);
+  });
+
+  it("get_schedule_gaps reports missing/partial dates and ready-unscheduled items", async () => {
+    await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "Scheduled Day 1",
+      status: "scheduled",
+      scheduledFor: "2026-06-01T10:00:00.000Z",
+    });
+    await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "Posted Day 2",
+      status: "posted",
+      publishedAt: "2026-06-02T10:00:00.000Z",
+    });
+    await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "Ready Asset Waiting for Slot",
+      status: "ready",
+    });
+
+    const gaps = await call("get_schedule_gaps", {
+      projectSlug: "lawa",
+      startDate: "2026-06-01",
+      endDate: "2026-06-04",
+      dailyTarget: 2,
+    });
+
+    expect(gaps.isError).toBe(false);
+    expect(gaps.json.summary.totalDays).toBe(4);
+    expect(gaps.json.summary.coveredDays).toBe(0);
+    expect(gaps.json.summary.partialDays).toBe(2);
+    expect(gaps.json.summary.missingDays).toBe(2);
+    expect(gaps.json.summary.readyUnscheduledCount).toBe(1);
+    expect(gaps.json.missingDates).toEqual(["2026-06-03", "2026-06-04"]);
+    expect(gaps.json.partialDates).toEqual([
+      {
+        date: "2026-06-01",
+        currentCount: 1,
+        targetCount: 2,
+        missingCount: 1,
+      },
+      {
+        date: "2026-06-02",
+        currentCount: 1,
+        targetCount: 2,
+        missingCount: 1,
+      },
+    ]);
+    expect(gaps.json.readyUnscheduledItems).toHaveLength(1);
+    expect(gaps.json.readyUnscheduledItems[0].title).toBe(
+      "Ready Asset Waiting for Slot",
+    );
+  });
+
+  it("handles unconfigured database storage cleanly", async () => {
+    delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    const res = await call("list_content_items");
+    expect(res.isError).toBe(true);
+    expect(res.text).toBe("Database storage is not configured");
+  });
+});
+
+describe("Content MCP authentication & HTTP route handler", () => {
+  let testDb: SqliteDbInstance;
+
+  beforeEach(() => {
+    process.env.CLOUDFLARE_ACCOUNT_ID = "dummy-account-id";
+    process.env.D1_DATABASE_ID = "dummy-database-id";
+    process.env.CLOUDFLARE_API_TOKEN = "dummy-api-token";
+
+    testDb = createSqliteTestDb();
+    setTestDb(testDb);
+  });
+
+  afterEach(() => {
+    setTestDb(null);
+    testDb.db.close();
+  });
+
+  it("rejects unauthenticated POST with 401 and realm content-mcp", async () => {
+    const req = new Request("http://localhost:3000/api/content/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 1 }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("WWW-Authenticate")).toBe(
+      'Bearer realm="content-mcp"',
+    );
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("rejects GET and DELETE with 405 Method Not Allowed", async () => {
+    const created = await createUserMcpToken("user_angelo", "Content Agent");
+    const authCheck = await authenticateKanbanMcpRequest(
+      `Bearer ${created.token}`,
+    );
+    expect(authCheck.ok).toBe(true);
+
+    const getRes = await GET(
+      new Request("http://localhost:3000/api/content/mcp", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${created.token}` },
+      }),
+    );
+    expect(getRes.status).toBe(405);
+    expect(getRes.headers.get("Allow")).toBe("POST");
+
+    const delRes = await DELETE(
+      new Request("http://localhost:3000/api/content/mcp", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${created.token}` },
+      }),
+    );
+    expect(delRes.status).toBe(405);
+  });
+
+  it("serves authenticated Streamable HTTP tools/list via POST", async () => {
+    const created = await createUserMcpToken("user_angelo", "Content HTTP");
+
+    const res = await POST(
+      new Request("http://localhost:3000/api/content/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${created.token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: "tools/list",
+          id: 1,
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const names = (json.result?.tools ?? []).map((t: { name: string }) => t.name);
+    expect(names).toContain("get_pending_fixes");
+    expect(names).toContain("upsert_content_item");
+  });
+});
