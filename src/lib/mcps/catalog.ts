@@ -15,12 +15,18 @@ export interface McpStdioProxyDoc {
 }
 
 export interface McpServerDoc {
-  id: "kanban" | "leads" | "finance" | "daisy" | "downloads";
+  id: "kanban" | "leads" | "content" | "finance" | "daisy" | "downloads";
   serverKey: string;
   name: string;
   tagline: string;
   description: string;
-  category: "Workspace" | "Growth" | "Operations" | "Design" | "Distribution";
+  category:
+    | "Workspace"
+    | "Growth"
+    | "Content"
+    | "Operations"
+    | "Design"
+    | "Distribution";
   endpointPath: string;
   transport: string;
   authKind: McpAuthKind;
@@ -51,7 +57,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "personal-token",
     authLabel: "Personal Bearer Token (kbn_)",
     authDetails:
-      "Mint a personal kbn_ token in the dashboard under /projects → MCP Access. Stored as a SHA-256 hash in D1 and shared with Leads and Downloads MCP.",
+      "Mint a personal kbn_ token in the dashboard under /projects → MCP Access. Stored as a SHA-256 hash in D1 and shared with Leads, Content Studio, and Downloads MCP.",
     tokenPlaceholder: "<YOUR_KANBAN_MCP_TOKEN>",
     dashboardPath: "/projects",
     dashboardLabel: "Open Projects & Boards",
@@ -107,6 +113,36 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
         summary:
           "Update title, description, priority, and/or status column of an existing task. Omitted fields stay unchanged.",
         keyArgs: ["cardId", "title?", "description?", "priority?", "status?"],
+      },
+      {
+        name: "list_task_attachments",
+        summary:
+          "List screenshots and videos attached to a Kanban card, optionally filtered by stage ('report' or 'resolution'), with presigned download URLs.",
+        keyArgs: ["cardId", "stage?"],
+      },
+      {
+        name: "attach_task_media_base64",
+        summary:
+          "Attach a screenshot or short video (≤ 3 MB decoded) directly to a Kanban card in one step (defaults to stage='resolution').",
+        keyArgs: ["cardId", "filename", "base64", "mimeType?", "caption?", "stage?"],
+      },
+      {
+        name: "create_task_attachment_upload_url",
+        summary:
+          "Generate a short-lived presigned R2 PUT URL for uploading larger screenshots or videos (up to 100 MB) to a Kanban card.",
+        keyArgs: ["cardId", "filename", "mimeType?", "expiresInSeconds?"],
+      },
+      {
+        name: "register_task_attachment",
+        summary:
+          "Register a media file previously uploaded to R2 via create_task_attachment_upload_url (defaults to stage='resolution').",
+        keyArgs: ["cardId", "uploadKey", "filename", "mimeType?", "caption?", "stage?"],
+      },
+      {
+        name: "delete_task_attachment",
+        summary:
+          "Delete an attached screenshot or video from a Kanban card (removes both the D1 record and R2 object).",
+        keyArgs: ["cardId", "attachmentId"],
       },
     ],
   },
@@ -218,6 +254,145 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
         summary:
           "Compute real-time outbound funnel metrics, stage counts, reply/conversion rates, and follow-up queues.",
         keyArgs: ["projectSlug?"],
+      },
+    ],
+  },
+  {
+    id: "content",
+    serverKey: "potencia-content",
+    name: "Content Studio MCP",
+    tagline:
+      "AI video & 3D deliverables, clip-anchored review fixes, attachments, and schedule gaps",
+    description:
+      "Coordinate AI-generated videos, images, and 3D deliverables (Blender, Three.js, Veo, Runway, Sora, Midjourney, HyperFrames) with human reviewers. Fetch timestamped clip change requests, read attached reference files and prompts, submit updated renders, resolve review threads, inspect calendar gaps, and log social performance insights.",
+    category: "Content",
+    endpointPath: "/api/content/mcp",
+    transport: "Streamable HTTP (stateless JSON)",
+    authKind: "personal-token",
+    authLabel: "Personal Bearer Token (kbn_)",
+    authDetails:
+      "Uses the same personal kbn_ bearer token as Kanban, Leads, and Downloads MCP. Mint or revoke tokens anytime from /content → AI MCP Setup or /projects → MCP Access.",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
+    dashboardPath: "/content",
+    dashboardLabel: "Open Content Studio",
+    highlights: [
+      "Clip-anchored change requests with start/end seconds & section labels",
+      "Reference file attachments (presigned R2 downloadUrl) & inline prompts/scripts",
+      "Live posting calendar gap detection & social performance insights",
+    ],
+    tools: [
+      {
+        name: "list_content_projects",
+        summary:
+          "List available dashboard projects (slug, name, tagline) for tagging AI Content Studio deliverables.",
+      },
+      {
+        name: "list_content_items",
+        summary:
+          "List content deliverables filtered by projectSlug, status, platform, mediaType, open fix state, or search text.",
+        keyArgs: [
+          "projectSlug?",
+          "status?",
+          "platform?",
+          "mediaType?",
+          "hasOpenFixes?",
+          "search?",
+        ],
+      },
+      {
+        name: "get_content_item",
+        summary:
+          "Retrieve full details for a content item by ID, including its review thread, open clip fix requests, insight snapshots, and attached inputs.",
+        keyArgs: ["id"],
+      },
+      {
+        name: "get_pending_fixes",
+        summary:
+          "Get all open clip-anchored change requests (clipRange, clipStartSec/EndSec, clipLabel) with parent prompt, mediaUrl, and attachment summaries.",
+        keyArgs: ["projectSlug?", "contentItemId?"],
+      },
+      {
+        name: "upsert_content_item",
+        summary:
+          "Create a new content item (omit id) or update an existing one with mediaUrl, r2Key, generatorTool, status, targetPlatforms, scheduledFor, and sourcePrompt.",
+        keyArgs: [
+          "id?",
+          "projectSlug?",
+          "title?",
+          "status?",
+          "generatorTool?",
+          "mediaUrl?",
+          "scheduledFor?",
+          "sourcePrompt?",
+        ],
+      },
+      {
+        name: "post_review_message",
+        summary:
+          "Post an agent_update or comment in an item's review thread with optional clip timestamps and moveToInReview status transition.",
+        keyArgs: [
+          "contentItemId",
+          "body",
+          "kind?",
+          "clipStartSec?",
+          "clipEndSec?",
+          "clipLabel?",
+          "moveToInReview?",
+        ],
+      },
+      {
+        name: "resolve_review_comment",
+        summary:
+          "Mark a clip-anchored change request as resolved or reopened, with an optional agent_update reply and moveToInReview transition.",
+        keyArgs: ["messageId", "resolved?", "replyBody?", "moveToInReview?"],
+      },
+      {
+        name: "log_content_insight",
+        summary:
+          "Log a manual or API-sourced social performance snapshot (views, likes, comments, shares, saves, watch time, CTR, followers) for a content item.",
+        keyArgs: [
+          "contentItemId",
+          "platform",
+          "views?",
+          "likes?",
+          "comments?",
+          "shares?",
+          "saves?",
+          "recordedAt?",
+        ],
+      },
+      {
+        name: "get_schedule_gaps",
+        summary:
+          "Inspect the posting calendar for missing or partial dates that still need content, plus ready items without a scheduled slot.",
+        keyArgs: ["projectSlug?", "startDate?", "endDate?", "dailyTarget?"],
+      },
+      {
+        name: "list_content_attachments",
+        summary:
+          "List attached reference files, 3D models, audio, and inline text snippets (prompts, scripts, notes) with short-lived presigned R2 downloadUrl links.",
+        keyArgs: ["contentItemId", "kind?", "role?"],
+      },
+      {
+        name: "add_content_attachment",
+        summary:
+          "Attach a reference file (via r2Key and/or fileUrl) or an inline text snippet (prompt, script, notes) to a content item.",
+        keyArgs: [
+          "contentItemId",
+          "kind",
+          "title",
+          "role?",
+          "textContent?",
+          "fileUrl?",
+          "r2Key?",
+          "notes?",
+        ],
+      },
+      {
+        name: "delete_content_attachment",
+        summary:
+          "Delete an attachment belonging to a content item by attachmentId.",
+        keyArgs: ["contentItemId", "attachmentId"],
       },
     ],
   },
@@ -359,6 +534,31 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
         summary:
           "Computed year summary from the ledger, including all 12 income-goal months.",
         keyArgs: ["year", "scope?", "asOf?"],
+      },
+      {
+        name: "list_project_incomes",
+        summary:
+          "List recurring monthly income schedules linked to projects, with received vs. pending progress.",
+        keyArgs: ["project?"],
+      },
+      {
+        name: "create_project_income",
+        summary:
+          "Link a project to recurring monthly income for a fixed number of months and automatically generate monthly pending income transactions.",
+        keyArgs: [
+          "projectId",
+          "amountCents",
+          "startOn",
+          "monthCount",
+          "scope?",
+          "revenueStream?",
+        ],
+      },
+      {
+        name: "delete_project_income",
+        summary:
+          "Delete a project recurring income schedule and cancel its remaining pending monthly transactions (received rows are preserved).",
+        keyArgs: ["id"],
       },
     ],
   },

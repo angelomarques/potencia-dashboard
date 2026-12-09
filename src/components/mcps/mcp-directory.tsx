@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
   Copy,
   Download,
   Kanban,
@@ -52,6 +53,11 @@ const SERVER_META: Record<
     accentClass: "text-teal-600 dark:text-teal-400",
     iconBgClass: "bg-teal-500/10 text-teal-600 border-teal-500/20",
   },
+  content: {
+    icon: Clapperboard,
+    accentClass: "text-violet-600 dark:text-violet-400",
+    iconBgClass: "bg-violet-500/10 text-violet-600 border-violet-500/20",
+  },
   finance: {
     icon: Landmark,
     accentClass: "text-emerald-700 dark:text-emerald-300",
@@ -73,6 +79,7 @@ const CATEGORIES = [
   "All",
   "Workspace",
   "Growth",
+  "Content",
   "Operations",
   "Design",
   "Distribution",

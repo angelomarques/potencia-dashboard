@@ -13,6 +13,7 @@ import {
 const SERVER_FILES: Record<McpServerDoc["id"], string> = {
   kanban: "src/lib/kanban/mcp/server.ts",
   leads: "src/lib/leads/mcp/server.ts",
+  content: "src/lib/content/mcp/server.ts",
   finance: "src/lib/finance/mcp/server.ts",
   daisy: "src/lib/daisy/mcp/server.ts",
   downloads: "src/lib/downloads/mcp/server.ts",
@@ -26,11 +27,11 @@ function extractRegisteredTools(relativePath: string): string[] {
 }
 
 describe("MCP catalog", () => {
-  it("lists all 5 MCP servers with unique ids, serverKeys, and endpoint paths", () => {
-    expect(MCP_CATALOG).toHaveLength(5);
-    expect(new Set(MCP_CATALOG.map((s) => s.id)).size).toBe(5);
-    expect(new Set(MCP_CATALOG.map((s) => s.serverKey)).size).toBe(5);
-    expect(new Set(MCP_CATALOG.map((s) => s.endpointPath)).size).toBe(5);
+  it("lists all 6 MCP servers with unique ids, serverKeys, and endpoint paths", () => {
+    expect(MCP_CATALOG).toHaveLength(6);
+    expect(new Set(MCP_CATALOG.map((s) => s.id)).size).toBe(6);
+    expect(new Set(MCP_CATALOG.map((s) => s.serverKey)).size).toBe(6);
+    expect(new Set(MCP_CATALOG.map((s) => s.endpointPath)).size).toBe(6);
   });
 
   it("stays in sync with every tool registered in each MCP server implementation", () => {
@@ -46,8 +47,8 @@ describe("MCP catalog", () => {
 
   it("computes catalog stats accurately", () => {
     const stats = getMcpCatalogStats();
-    expect(stats.serverCount).toBe(5);
-    expect(stats.totalTools).toBe(53);
+    expect(stats.serverCount).toBe(6);
+    expect(stats.totalTools).toBe(73);
     expect(stats.stdioProxyCount).toBe(2);
   });
 

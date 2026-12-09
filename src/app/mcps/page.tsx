@@ -20,7 +20,7 @@ import { getMcpCatalogStats, MCP_CATALOG } from "@/lib/mcps/catalog";
 export const metadata: Metadata = {
   title: "MCP Servers",
   description:
-    "Public reference for all Potencia Dashboard Model Context Protocol (MCP) servers: Kanban, Leads, Finance, Daisy Studio, and Downloads.",
+    "Public reference for all Potencia Dashboard Model Context Protocol (MCP) servers: Kanban, Leads, Content Studio, Finance, Daisy Studio, and Downloads.",
 };
 
 export default function PublicMcpsPage() {
@@ -209,17 +209,24 @@ export default function PublicMcpsPage() {
                     className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
                   >
                     /projects
-                  </Link>{" "}
-                  or{" "}
+                  </Link>
+                  ,{" "}
                   <Link
                     href="/leads"
                     className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
                   >
                     /leads
                   </Link>
-                  , and click <strong>MCP Access</strong>. One personal{" "}
-                  <code>kbn_</code> token works for Kanban, Leads, and Downloads
-                  (admin emails only).
+                  , or{" "}
+                  <Link
+                    href="/content"
+                    className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+                  >
+                    /content
+                  </Link>
+                  , and open MCP Access / Setup. One personal{" "}
+                  <code>kbn_</code> token works for Kanban, Leads, Content
+                  Studio, and Downloads (admin emails only).
                 </p>
               </Card>
 
