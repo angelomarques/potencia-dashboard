@@ -1,0 +1,565 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { splitSql } from "../../../../scripts/d1-migrate-lib.mjs";
+import { GET as listContent, POST as createContent } from "@/app/api/content/route";
+import {
+  DELETE as deleteContent,
+  GET as getContent,
+  PATCH as patchContent,
+} from "@/app/api/content/[id]/route";
+import {
+  GET as listMessages,
+  POST as postMessage,
+} from "@/app/api/content/[id]/messages/route";
+import { PATCH as patchMessage } from "@/app/api/content/[id]/messages/[messageId]/route";
+import {
+  GET as listItemInsights,
+  POST as postItemInsight,
+} from "@/app/api/content/[id]/insights/route";
+import { DELETE as deleteItemInsight } from "@/app/api/content/[id]/insights/[insightId]/route";
+import { GET as getAggregatedInsights } from "@/app/api/content/insights/route";
+import { GET as getCalendar } from "@/app/api/content/calendar/route";
+import { POST as uploadMedia } from "@/app/api/content/upload/route";
+import { GET as getSignedMedia } from "@/app/api/content/media/route";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+
+type SqliteDbInstance = {
+  db: InstanceType<typeof DatabaseSync>;
+  query: <T = Record<string, unknown>>(
+    sql: string,
+    params?: unknown[],
+  ) => Promise<{ results: T[]; meta?: Record<string, unknown> }>;
+  batch: (statements: { sql: string; params?: unknown[] }[]) => Promise<void>;
+};
+
+const {
+  getTestDb,
+  setTestDb,
+  getMockSession,
+  setMockSession,
+  getR2Flag,
+  setR2Flag,
+  putR2Mock,
+  presignR2Mock,
+} = vi.hoisted(() => {
+  let dbInstance: SqliteDbInstance | null = null;
+  let sessionValue: {
+    user: { id: string; name: string; email: string };
+  } | null = null;
+  let r2Ready = true;
+  return {
+    getTestDb: () => dbInstance,
+    setTestDb: (inst: SqliteDbInstance | null) => {
+      dbInstance = inst;
+    },
+    getMockSession: () => sessionValue,
+    setMockSession: (
+      val: { user: { id: string; name: string; email: string } } | null,
+    ) => {
+      sessionValue = val;
+    },
+    getR2Flag: () => r2Ready,
+    setR2Flag: (flag: boolean) => {
+      r2Ready = flag;
+    },
+    putR2Mock: vi.fn(async (opts: { key: string; contentLength?: number }) => ({
+      bucket: "test-bucket",
+      key: opts.key,
+      sizeBytes: opts.contentLength,
+    })),
+    presignR2Mock: vi.fn(async (opts: { key: string; expiresInSeconds?: number }) => ({
+      url: `https://test-bucket.r2.cloudflarestorage.com/${opts.key}?X-Sig=test`,
+      expiresIn: opts.expiresInSeconds ?? 600,
+      bucket: "test-bucket",
+      key: opts.key,
+    })),
+  };
+});
+
+vi.mock("@/lib/auth/server", () => ({
+  getSession: async () => getMockSession(),
+}));
+
+vi.mock("@/lib/r2/config", () => ({
+  r2Configured: () => getR2Flag(),
+}));
+
+vi.mock("@/lib/r2/client", () => ({
+  putR2Object: putR2Mock,
+  presignR2GetUrl: presignR2Mock,
+}));
+
+vi.mock("@/lib/db/d1-http", () => ({
+  d1Query: async <T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = [],
+  ) => {
+    const inst = getTestDb();
+    if (!inst) throw new Error("Test DB not initialized");
+    return inst.query<T>(sql, params);
+  },
+  d1Batch: async (statements: { sql: string; params?: unknown[] }[]) => {
+    const inst = getTestDb();
+    if (!inst) throw new Error("Test DB not initialized");
+    return inst.batch(statements);
+  },
+}));
+
+function readMigration(rel: string): string[] {
+  return splitSql(readFileSync(path.resolve(process.cwd(), rel), "utf8"));
+}
+
+function createSqliteTestDb(): SqliteDbInstance {
+  const db = new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
+
+  const migrations = [
+    ...readMigration("migrations/0001_init.sql"),
+    ...readMigration("migrations/0002_add_todo_column.sql"),
+    ...readMigration("migrations/0002_youtube.sql"),
+    ...readMigration("migrations/0007_video_editor.sql"),
+    ...readMigration("migrations/0012_ai_content_studio.sql"),
+  ];
+  for (const stmt of migrations) {
+    db.exec(stmt);
+  }
+
+  db.prepare(
+    `INSERT INTO user (id, name, email, email_verified, image, created_at, updated_at)
+     VALUES (?, ?, ?, 1, NULL, ?, ?)`,
+  ).run("user_angelo", "Angelo", "angelo@potencia.test", 1000, 1000);
+
+  const query = async <T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = [],
+  ): Promise<{ results: T[]; meta?: Record<string, unknown> }> => {
+    const st = db.prepare(sql);
+    if (st.columns().length > 0) {
+      return { results: st.all(...params) as T[] };
+    }
+    const r = st.run(...params);
+    return { results: [], meta: { changes: Number(r.changes) } };
+  };
+
+  const batch = async (
+    statements: { sql: string; params?: unknown[] }[],
+  ): Promise<void> => {
+    db.exec("BEGIN");
+    try {
+      for (const s of statements) {
+        const st = db.prepare(s.sql);
+        const params = s.params ?? [];
+        if (st.columns().length > 0) {
+          st.all(...params);
+        } else {
+          st.run(...params);
+        }
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  };
+
+  return { db, query, batch };
+}
+
+function nextReq(url: string, init?: ConstructorParameters<typeof NextRequest>[1]) {
+  return new NextRequest(url, init);
+}
+
+describe("AI Content Studio REST API routes", () => {
+  let testDb: SqliteDbInstance;
+
+  beforeEach(() => {
+    process.env.CLOUDFLARE_ACCOUNT_ID = "dummy-account-id";
+    process.env.D1_DATABASE_ID = "dummy-database-id";
+    process.env.CLOUDFLARE_API_TOKEN = "dummy-api-token";
+
+    testDb = createSqliteTestDb();
+    setTestDb(testDb);
+    setMockSession({
+      user: {
+        id: "user_angelo",
+        name: "Angelo",
+        email: "angelo@potencia.test",
+      },
+    });
+    setR2Flag(true);
+    putR2Mock.mockClear();
+    presignR2Mock.mockClear();
+  });
+
+  afterEach(() => {
+    setTestDb(null);
+    testDb.db.close();
+  });
+
+  it("enforces session authentication (401) across all content endpoints", async () => {
+    setMockSession(null);
+
+    const routes = await Promise.all([
+      listContent(nextReq("http://localhost:3000/api/content")),
+      createContent(
+        nextReq("http://localhost:3000/api/content", {
+          method: "POST",
+          body: JSON.stringify({ projectSlug: "lawa", title: "Test" }),
+        }),
+      ),
+      getContent(nextReq("http://localhost:3000/api/content/ci_1"), {
+        params: Promise.resolve({ id: "ci_1" }),
+      }),
+      listMessages(nextReq("http://localhost:3000/api/content/ci_1/messages"), {
+        params: Promise.resolve({ id: "ci_1" }),
+      }),
+      patchMessage(
+        nextReq("http://localhost:3000/api/content/ci_1/messages/crm_1", {
+          method: "PATCH",
+          body: JSON.stringify({ resolved: true }),
+        }),
+        { params: Promise.resolve({ id: "ci_1", messageId: "crm_1" }) },
+      ),
+      listItemInsights(
+        nextReq("http://localhost:3000/api/content/ci_1/insights"),
+        { params: Promise.resolve({ id: "ci_1" }) },
+      ),
+      deleteItemInsight(
+        nextReq("http://localhost:3000/api/content/ci_1/insights/cin_1", {
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: "ci_1", insightId: "cin_1" }) },
+      ),
+      getAggregatedInsights(
+        nextReq("http://localhost:3000/api/content/insights"),
+      ),
+      getCalendar(nextReq("http://localhost:3000/api/content/calendar")),
+      uploadMedia(
+        nextReq("http://localhost:3000/api/content/upload", { method: "POST" }),
+      ),
+      getSignedMedia(
+        nextReq(
+          "http://localhost:3000/api/content/media?key=potencia-dashboard/content/lawa/a.mp4",
+        ),
+      ),
+    ]);
+
+    for (const res of routes) {
+      expect(res.status).toBe(401);
+    }
+  });
+
+  it("supports full CRUD, filtering, and validation on /api/content and /api/content/[id]", async () => {
+    const badCreate = await createContent(
+      nextReq("http://localhost:3000/api/content", {
+        method: "POST",
+        body: JSON.stringify({
+          projectSlug: "lawa",
+          title: "Bad URL",
+          mediaUrl: "ftp://example.com/file.mp4",
+        }),
+      }),
+    );
+    expect(badCreate.status).toBe(400);
+
+    const createRes = await createContent(
+      nextReq("http://localhost:3000/api/content", {
+        method: "POST",
+        body: JSON.stringify({
+          projectSlug: "lawa",
+          title: "Blender Hero Shot",
+          mediaType: "video",
+          generatorTool: "blender",
+          mediaUrl: "/api/content/media?key=potencia-dashboard%2Fcontent%2Flawa%2Fhero.mp4",
+          targetPlatforms: ["youtube", "x"],
+          scheduledFor: "2026-07-10T16:00:00.000Z",
+        }),
+      }),
+    );
+    expect(createRes.status).toBe(201);
+    const createdJson = await createRes.json();
+    const itemId = createdJson.item.id;
+    expect(createdJson.item.createdBy).toBe("user_angelo");
+    expect(createdJson.item.scheduledFor).toBe(
+      Date.parse("2026-07-10T16:00:00.000Z"),
+    );
+
+    const listRes = await listContent(
+      nextReq("http://localhost:3000/api/content?projectSlug=lawa&platform=x"),
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = await listRes.json();
+    expect(listJson.storageConfigured).toBe(true);
+    expect(listJson.items).toHaveLength(1);
+    expect(listJson.projects.length).toBeGreaterThanOrEqual(1);
+
+    const patchRes = await patchContent(
+      nextReq(`http://localhost:3000/api/content/${itemId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "ready", caption: "Updated caption" }),
+      }),
+      { params: Promise.resolve({ id: itemId }) },
+    );
+    expect(patchRes.status).toBe(200);
+    const patchJson = await patchRes.json();
+    expect(patchJson.item.status).toBe("ready");
+    expect(patchJson.item.caption).toBe("Updated caption");
+
+    const getRes = await getContent(
+      nextReq(`http://localhost:3000/api/content/${itemId}`),
+      { params: Promise.resolve({ id: itemId }) },
+    );
+    expect(getRes.status).toBe(200);
+    const getJson = await getRes.json();
+    expect(getJson.item.id).toBe(itemId);
+    expect(getJson.messages).toEqual([]);
+    expect(getJson.insights).toEqual([]);
+
+    const delRes = await deleteContent(
+      nextReq(`http://localhost:3000/api/content/${itemId}`, {
+        method: "DELETE",
+      }),
+      { params: Promise.resolve({ id: itemId }) },
+    );
+    expect(delRes.status).toBe(200);
+    expect(await delRes.json()).toEqual({ deleted: true });
+
+    const notFound = await getContent(
+      nextReq(`http://localhost:3000/api/content/${itemId}`),
+      { params: Promise.resolve({ id: itemId }) },
+    );
+    expect(notFound.status).toBe(404);
+  });
+
+  it("handles review messages, clip timestamps, resolution, and cross-item protection", async () => {
+    const itemARes = await createContent(
+      nextReq("http://localhost:3000/api/content", {
+        method: "POST",
+        body: JSON.stringify({ projectSlug: "lawa", title: "Item A" }),
+      }),
+    );
+    const itemBRes = await createContent(
+      nextReq("http://localhost:3000/api/content", {
+        method: "POST",
+        body: JSON.stringify({ projectSlug: "lawa", title: "Item B" }),
+      }),
+    );
+    const itemAId = (await itemARes.json()).item.id;
+    const itemBId = (await itemBRes.json()).item.id;
+
+    const msgRes = await postMessage(
+      nextReq(`http://localhost:3000/api/content/${itemAId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "change_request",
+          body: "Fix jitter at intro",
+          clipStartSec: 2,
+          clipEndSec: 5.5,
+          clipLabel: "Intro",
+          autoTransition: true,
+        }),
+      }),
+      { params: Promise.resolve({ id: itemAId }) },
+    );
+    expect(msgRes.status).toBe(201);
+    const msgJson = await msgRes.json();
+    expect(msgJson.message.authorType).toBe("human");
+    expect(msgJson.message.authorName).toBe("Angelo");
+    expect(msgJson.item.status).toBe("changes_requested");
+
+    // Item A should appear in hasOpenFixes=true filter
+    const openFixesRes = await listContent(
+      nextReq("http://localhost:3000/api/content?hasOpenFixes=1"),
+    );
+    const openFixesJson = await openFixesRes.json();
+    expect(openFixesJson.items.map((i: { id: string }) => i.id)).toEqual([
+      itemAId,
+    ]);
+
+    // Cross-item IDOR attempt must 404
+    const wrongItemResolve = await patchMessage(
+      nextReq(
+        `http://localhost:3000/api/content/${itemBId}/messages/${msgJson.message.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ resolved: true }),
+        },
+      ),
+      {
+        params: Promise.resolve({
+          id: itemBId,
+          messageId: msgJson.message.id,
+        }),
+      },
+    );
+    expect(wrongItemResolve.status).toBe(404);
+
+    // Resolving on owning item succeeds
+    const resolvedRes = await patchMessage(
+      nextReq(
+        `http://localhost:3000/api/content/${itemAId}/messages/${msgJson.message.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ resolved: true }),
+        },
+      ),
+      {
+        params: Promise.resolve({
+          id: itemAId,
+          messageId: msgJson.message.id,
+        }),
+      },
+    );
+    expect(resolvedRes.status).toBe(200);
+    const resolvedJson = await resolvedRes.json();
+    expect(resolvedJson.message.status).toBe("resolved");
+    expect(resolvedJson.message.resolvedBy).toBe("Angelo");
+  });
+
+  it("handles item insights, aggregated /api/content/insights, and /api/content/calendar", async () => {
+    const createRes = await createContent(
+      nextReq("http://localhost:3000/api/content", {
+        method: "POST",
+        body: JSON.stringify({
+          projectSlug: "lawa",
+          title: "Posted Walkthrough",
+          status: "posted",
+          publishedAt: "2026-08-05T12:00:00.000Z",
+          targetPlatforms: ["youtube"],
+        }),
+      }),
+    );
+    const itemId = (await createRes.json()).item.id;
+
+    const addIns = await postItemInsight(
+      nextReq(`http://localhost:3000/api/content/${itemId}/insights`, {
+        method: "POST",
+        body: JSON.stringify({
+          platform: "youtube",
+          views: 500,
+          likes: 40,
+          comments: 10,
+          followersGained: 5,
+        }),
+      }),
+      { params: Promise.resolve({ id: itemId }) },
+    );
+    expect(addIns.status).toBe(201);
+    const insightId = (await addIns.json()).insight.id;
+
+    const aggRes = await getAggregatedInsights(
+      nextReq("http://localhost:3000/api/content/insights?projectSlug=lawa"),
+    );
+    expect(aggRes.status).toBe(200);
+    const aggJson = await aggRes.json();
+    expect(aggJson.summary.totals.views).toBe(500);
+    expect(aggJson.providers).toHaveLength(6);
+
+    const calRes = await getCalendar(
+      nextReq(
+        "http://localhost:3000/api/content/calendar?projectSlug=lawa&startDate=2026-08-01&endDate=2026-08-05&dailyTarget=1",
+      ),
+    );
+    expect(calRes.status).toBe(200);
+    const calJson = await calRes.json();
+    expect(calJson.calendar.totalPosted).toBe(1);
+    expect(calJson.calendar.coveredDays).toBe(1);
+    expect(calJson.calendar.missingDays).toBe(4);
+
+    const delIns = await deleteItemInsight(
+      nextReq(
+        `http://localhost:3000/api/content/${itemId}/insights/${insightId}`,
+        { method: "DELETE" },
+      ),
+      { params: Promise.resolve({ id: itemId, insightId }) },
+    );
+    expect(delIns.status).toBe(200);
+    expect(await delIns.json()).toEqual({ deleted: true });
+  });
+
+  it("handles R2 upload validation, 503 when R2 unconfigured, and media presign guards", async () => {
+    // 1. R2 not configured -> 503
+    setR2Flag(false);
+    const formUnconf = new FormData();
+    formUnconf.set("projectSlug", "lawa");
+    formUnconf.set("file", new File(["abc"], "clip.mp4", { type: "video/mp4" }));
+    const unconfRes = await uploadMedia(
+      nextReq("http://localhost:3000/api/content/upload", {
+        method: "POST",
+        body: formUnconf,
+      }),
+    );
+    expect(unconfRes.status).toBe(503);
+
+    // 2. Rejects unsupported MIME type
+    setR2Flag(true);
+    const badForm = new FormData();
+    badForm.set("projectSlug", "lawa");
+    badForm.set("file", new File(["hello"], "evil.html", { type: "text/html" }));
+    const badTypeRes = await uploadMedia(
+      nextReq("http://localhost:3000/api/content/upload", {
+        method: "POST",
+        body: badForm,
+      }),
+    );
+    expect(badTypeRes.status).toBe(400);
+
+    // 3. Valid video upload succeeds
+    const okForm = new FormData();
+    okForm.set("projectSlug", "Lawa App");
+    okForm.set(
+      "file",
+      new File([new Uint8Array([1, 2, 3, 4])], "hero render.mp4", {
+        type: "video/mp4",
+      }),
+    );
+    const okRes = await uploadMedia(
+      nextReq("http://localhost:3000/api/content/upload", {
+        method: "POST",
+        body: okForm,
+      }),
+    );
+    expect(okRes.status).toBe(201);
+    const okJson = await okRes.json();
+    expect(okJson.r2Key).toMatch(
+      /^potencia-dashboard\/content\/lawa_app\/[0-9a-f-]+_hero_render\.mp4$/,
+    );
+    expect(okJson.mediaUrl).toBe(
+      `/api/content/media?key=${encodeURIComponent(okJson.r2Key)}`,
+    );
+    expect(okJson.contentType).toBe("video/mp4");
+    expect(okJson.sizeBytes).toBe(4);
+    expect(putR2Mock).toHaveBeenCalledTimes(1);
+
+    // 4. Media route rejects bad keys (400) and redirects valid keys (302)
+    const badPrefix = await getSignedMedia(
+      nextReq(
+        "http://localhost:3000/api/content/media?key=potencia-dashboard/youtube/secret.mp4",
+      ),
+    );
+    expect(badPrefix.status).toBe(400);
+
+    const traversal = await getSignedMedia(
+      nextReq(
+        "http://localhost:3000/api/content/media?key=potencia-dashboard/content/lawa/../secret.mp4",
+      ),
+    );
+    expect(traversal.status).toBe(400);
+
+    const validMedia = await getSignedMedia(
+      nextReq(
+        `http://localhost:3000/api/content/media?key=${encodeURIComponent(okJson.r2Key)}`,
+      ),
+    );
+    expect(validMedia.status).toBe(302);
+    expect(validMedia.headers.get("location")).toContain(okJson.r2Key);
+    expect(presignR2Mock).toHaveBeenCalledWith({
+      key: okJson.r2Key,
+      expiresInSeconds: 900,
+    });
+  });
+});
