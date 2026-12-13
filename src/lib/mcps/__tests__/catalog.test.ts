@@ -15,6 +15,7 @@ const SERVER_FILES: Record<McpServerDoc["id"], string> = {
   leads: "src/lib/leads/mcp/server.ts",
   content: "src/lib/content/mcp/server.ts",
   finance: "src/lib/finance/mcp/server.ts",
+  analytics: "src/lib/analytics/mcp/server.ts",
   daisy: "src/lib/daisy/mcp/server.ts",
   downloads: "src/lib/downloads/mcp/server.ts",
 };
@@ -27,11 +28,18 @@ function extractRegisteredTools(relativePath: string): string[] {
 }
 
 describe("MCP catalog", () => {
-  it("lists all 6 MCP servers with unique ids, serverKeys, and endpoint paths", () => {
-    expect(MCP_CATALOG).toHaveLength(6);
-    expect(new Set(MCP_CATALOG.map((s) => s.id)).size).toBe(6);
-    expect(new Set(MCP_CATALOG.map((s) => s.serverKey)).size).toBe(6);
-    expect(new Set(MCP_CATALOG.map((s) => s.endpointPath)).size).toBe(6);
+  it("lists all 7 MCP servers with unique ids, serverKeys, and endpoint paths", () => {
+    expect(MCP_CATALOG).toHaveLength(7);
+    expect(new Set(MCP_CATALOG.map((s) => s.id)).size).toBe(7);
+    expect(new Set(MCP_CATALOG.map((s) => s.serverKey)).size).toBe(7);
+    expect(new Set(MCP_CATALOG.map((s) => s.endpointPath)).size).toBe(7);
+  });
+
+  it("documents the shared personal kbn_ token across every MCP server", () => {
+    for (const server of MCP_CATALOG) {
+      expect(server.tokenPlaceholder).toBe("<YOUR_POTENCIA_MCP_TOKEN>");
+      expect(server.authKind).not.toBe("env-token");
+    }
   });
 
   it("stays in sync with every tool registered in each MCP server implementation", () => {
@@ -47,8 +55,8 @@ describe("MCP catalog", () => {
 
   it("computes catalog stats accurately", () => {
     const stats = getMcpCatalogStats();
-    expect(stats.serverCount).toBe(6);
-    expect(stats.totalTools).toBe(73);
+    expect(stats.serverCount).toBe(7);
+    expect(stats.totalTools).toBe(84);
     expect(stats.stdioProxyCount).toBe(2);
   });
 

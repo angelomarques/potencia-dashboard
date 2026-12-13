@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Public /mcps page", () => {
-  test("renders all 6 MCP servers publicly without auth redirect", async ({
+  test("renders all 7 MCP servers publicly without auth redirect", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -27,6 +27,7 @@ test.describe("Public /mcps page", () => {
       "leads",
       "content",
       "finance",
+      "analytics",
       "daisy",
       "downloads",
     ]) {

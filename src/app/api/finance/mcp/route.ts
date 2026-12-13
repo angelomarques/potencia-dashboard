@@ -1,7 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { daisyRateLimit } from "@/lib/daisy/ratelimit";
 import { env } from "@/env";
-import { authenticateFinanceMcpHeader } from "@/lib/finance/mcp/auth";
+import { authenticateOwnerMcpRequest } from "@/lib/mcps/auth";
 import { createFinanceMcpServer } from "@/lib/finance/mcp/server";
 import { findUserIdByEmail } from "@/lib/finance/repo";
 
@@ -25,19 +25,22 @@ async function handle(req: Request): Promise<Response> {
     );
   }
 
-  const auth = await authenticateFinanceMcpHeader(
-    req.headers.get("authorization"),
-    env.FINANCE_MCP_TOKEN,
-    env.FINANCE_MCP_OWNER_EMAIL,
-    findUserIdByEmail,
-  );
+  const auth = await authenticateOwnerMcpRequest({
+    authHeader: req.headers.get("authorization"),
+    legacyEnvToken: env.FINANCE_MCP_TOKEN,
+    legacyOwnerEmail: env.FINANCE_MCP_OWNER_EMAIL,
+    lookupUserId: findUserIdByEmail,
+    notConfiguredCode: "finance_mcp_not_configured",
+  });
   if (!auth.ok) {
     return Response.json(
       { jsonrpc: "2.0", error: { code: -32001, message: auth.code }, id: null },
       {
         status: auth.status,
         headers: {
-          "WWW-Authenticate": 'Bearer realm="finance-mcp"',
+          ...(auth.status === 401
+            ? { "WWW-Authenticate": 'Bearer realm="finance-mcp"' }
+            : {}),
           "Cache-Control": "no-store",
         },
       },

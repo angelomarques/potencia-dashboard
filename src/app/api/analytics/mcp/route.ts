@@ -1,7 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { daisyRateLimit } from "@/lib/daisy/ratelimit";
 import { env } from "@/env";
-import { authenticateAnalyticsMcpHeader } from "@/lib/analytics/mcp/auth";
+import { authenticateOwnerMcpRequest } from "@/lib/mcps/auth";
 import { createAnalyticsMcpServer } from "@/lib/analytics/mcp/server";
 import { findUserIdByEmail } from "@/lib/analytics/repo";
 
@@ -25,19 +25,22 @@ async function handle(req: Request): Promise<Response> {
     );
   }
 
-  const auth = await authenticateAnalyticsMcpHeader(
-    req.headers.get("authorization"),
-    env.ANALYTICS_MCP_TOKEN,
-    env.ANALYTICS_MCP_OWNER_EMAIL,
-    findUserIdByEmail,
-  );
+  const auth = await authenticateOwnerMcpRequest({
+    authHeader: req.headers.get("authorization"),
+    legacyEnvToken: env.ANALYTICS_MCP_TOKEN,
+    legacyOwnerEmail: env.ANALYTICS_MCP_OWNER_EMAIL,
+    lookupUserId: findUserIdByEmail,
+    notConfiguredCode: "analytics_mcp_not_configured",
+  });
   if (!auth.ok) {
     return Response.json(
       { jsonrpc: "2.0", error: { code: -32001, message: auth.code }, id: null },
       {
         status: auth.status,
         headers: {
-          "WWW-Authenticate": 'Bearer realm="analytics-mcp"',
+          ...(auth.status === 401
+            ? { "WWW-Authenticate": 'Bearer realm="analytics-mcp"' }
+            : {}),
           "Cache-Control": "no-store",
         },
       },

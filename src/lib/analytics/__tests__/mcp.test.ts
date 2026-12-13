@@ -6,6 +6,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { splitSql } from "../../../../scripts/d1-migrate-lib.mjs";
 import { clearMemoryRateLimits } from "@/lib/daisy/ratelimit";
+import {
+  createUserMcpToken,
+  revokeUserMcpToken,
+} from "@/lib/kanban/mcp/tokens";
 import { authenticateAnalyticsMcpHeader } from "../mcp/auth";
 import { createAnalyticsMcpServer } from "../mcp/server";
 import { DELETE, GET, POST } from "@/app/api/analytics/mcp/route";
@@ -69,6 +73,7 @@ function createSqliteTestDb(): SqliteDbInstance {
   db.exec("PRAGMA foreign_keys = ON");
   for (const stmt of [
     ...readMigration("migrations/0001_init.sql"),
+    ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
     ...readMigration("migrations/0007_video_editor.sql"),
     ...readMigration("migrations/0012_social_analytics.sql"),
   ]) {
@@ -639,19 +644,84 @@ describe("analytics MCP auth and HTTP route", () => {
     });
   });
 
-  it("enforces 503 / 401 / 403 / 405 / 200 on the Streamable HTTP route", async () => {
-    // 503 when unconfigured
-    const unconfigured = await POST(
+  it("enforces 401 / 403 / 405 / 200 across shared kbn_ tokens and legacy env fallback on the Streamable HTTP route", async () => {
+    // 401 when Authorization header is missing (even with legacy env vars unset)
+    const missingWithoutEnv = await POST(
       new Request("http://localhost/api/analytics/mcp", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: "{}",
       }),
     );
-    expect(unconfigured.status).toBe(503);
-    expect(((await unconfigured.json()) as { error: { message: string } }).error.message).toBe(
-      "analytics_mcp_not_configured",
+    expect(missingWithoutEnv.status).toBe(401);
+    expect(missingWithoutEnv.headers.get("WWW-Authenticate")).toBe(
+      'Bearer realm="analytics-mcp"',
     );
+    expect(
+      ((await missingWithoutEnv.json()) as { error: { message: string } }).error
+        .message,
+    ).toBe("missing_authorization");
+
+    // 401 when non-kbn_ bearer token is sent and legacy env vars are unset
+    const unknownWithoutEnv = await POST(
+      new Request("http://localhost/api/analytics/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${"x".repeat(32)}`,
+        },
+        body: "{}",
+      }),
+    );
+    expect(unknownWithoutEnv.status).toBe(401);
+    expect(
+      ((await unknownWithoutEnv.json()) as { error: { message: string } }).error
+        .message,
+    ).toBe("unauthorized");
+
+    // 200 with personal kbn_ token even when ANALYTICS_MCP_TOKEN is unset
+    const kbnCreated = await createUserMcpToken("user_alice", "Analytics Agent");
+    const kbnListRes = await POST(
+      new Request("http://localhost/api/analytics/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${kbnCreated.token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+          params: {},
+        }),
+      }),
+    );
+    expect(kbnListRes.status).toBe(200);
+    const kbnListJson = (await kbnListRes.json()) as {
+      result?: { tools?: { name: string }[] };
+    };
+    expect(kbnListJson.result?.tools?.map((t) => t.name).sort()).toEqual(TOOL_NAMES);
+
+    // 401 after revoking personal kbn_ token
+    await revokeUserMcpToken("user_alice", kbnCreated.record.id);
+    const kbnRevokedRes = await POST(
+      new Request("http://localhost/api/analytics/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${kbnCreated.token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/list",
+          params: {},
+        }),
+      }),
+    );
+    expect(kbnRevokedRes.status).toBe(401);
 
     const token = "a".repeat(32);
     mockEnv.ANALYTICS_MCP_TOKEN = token;
@@ -702,6 +772,7 @@ describe("analytics MCP auth and HTTP route", () => {
       }),
     );
     expect(unknownOwner.status).toBe(403);
+    expect(unknownOwner.headers.get("WWW-Authenticate")).toBeNull();
     expect(((await unknownOwner.json()) as { error: { message: string } }).error.message).toBe(
       "owner_not_found",
     );
