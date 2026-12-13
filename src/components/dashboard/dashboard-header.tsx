@@ -14,7 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { HelpCircle, Landmark, LogOut, Palette, Send, Video } from "lucide-react";
+import { BarChart3, HelpCircle, Landmark, LogOut, Palette, Send, Video } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { toast } from "sonner";
 
@@ -88,6 +88,12 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
             <Link href="/youtube">
               <Video className="h-3.5 w-3.5 text-red-500" />
               YouTube
+            </Link>
+          </Button>
+          <Button variant="ghost" size="sm" asChild className="h-8 gap-1.5 text-xs">
+            <Link href="/analytics">
+              <BarChart3 className="h-3.5 w-3.5 text-violet-500" />
+              Analytics
             </Link>
           </Button>
           <Button variant="ghost" size="sm" asChild className="h-8 gap-1.5 text-xs">
