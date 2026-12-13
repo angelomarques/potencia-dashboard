@@ -15,7 +15,14 @@ export interface McpStdioProxyDoc {
 }
 
 export interface McpServerDoc {
-  id: "kanban" | "leads" | "content" | "finance" | "daisy" | "downloads";
+  id:
+    | "kanban"
+    | "leads"
+    | "content"
+    | "finance"
+    | "analytics"
+    | "daisy"
+    | "downloads";
   serverKey: string;
   name: string;
   tagline: string;
@@ -25,6 +32,7 @@ export interface McpServerDoc {
     | "Growth"
     | "Content"
     | "Operations"
+    | "Analytics"
     | "Design"
     | "Distribution";
   endpointPath: string;
@@ -57,8 +65,8 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "personal-token",
     authLabel: "Personal Bearer Token (kbn_)",
     authDetails:
-      "Mint a personal kbn_ token in the dashboard under /projects → MCP Access. Stored as a SHA-256 hash in D1 and shared with Leads, Content Studio, and Downloads MCP.",
-    tokenPlaceholder: "<YOUR_KANBAN_MCP_TOKEN>",
+      "Mint one personal kbn_ token in /projects → MCP Access (stored as a SHA-256 hash in D1). The same token works across Kanban, Leads, Content Studio, Finance, Analytics, Downloads, and Daisy Studio.",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     dashboardPath: "/projects",
     dashboardLabel: "Open Projects & Boards",
     highlights: [
@@ -159,8 +167,8 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "personal-token",
     authLabel: "Personal Bearer Token (kbn_)",
     authDetails:
-      "Uses the same personal kbn_ bearer token as Kanban MCP. Mint or revoke tokens anytime from /leads or /projects → MCP Access.",
-    tokenPlaceholder: "<YOUR_KANBAN_MCP_TOKEN>",
+      "Uses the same shared personal kbn_ bearer token as all other Potencia MCPs. Mint or revoke tokens anytime from /leads or /projects → MCP Access.",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     dashboardPath: "/leads",
     dashboardLabel: "Open Leads Tracker",
     highlights: [
@@ -271,7 +279,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "personal-token",
     authLabel: "Personal Bearer Token (kbn_)",
     authDetails:
-      "Uses the same personal kbn_ bearer token as Kanban, Leads, and Downloads MCP. Mint or revoke tokens anytime from /content → AI MCP Setup or /projects → MCP Access.",
+      "Uses the same shared personal kbn_ bearer token as all other Potencia MCPs. Mint or revoke tokens anytime from /content → AI MCP Setup or /projects → MCP Access.",
     tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     dashboardPath: "/content",
     dashboardLabel: "Open Content Studio",
@@ -406,11 +414,11 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     category: "Operations",
     endpointPath: "/api/finance/mcp",
     transport: "Streamable HTTP (stateless JSON)",
-    authKind: "env-token",
-    authLabel: "Owner Bearer Token (FINANCE_MCP_TOKEN)",
+    authKind: "personal-token",
+    authLabel: "Personal Bearer Token (kbn_)",
     authDetails:
-      "Authenticated in constant time against FINANCE_MCP_TOKEN and scoped strictly to FINANCE_MCP_OWNER_EMAIL's user ID.",
-    tokenPlaceholder: "<FINANCE_MCP_TOKEN>",
+      "Uses the same shared personal kbn_ bearer token (minted in /projects → MCP Access) and scopes all ledger reads/writes to the token owner. Legacy FINANCE_MCP_TOKEN + FINANCE_MCP_OWNER_EMAIL remain an optional fallback.",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     dashboardPath: "/financas",
     dashboardLabel: "Open Finanças",
     highlights: [
@@ -563,6 +571,120 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     ],
   },
   {
+    id: "analytics",
+    serverKey: "potencia-analytics",
+    name: "Analytics MCP",
+    tagline: "Multi-platform social metrics, daily snapshots, and Studio reports",
+    description:
+      "Push daily social media performance snapshots and per-item content stats across YouTube, TikTok, Instagram, Facebook, and WhatsApp without platform API keys, and query Studio-style analytics overviews grouped by project or platform.",
+    category: "Analytics",
+    endpointPath: "/api/analytics/mcp",
+    transport: "Streamable HTTP (stateless JSON)",
+    authKind: "personal-token",
+    authLabel: "Personal Bearer Token (kbn_)",
+    authDetails:
+      "Uses the same shared personal kbn_ bearer token (minted in /projects → MCP Access) and scopes every account and snapshot to the token owner. Legacy ANALYTICS_MCP_TOKEN + ANALYTICS_MCP_OWNER_EMAIL remain an optional fallback.",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
+    dashboardPath: "/analytics",
+    dashboardLabel: "Open Analytics",
+    highlights: [
+      "Idempotent daily snapshots & batch backfills (up to 500 per call)",
+      "Links social accounts to Dashboard Projects via projectSlug",
+      "Covers YouTube, TikTok, Instagram, Facebook, and WhatsApp",
+    ],
+    tools: [
+      {
+        name: "list_projects",
+        summary:
+          "List Dashboard Projects so agents can discover valid projectSlug values for linking social accounts.",
+      },
+      {
+        name: "list_accounts",
+        summary:
+          "List registered social media accounts for the owner, optionally filtered by platform, projectSlug, or inactive status.",
+        keyArgs: ["platform?", "projectSlug?", "includeInactive?"],
+      },
+      {
+        name: "upsert_account",
+        summary:
+          "Idempotently create or update a social media account keyed by (platform, handle), optionally linked to a Dashboard Project.",
+        keyArgs: ["platform", "handle", "displayName", "projectSlug?", "isActive?"],
+      },
+      {
+        name: "delete_account",
+        summary:
+          "Delete a social media account (and cascade-delete its snapshots and content items) by accountId or (platform, handle).",
+        keyArgs: ["accountId?", "platform?", "handle?"],
+      },
+      {
+        name: "record_daily_snapshot",
+        summary:
+          "Idempotently upsert one daily metrics snapshot for an account on snapshotDate (YYYY-MM-DD).",
+        keyArgs: [
+          "accountId?",
+          "platform?",
+          "handle?",
+          "snapshotDate",
+          "views?",
+          "reach?",
+          "followersTotal?",
+        ],
+      },
+      {
+        name: "record_daily_snapshots_batch",
+        summary:
+          "Batch upsert up to 500 daily snapshots in one call for 7d/28d Studio backfills.",
+        keyArgs: ["snapshots"],
+      },
+      {
+        name: "list_daily_snapshots",
+        summary:
+          "List recorded daily snapshots filtered by accountId, platform, projectSlug, startDate, endDate, and limit.",
+        keyArgs: [
+          "accountId?",
+          "platform?",
+          "projectSlug?",
+          "startDate?",
+          "endDate?",
+          "limit?",
+        ],
+      },
+      {
+        name: "upsert_content_item",
+        summary:
+          "Idempotently create or update a video, short, reel, post, story, broadcast, status, or live item keyed by (account, externalId).",
+        keyArgs: [
+          "accountId?",
+          "platform?",
+          "handle?",
+          "externalId",
+          "title",
+          "contentType?",
+          "publishedOn",
+          "views?",
+        ],
+      },
+      {
+        name: "upsert_content_items_batch",
+        summary:
+          "Batch upsert up to 500 content items in one call (accepting accountId or platform + handle).",
+        keyArgs: ["items"],
+      },
+      {
+        name: "list_content_items",
+        summary:
+          "List recorded content items ordered by views descending, filtered by accountId, platform, projectSlug, contentType, and limit.",
+        keyArgs: ["accountId?", "platform?", "projectSlug?", "contentType?", "limit?"],
+      },
+      {
+        name: "get_analytics_overview",
+        summary:
+          "Compute Studio-style analytics overview: KPIs with period deltas, daily series, platform breakdown, account summaries, and top content.",
+        keyArgs: ["platform?", "projectSlug?", "accountId?", "range?", "asOf?"],
+      },
+    ],
+  },
+  {
     id: "daisy",
     serverKey: "daisy-studio",
     name: "Daisy Studio MCP",
@@ -572,11 +694,11 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     category: "Design",
     endpointPath: "/api/mcp",
     transport: "Streamable HTTP + optional local stdio proxy",
-    authKind: "env-token",
-    authLabel: "Per-Agent Bearer Token (DAISY_MCP_TOKENS)",
+    authKind: "admin-token",
+    authLabel: "Personal Token (kbn_) + Owner Email",
     authDetails:
-      "Configured via comma-separated agent:token pairs in DAISY_MCP_TOKENS. Agent names are attached to event IDs and chat messages; revoke an agent by removing its entry.",
-    tokenPlaceholder: "<DAISY_MCP_TOKEN>",
+      "Uses the same shared personal kbn_ token (minted in /projects → MCP Access) with Daisy owner email enforcement (DAISY_OWNER_EMAIL in production), deriving agent attribution from the token label. Legacy DAISY_MCP_TOKENS pairs remain an optional fallback.",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     dashboardPath: "/daisy",
     dashboardLabel: "Open Daisy Studio",
     highlights: [
@@ -648,8 +770,8 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "admin-token",
     authLabel: "Personal Token (kbn_) + Admin Allowlist",
     authDetails:
-      "Uses the same personal kbn_ token as Kanban & Leads MCP, plus an admin email allowlist (DOWNLOADS_ADMIN_EMAILS; fails closed with 403 if unset).",
-    tokenPlaceholder: "<YOUR_KBN_TOKEN>",
+      "Uses the same shared personal kbn_ token as all other Potencia MCPs, plus an admin email allowlist (DOWNLOADS_ADMIN_EMAILS, falling back to DAISY_OWNER_EMAIL; fails closed with 403 if unset).",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     publicFeedPath: "/api/downloads/public",
     highlights: [
       "Immutable R2 keys (downloads/<slug>/<version>/<fileName>) prevent CDN staleness",

@@ -20,7 +20,7 @@ import { getMcpCatalogStats, MCP_CATALOG } from "@/lib/mcps/catalog";
 export const metadata: Metadata = {
   title: "MCP Servers",
   description:
-    "Public reference for all Potencia Dashboard Model Context Protocol (MCP) servers: Kanban, Leads, Content Studio, Finance, Daisy Studio, and Downloads.",
+    "Public reference for all Potencia Dashboard Model Context Protocol (MCP) servers: Kanban, Leads, Content Studio, Finance, Analytics, Daisy Studio, and Downloads.",
 };
 
 export default function PublicMcpsPage() {
@@ -225,8 +225,9 @@ export default function PublicMcpsPage() {
                     /content
                   </Link>
                   , and open MCP Access / Setup. One personal{" "}
-                  <code>kbn_</code> token works for Kanban, Leads, Content
-                  Studio, and Downloads (admin emails only).
+                  <code>kbn_</code> token works across all 7 endpoints: Kanban,
+                  Leads, Content Studio, Finance, Analytics, plus Downloads and
+                  Daisy Studio (owner/admin emails).
                 </p>
               </Card>
 
@@ -235,15 +236,17 @@ export default function PublicMcpsPage() {
                   <ShieldCheck className="h-4 w-4" />
                 </div>
                 <h3 className="text-sm font-semibold">
-                  Environment-Managed Tokens
+                  Optional Legacy Env Fallbacks
                 </h3>
                 <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
-                  <strong>Finance MCP</strong> uses{" "}
-                  <code>FINANCE_MCP_TOKEN</code> scoped to{" "}
-                  <code>FINANCE_MCP_OWNER_EMAIL</code>.{" "}
-                  <strong>Daisy Studio MCP</strong> uses per-agent{" "}
-                  <code>agent:token</code> pairs in{" "}
-                  <code>DAISY_MCP_TOKENS</code>, compared in constant time.
+                  No env tokens are required when using a personal{" "}
+                  <code>kbn_</code> token. <strong>Finance MCP</strong> (
+                  <code>FINANCE_MCP_TOKEN</code>),{" "}
+                  <strong>Analytics MCP</strong> (
+                  <code>ANALYTICS_MCP_TOKEN</code>), and{" "}
+                  <strong>Daisy Studio MCP</strong> (
+                  <code>DAISY_MCP_TOKENS</code>) still accept legacy env tokens
+                  in constant time as optional fallbacks.
                 </p>
               </Card>
 

@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
+  BarChart3,
   Check,
   ChevronDown,
   ChevronUp,
@@ -63,6 +64,11 @@ const SERVER_META: Record<
     accentClass: "text-emerald-700 dark:text-emerald-300",
     iconBgClass: "bg-emerald-600/10 text-emerald-700 border-emerald-600/20",
   },
+  analytics: {
+    icon: BarChart3,
+    accentClass: "text-indigo-600 dark:text-indigo-400",
+    iconBgClass: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20",
+  },
   daisy: {
     icon: Palette,
     accentClass: "text-pink-600 dark:text-pink-400",
@@ -81,6 +87,7 @@ const CATEGORIES = [
   "Growth",
   "Content",
   "Operations",
+  "Analytics",
   "Design",
   "Distribution",
 ] as const;
@@ -243,8 +250,16 @@ function McpServerCard({ server, query }: McpServerCardProps) {
           <div className="flex items-start gap-2.5 rounded-lg border border-border/70 bg-background px-3 py-2">
             <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
             <div className="min-w-0">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Authentication &middot; {server.authLabel}
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span>Authentication &middot; {server.authLabel}</span>
+                <Badge
+                  variant="outline"
+                  className="h-4 px-1.5 text-[10px] font-medium normal-case tracking-normal"
+                >
+                  {server.authKind === "admin-token"
+                    ? "Admin / owner check"
+                    : "Personal kbn_"}
+                </Badge>
               </div>
               <p className="text-xs text-muted-foreground leading-snug mt-0.5">
                 {server.authDetails}

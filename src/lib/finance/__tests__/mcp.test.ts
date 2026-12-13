@@ -5,6 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { splitSql } from "../../../../scripts/d1-migrate-lib.mjs";
+import { clearMemoryRateLimits } from "@/lib/daisy/ratelimit";
+import {
+  createUserMcpToken,
+  revokeUserMcpToken,
+} from "@/lib/kanban/mcp/tokens";
 import { authenticateFinanceMcpHeader } from "../mcp/auth";
 import { createFinanceMcpServer } from "../mcp/server";
 import { markTransactionPaid } from "../repo";
@@ -54,6 +59,7 @@ function createSqliteTestDb(): SqliteDbInstance {
   db.exec("PRAGMA foreign_keys = ON");
   for (const stmt of [
     ...readMigration("migrations/0001_init.sql"),
+    ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
     ...readMigration("migrations/0009_finance.sql"),
     ...readMigration("migrations/0011_finance_hierarchy.sql"),
     ...readMigration("migrations/0012_finance_project_incomes.sql"),
@@ -706,6 +712,22 @@ describe("finance MCP", () => {
 });
 
 describe("finance MCP auth", () => {
+  let testDb: SqliteDbInstance;
+
+  beforeEach(() => {
+    process.env.CLOUDFLARE_ACCOUNT_ID = "acct";
+    process.env.D1_DATABASE_ID = "db";
+    process.env.CLOUDFLARE_API_TOKEN = "token";
+    clearMemoryRateLimits();
+    testDb = createSqliteTestDb();
+    setTestDb(testDb);
+  });
+
+  afterEach(() => {
+    setTestDb(null);
+    testDb.db.close();
+  });
+
   it("rejects a missing or wrong bearer and an unknown owner", async () => {
     const lookup = async (email: string) => (email === "alice@potencia.test" ? "user_alice" : null);
     const missing = await authenticateFinanceMcpHeader(null, "x".repeat(24), "alice@potencia.test", lookup);
@@ -738,16 +760,75 @@ describe("finance MCP auth", () => {
     expect(unconfigured).toEqual({ ok: false, status: 503, code: "finance_mcp_not_configured" });
   });
 
-  it("returns 503 from the route when the token is not configured", async () => {
-    const response = await POST(
+  it("authenticates personal kbn_ tokens on the route and returns 401 when missing, invalid, or revoked", async () => {
+    const missing = await POST(
       new Request("http://localhost/api/finance/mcp", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: "{}",
       }),
     );
-    expect(response.status).toBe(503);
-    const body = (await response.json()) as { error: { message: string } };
-    expect(body.error.message).toBe("finance_mcp_not_configured");
+    expect(missing.status).toBe(401);
+    expect(missing.headers.get("WWW-Authenticate")).toBe(
+      'Bearer realm="finance-mcp"',
+    );
+    const missingBody = (await missing.json()) as { error: { message: string } };
+    expect(missingBody.error.message).toBe("missing_authorization");
+
+    const unknown = await POST(
+      new Request("http://localhost/api/finance/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${"x".repeat(32)}`,
+        },
+        body: "{}",
+      }),
+    );
+    expect(unknown.status).toBe(401);
+    const unknownBody = (await unknown.json()) as { error: { message: string } };
+    expect(unknownBody.error.message).toBe("unauthorized");
+
+    const created = await createUserMcpToken("user_alice", "Finance Agent");
+    const okRes = await POST(
+      new Request("http://localhost/api/finance/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${created.token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/list",
+          params: {},
+        }),
+      }),
+    );
+    expect(okRes.status).toBe(200);
+    const okJson = (await okRes.json()) as {
+      result?: { tools?: { name: string }[] };
+    };
+    expect(okJson.result?.tools?.map((t) => t.name).sort()).toEqual(TOOL_NAMES);
+
+    await revokeUserMcpToken("user_alice", created.record.id);
+    const revokedRes = await POST(
+      new Request("http://localhost/api/finance/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${created.token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/list",
+          params: {},
+        }),
+      }),
+    );
+    expect(revokedRes.status).toBe(401);
   });
 });

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useSyncExternalStore } from "react";
-import { Bot, Check, Copy, KeyRound, Terminal } from "lucide-react";
+import Link from "next/link";
+import { ArrowUpRight, Bot, Check, Copy, KeyRound, Terminal } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,8 +32,16 @@ const MCP_TOOLS = [
     summary: "List Dashboard Projects so agents can link accounts with projectSlug.",
   },
   {
+    name: "list_accounts",
+    summary: "List registered social accounts filtered by platform, projectSlug, or status.",
+  },
+  {
     name: "upsert_account",
     summary: "Create or update a YouTube, TikTok, Instagram, Facebook, or WhatsApp channel.",
+  },
+  {
+    name: "delete_account",
+    summary: "Delete a social account and cascade its snapshots and content items.",
   },
   {
     name: "record_daily_snapshot",
@@ -40,11 +49,23 @@ const MCP_TOOLS = [
   },
   {
     name: "record_daily_snapshots_batch",
-    summary: "Sync or backfill multiple daily snapshots in one batch request.",
+    summary: "Sync or backfill up to 500 daily snapshots in one batch request.",
+  },
+  {
+    name: "list_daily_snapshots",
+    summary: "List recorded daily snapshots with date, platform, and project filters.",
   },
   {
     name: "upsert_content_item",
     summary: "Upsert individual videos, shorts, reels, posts, or WhatsApp broadcasts.",
+  },
+  {
+    name: "upsert_content_items_batch",
+    summary: "Batch upsert up to 500 content items in a single request.",
+  },
+  {
+    name: "list_content_items",
+    summary: "List recorded content items ordered by views descending.",
   },
   {
     name: "get_analytics_overview",
@@ -64,7 +85,7 @@ export function McpSetupDialog({ open, onOpenChange }: McpSetupDialogProps) {
           type: "streamable-http",
           url: endpointUrl,
           headers: {
-            Authorization: "Bearer ${ANALYTICS_MCP_TOKEN}",
+            Authorization: "Bearer <YOUR_POTENCIA_MCP_TOKEN>",
           },
         },
       },
@@ -124,22 +145,29 @@ export function McpSetupDialog({ open, onOpenChange }: McpSetupDialogProps) {
             </div>
           </div>
 
-          <div className="rounded-lg border border-border/80 bg-muted/25 p-3 space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <KeyRound className="h-3.5 w-3.5 text-amber-500" />
-              Required Server Environment Variables
-            </div>
-            <div className="grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-2">
-              <div className="rounded border bg-background px-2.5 py-1.5 font-mono">
-                ANALYTICS_MCP_TOKEN
+          <div className="rounded-lg border border-border/80 bg-muted/25 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <KeyRound className="h-3.5 w-3.5 text-primary" />
+                Shared Personal Token (kbn_)
               </div>
-              <div className="rounded border bg-background px-2.5 py-1.5 font-mono">
-                ANALYTICS_MCP_OWNER_EMAIL
-              </div>
+              <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" asChild>
+                <Link href="/projects" onClick={() => onOpenChange(false)}>
+                  Manage in /projects
+                  <ArrowUpRight className="h-3 w-3" />
+                </Link>
+              </Button>
             </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Analytics MCP uses the same personal <code className="font-mono">kbn_</code> bearer
+              token minted in <strong className="text-foreground">/projects → MCP Access</strong>{" "}
+              and shared across Kanban, Leads, Content Studio, Finance, Downloads, and Daisy
+              Studio. No extra environment variables are required.
+            </p>
             <p className="text-[11px] text-muted-foreground">
-              Bearer token (24+ chars) authenticates agent calls and scopes every account and
-              snapshot to the owner email&apos;s workspace.
+              Optional fallback: legacy <code className="font-mono">ANALYTICS_MCP_TOKEN</code> and{" "}
+              <code className="font-mono">ANALYTICS_MCP_OWNER_EMAIL</code> remain supported if
+              configured.
             </p>
           </div>
 
