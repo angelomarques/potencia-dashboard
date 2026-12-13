@@ -21,6 +21,7 @@ import {
   type KanbanBoardData,
   type KanbanColumnData,
   type KanbanCardData,
+  type KanbanCardAttachmentCounts,
   type CardPriority,
 } from "@/types/kanban";
 import { Button } from "@/components/ui/button";
@@ -297,13 +298,27 @@ export function KanbanBoard({
     setDialogOpen(true);
   };
 
+  const handleAttachmentsChanged = useCallback(
+    (cardId: string, counts: KanbanCardAttachmentCounts) => {
+      setCards((prev) =>
+        prev.map((c) =>
+          c.id === cardId ? { ...c, attachment_counts: counts } : c,
+        ),
+      );
+      setEditingCard((prev) =>
+        prev && prev.id === cardId ? { ...prev, attachment_counts: counts } : prev,
+      );
+    },
+    [],
+  );
+
   const handleSaveCard = async (cardData: {
     id?: string;
     title: string;
     description: string;
     priority: CardPriority;
     columnId: string;
-  }) => {
+  }): Promise<KanbanCardData> => {
     if (cardData.id) {
       // Edit mode
       const res = await fetch(`/api/cards/${cardData.id}`, {
@@ -327,6 +342,7 @@ export function KanbanBoard({
         prev.map((c) => (c.id === updatedCard.id ? updatedCard : c)),
       );
       toast.success("Card updated successfully");
+      return updatedCard as KanbanCardData;
     } else {
       // Create mode
       const res = await fetch("/api/cards", {
@@ -349,6 +365,7 @@ export function KanbanBoard({
       const { card: createdCard } = await res.json();
       setCards((prev) => [...prev, createdCard]);
       toast.success("Card created successfully");
+      return createdCard as KanbanCardData;
     }
   };
 
@@ -476,6 +493,7 @@ export function KanbanBoard({
         initialColumnId={targetColumnId}
         card={editingCard}
         onSave={handleSaveCard}
+        onAttachmentsChanged={handleAttachmentsChanged}
       />
     </div>
   );

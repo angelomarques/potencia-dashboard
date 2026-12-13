@@ -10,7 +10,13 @@ export const dynamic = "force-dynamic";
 export default async function FinancasPage({
   searchParams,
 }: {
-  searchParams: Promise<{ month?: string; year?: string; scope?: string; asOf?: string }>;
+  searchParams: Promise<{
+    month?: string;
+    year?: string;
+    scope?: string;
+    asOf?: string;
+    project?: string;
+  }>;
 }) {
   const session = await getSession();
   if (!session?.user) redirect("/sign-in");
@@ -25,6 +31,7 @@ export default async function FinancasPage({
         year: sp.year,
         scope: sp.scope,
         asOf: sp.asOf,
+        project: sp.project,
       }),
     );
   } catch (err) {
@@ -40,7 +47,7 @@ export default async function FinancasPage({
   return (
     <div className="flex-1 overflow-y-auto">
       <FinanceDashboard
-        key={`${periodKey}-${screen.report.query.scope}`}
+        key={`${periodKey}-${screen.report.query.scope}-${screen.report.query.projectId ?? "all"}`}
         initial={screen}
       />
     </div>

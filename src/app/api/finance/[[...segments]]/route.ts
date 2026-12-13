@@ -7,19 +7,25 @@ import {
   parseGoalItems,
   parseInstitutionWrite,
   parsePayAmount,
+  parseProjectIncomeDraft,
   parseTransactionDraft,
   parseTransactionPatch,
 } from "@/lib/finance/parse";
 import {
   createCategory,
   createInstitution,
+  createProjectIncome,
   createTransactions,
   deleteCategory,
   deleteInstitution,
+  deleteProjectIncome,
   deleteTransaction,
   draftOf,
+  ensureFinanceDefaults,
   financeStorageConfigured,
   getTransaction,
+  listInstitutions,
+  listProjectIncomes,
   loadFinanceScreen,
   markTransactionPaid,
   replaceBudgets,
@@ -58,6 +64,7 @@ function queryFrom(request: NextRequest) {
     year: searchParams.get("year"),
     scope: searchParams.get("scope"),
     asOf: searchParams.get("asOf"),
+    project: searchParams.get("project"),
   });
 }
 
@@ -103,6 +110,15 @@ export async function GET(
         billSummaries: screen.report.billSummaries,
       });
     }
+    if (segments.length === 1 && segments[0] === "project-incomes") {
+      await ensureFinanceDefaults(auth.userId);
+      const project = request.nextUrl.searchParams.get("project");
+      const [projectIncomes, institutions] = await Promise.all([
+        listProjectIncomes(auth.userId, project),
+        listInstitutions(auth.userId),
+      ]);
+      return NextResponse.json({ projectIncomes, institutions });
+    }
     return NextResponse.json({ error: "Route not found" }, { status: 404 });
   } catch (err) {
     return errorResponse(err);
@@ -140,6 +156,10 @@ export async function POST(
       const parsed = parseInstitutionWrite(body);
       const institution = await createInstitution(auth.userId, parsed.name, parsed.roleNote);
       return NextResponse.json({ institution }, { status: 201 });
+    }
+    if (segments.length === 1 && segments[0] === "project-incomes") {
+      const created = await createProjectIncome(auth.userId, parseProjectIncomeDraft(body));
+      return NextResponse.json(created, { status: 201 });
     }
     return NextResponse.json({ error: "Route not found" }, { status: 404 });
   } catch (err) {
@@ -235,6 +255,10 @@ export async function DELETE(
     if (segments.length === 2 && segments[0] === "institutions") {
       await deleteInstitution(auth.userId, segments[1]);
       return NextResponse.json({ ok: true });
+    }
+    if (segments.length === 2 && segments[0] === "project-incomes") {
+      const result = await deleteProjectIncome(auth.userId, segments[1]);
+      return NextResponse.json({ ok: true, ...result });
     }
     return NextResponse.json({ error: "Route not found" }, { status: 404 });
   } catch (err) {

@@ -56,6 +56,7 @@ function createSqliteTestDb(): SqliteDbInstance {
     ...readMigration("migrations/0001_init.sql"),
     ...readMigration("migrations/0009_finance.sql"),
     ...readMigration("migrations/0011_finance_hierarchy.sql"),
+    ...readMigration("migrations/0012_finance_project_incomes.sql"),
   ]) {
     db.exec(stmt);
   }
@@ -90,9 +91,11 @@ function createSqliteTestDb(): SqliteDbInstance {
 const TOOL_NAMES = [
   "create_category",
   "create_institution",
+  "create_project_income",
   "create_transaction",
   "delete_category",
   "delete_institution",
+  "delete_project_income",
   "delete_transaction",
   "get_month_summary",
   "get_overview",
@@ -101,6 +104,7 @@ const TOOL_NAMES = [
   "list_categories",
   "list_income_goals",
   "list_institutions",
+  "list_project_incomes",
   "list_transactions",
   "mark_transaction_paid",
   "set_budget",
