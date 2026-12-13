@@ -65,7 +65,7 @@ async function ensureAuthenticated(context, page) {
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign In" }).click();
-    await page.waitForURL(/\/projects/, { timeout: 15_000 });
+    await page.waitForURL(/\/(home|projects)/, { timeout: 15_000 });
     return true;
   }
   return false;
@@ -112,7 +112,7 @@ page.on("pageerror", (err) => {
 try {
   if (feature === "auth-gate") {
     // 1. Protected routes redirect to /sign-in
-    for (const route of ["/projects", "/youtube", "/help-center", "/financas"]) {
+    for (const route of ["/home", "/projects", "/youtube", "/help-center", "/financas"]) {
       await page.goto(`${baseUrl}${route}`, { waitUntil: "networkidle" });
       const landed = page.url();
       record(`redirect ${route}`, landed.includes("/sign-in"), `landed at ${landed}`);

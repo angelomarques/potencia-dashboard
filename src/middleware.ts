@@ -55,6 +55,8 @@ export function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/home",
+    "/home/:path*",
     "/board/:path*",
     "/projects/:path*",
     "/dashboard/:path*",
