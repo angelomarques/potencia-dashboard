@@ -36,8 +36,10 @@ export interface LeadsReportSummary {
   lostLeads: number;
   totalOutreachLogs: number;
   leadsApproachedToday: number;
+  leadsApproachedThisWeek: number;
   leadsApproachedLast7Days: number;
   approachesToday: number;
+  approachesThisWeek: number;
   avgTouchesPerContactedLead: number;
   contactRatePercent: number;
   replyRatePercent: number;
@@ -122,6 +124,13 @@ export function computeLeadsReport(
 
   const soonHorizonMs = now + 3 * 24 * 60 * 60 * 1000; // next 72 hours
   const startOfTodayMs = startOfLocalDayMs(now);
+  const startOfToday = new Date(startOfTodayMs);
+  const daysSinceMonday = (startOfToday.getDay() + 6) % 7;
+  const startOfWeekMs = new Date(
+    startOfToday.getFullYear(),
+    startOfToday.getMonth(),
+    startOfToday.getDate() - daysSinceMonday,
+  ).getTime();
   const startOfTomorrowMs = startOfTodayMs + 24 * 60 * 60 * 1000;
   const startOfLast7DaysMs =
     startOfTodayMs - (LEAD_OUTREACH_WINDOW_DAYS - 1) * 24 * 60 * 60 * 1000;
@@ -201,7 +210,9 @@ export function computeLeadsReport(
   }
 
   let approachesToday = 0;
+  let approachesThisWeek = 0;
   const leadsApproachedTodaySet = new Set<string>();
+  const leadsApproachedThisWeekSet = new Set<string>();
   const leadsApproachedLast7DaysSet = new Set<string>();
   const leadIdsWithLogs = new Set<string>();
 
@@ -217,13 +228,20 @@ export function computeLeadsReport(
     }
     channelMap.set(log.channel, chStats);
 
-    if (
-      leadProjectById.has(log.leadId) &&
-      log.direction === "outbound" &&
-      log.approachedAt >= startOfLast7DaysMs &&
-      log.approachedAt < startOfTomorrowMs
-    ) {
-      leadsApproachedLast7DaysSet.add(log.leadId);
+    if (leadProjectById.has(log.leadId) && log.direction === "outbound") {
+      if (
+        log.approachedAt >= startOfLast7DaysMs &&
+        log.approachedAt < startOfTomorrowMs
+      ) {
+        leadsApproachedLast7DaysSet.add(log.leadId);
+      }
+      if (
+        log.approachedAt >= startOfWeekMs &&
+        log.approachedAt < startOfTomorrowMs
+      ) {
+        approachesThisWeek++;
+        leadsApproachedThisWeekSet.add(log.leadId);
+      }
       if (
         log.approachedAt >= startOfTodayMs &&
         log.approachedAt < startOfTomorrowMs
@@ -245,6 +263,12 @@ export function computeLeadsReport(
       leadsApproachedLast7DaysSet.add(lead.id);
     }
     if (
+      lead.lastContactedAt >= startOfWeekMs &&
+      lead.lastContactedAt < startOfTomorrowMs
+    ) {
+      leadsApproachedThisWeekSet.add(lead.id);
+    }
+    if (
       lead.lastContactedAt >= startOfTodayMs &&
       lead.lastContactedAt < startOfTomorrowMs
     ) {
@@ -253,6 +277,7 @@ export function computeLeadsReport(
   }
 
   const leadsApproachedToday = leadsApproachedTodaySet.size;
+  const leadsApproachedThisWeek = leadsApproachedThisWeekSet.size;
   const leadsApproachedLast7Days = leadsApproachedLast7DaysSet.size;
 
   const totalLeads = leads.length;
@@ -299,8 +324,10 @@ export function computeLeadsReport(
     lostLeads,
     totalOutreachLogs,
     leadsApproachedToday,
+    leadsApproachedThisWeek,
     leadsApproachedLast7Days,
     approachesToday,
+    approachesThisWeek,
     avgTouchesPerContactedLead,
     contactRatePercent: roundPercent(contactedLeads, totalLeads),
     replyRatePercent: roundPercent(engagedLeads, contactedLeads),
