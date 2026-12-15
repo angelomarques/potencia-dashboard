@@ -1,10 +1,5 @@
 import React from "react";
-import {
-  leadsStorageConfigured,
-  listAllOutreachLogs,
-  listAvailableLeadProjects,
-  listLeads,
-} from "@/lib/leads/repo";
+import { leadsStorageConfigured, loadLeadsScreen } from "@/lib/leads/repo";
 import { LeadsDashboard } from "@/components/leads/leads-dashboard";
 
 export const dynamic = "force-dynamic";
@@ -14,13 +9,11 @@ interface LeadsPageProps {
 }
 
 export default async function LeadsPage({ searchParams }: LeadsPageProps) {
-  const { project } = await searchParams;
+  const [{ project }, { projects, leads, logs }] = await Promise.all([
+    searchParams,
+    loadLeadsScreen(),
+  ]);
   const storageConfigured = leadsStorageConfigured();
-  const projects = await listAvailableLeadProjects();
-
-  const [leads, logs] = storageConfigured
-    ? await Promise.all([listLeads(), listAllOutreachLogs()])
-    : [[], []];
 
   const initialProjectFilter =
     project && projects.some((p) => p.slug === project) ? project : "all";

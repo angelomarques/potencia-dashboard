@@ -1,4 +1,4 @@
-import { d1Query } from "@/lib/db/d1-http";
+import { d1BatchQuery } from "@/lib/db/d1-http";
 import { getAttachmentCountsForBoard } from "@/lib/kanban/attachments";
 import type {
   KanbanBoardData,
@@ -64,22 +64,25 @@ export async function loadKanbanBoardForProject(
 ): Promise<LoadedKanbanBoard> {
   const boardId = project.boardId;
 
-  const [boardRes, colRes, cardRes, attachmentCounts] = await Promise.all([
-    d1Query<KanbanBoardData>("SELECT * FROM boards WHERE id = ? LIMIT 1", [
-      boardId,
+  const [[boardRes, colRes, cardRes], attachmentCounts] = await Promise.all([
+    d1BatchQuery([
+      {
+        sql: "SELECT * FROM boards WHERE id = ? LIMIT 1",
+        params: [boardId],
+      },
+      {
+        sql: "SELECT * FROM columns WHERE board_id = ? ORDER BY position ASC",
+        params: [boardId],
+      },
+      {
+        sql: "SELECT * FROM cards WHERE board_id = ? ORDER BY position ASC, created_at ASC",
+        params: [boardId],
+      },
     ]),
-    d1Query<KanbanColumnData>(
-      "SELECT * FROM columns WHERE board_id = ? ORDER BY position ASC",
-      [boardId],
-    ),
-    d1Query<KanbanCardData>(
-      "SELECT * FROM cards WHERE board_id = ? ORDER BY position ASC, created_at ASC",
-      [boardId],
-    ),
     getAttachmentCountsForBoard(boardId),
   ]);
 
-  const board = boardRes.results[0] || {
+  const board = (boardRes?.results[0] as unknown as KanbanBoardData | undefined) || {
     id: boardId,
     app_id: project.appId,
     name: `${project.name} Board`,
@@ -90,11 +93,11 @@ export async function loadKanbanBoardForProject(
   };
 
   const columns =
-    colRes.results && colRes.results.length > 0
-      ? colRes.results
+    colRes?.results && colRes.results.length > 0
+      ? (colRes.results as unknown as KanbanColumnData[])
       : defaultColumnsForBoard(boardId);
 
-  const cards = (cardRes.results || []).map((card) => {
+  const cards = ((cardRes?.results as unknown as KanbanCardData[]) || []).map((card) => {
     const counts = attachmentCounts.get(card.id);
     return counts ? { ...card, attachment_counts: counts } : card;
   });

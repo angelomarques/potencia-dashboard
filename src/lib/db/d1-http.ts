@@ -56,9 +56,20 @@ export async function d1Query<T = Record<string, unknown>>(
   };
 }
 
-export async function d1Batch(
-  statements: { sql: string; params?: unknown[] }[],
-): Promise<void> {
+export type D1Statement = {
+  sql: string;
+  params?: unknown[];
+};
+
+export type D1QueryResult<T = Record<string, unknown>> = {
+  results: T[];
+  meta?: Record<string, unknown>;
+};
+
+export async function d1BatchQuery(
+  statements: D1Statement[],
+): Promise<D1QueryResult[]> {
+  if (statements.length === 0) return [];
   const accountId = env("CLOUDFLARE_ACCOUNT_ID");
   const dbId = env("D1_DATABASE_ID");
   const token = env("CLOUDFLARE_API_TOKEN");
@@ -84,6 +95,15 @@ export async function d1Batch(
     const msg = data.errors?.[0]?.message ?? `D1 batch failed (${res.status})`;
     throw new Error(msg);
   }
-  const bad = data.result?.findIndex((r) => r.success === false) ?? -1;
+  const results = data.result ?? [];
+  const bad = results.findIndex((r) => r.success === false);
   if (bad !== -1) throw new Error(`D1 batch failed at statement ${bad + 1}`);
+  return results.map((entry) => ({
+    results: (entry.results ?? []) as Record<string, unknown>[],
+    meta: entry.meta as Record<string, unknown> | undefined,
+  }));
+}
+
+export async function d1Batch(statements: D1Statement[]): Promise<void> {
+  await d1BatchQuery(statements);
 }
