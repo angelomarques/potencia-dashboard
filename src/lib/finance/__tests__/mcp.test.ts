@@ -43,6 +43,15 @@ vi.mock("@/lib/db/d1-http", () => ({
     if (!inst) throw new Error("Test DB not initialized");
     return inst.batch(statements);
   },
+  d1BatchQuery: async (statements: { sql: string; params?: unknown[] }[]) => {
+    const inst = getTestDb();
+    if (!inst) throw new Error("Test DB not initialized");
+    const out = [];
+    for (const s of statements) {
+      out.push(await inst.query(s.sql, s.params ?? []));
+    }
+    return out;
+  },
 }));
 
 function readMigration(rel: string): string[] {

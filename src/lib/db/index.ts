@@ -25,4 +25,4 @@ const proxy: AsyncRemoteCallback = async (sql, params, method) => {
 export const db = drizzle(proxy, { schema, logger: false });
 
 export { schema };
-export { d1Query, d1Batch } from "./d1-http";
+export { d1Query, d1Batch, d1BatchQuery } from "./d1-http";

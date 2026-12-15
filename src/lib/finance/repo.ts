@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { d1Batch, d1Query } from "@/lib/db/d1-http";
+import { d1Batch, d1BatchQuery, d1Query } from "@/lib/db/d1-http";
 import { captureServerEvent } from "@/lib/posthog/capture";
 import { addMonths, CENTS_LIMIT } from "./money";
 import {
@@ -168,48 +168,170 @@ export async function findUserIdByEmail(email: string): Promise<string | null> {
   return results[0]?.id ?? null;
 }
 
-export async function listCategories(userId: string): Promise<FinanceCategory[]> {
-  const { results } = await d1Query<{
-    id: string;
-    name: string;
-    sort_order: number;
-    created_at: number;
-    updated_at: number;
-  }>(
-    `SELECT id, name, sort_order, created_at, updated_at
-     FROM finance_categories WHERE user_id = ? ORDER BY sort_order, name`,
-    [userId],
-  );
-  return results.map((row) => ({
+type CategoryRow = {
+  id: string;
+  name: string;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+};
+
+type InstitutionRow = {
+  id: string;
+  name: string;
+  role_note: string;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+};
+
+type BudgetRow = {
+  id: string;
+  category_id: string;
+  year_month: string;
+  amount_cents: number;
+};
+
+type GoalRow = {
+  id: string;
+  year: number;
+  month: number;
+  stream: string;
+  amount_cents: number;
+};
+
+type PriorBalanceRow = {
+  scope: string;
+  estimated_cents: number;
+  realized_cents: number;
+};
+
+const CATEGORIES_SQL = `SELECT id, name, sort_order, created_at, updated_at
+  FROM finance_categories WHERE user_id = ? ORDER BY sort_order, name`;
+
+const INSTITUTIONS_SQL = `SELECT id, name, role_note, sort_order, created_at, updated_at
+  FROM finance_institutions WHERE user_id = ? ORDER BY sort_order, name`;
+
+const TRANSACTIONS_FOR_YEAR_SQL = `SELECT ${TX_COLUMNS} FROM finance_transactions
+  WHERE user_id = ?
+    AND (
+      (parent_id IS NULL AND occurred_on >= ? AND occurred_on <= ?)
+      OR parent_id IN (
+        SELECT id FROM finance_transactions
+        WHERE user_id = ? AND entry_kind = 'bill' AND occurred_on >= ? AND occurred_on <= ?
+      )
+    )
+  ORDER BY occurred_on DESC, created_at DESC`;
+
+const BUDGETS_FOR_YEAR_SQL = `SELECT id, category_id, year_month, amount_cents
+  FROM finance_budgets WHERE user_id = ? AND year_month LIKE ?`;
+
+const GOALS_FOR_YEAR_SQL = `SELECT id, year, month, stream, amount_cents
+  FROM finance_income_goals WHERE user_id = ? AND year = ?`;
+
+const PRIOR_YEAR_BALANCE_SQL = `WITH prior_bills AS (
+    SELECT id, scope, status, amount_cents
+    FROM finance_transactions
+    WHERE user_id = ? AND entry_kind = 'bill' AND occurred_on < ?
+  ),
+  bill_children_totals AS (
+    SELECT parent_id, COALESCE(SUM(amount_cents), 0) AS children_total_cents
+    FROM finance_transactions
+    WHERE user_id = ? AND parent_id IN (SELECT id FROM prior_bills)
+    GROUP BY parent_id
+  ),
+  effective_prior AS (
+    SELECT scope, type, status, amount_cents
+    FROM finance_transactions
+    WHERE user_id = ? AND parent_id IS NULL AND entry_kind <> 'bill' AND occurred_on < ?
+    UNION ALL
+    SELECT c.scope, c.type, b.status, c.amount_cents
+    FROM finance_transactions c
+    JOIN prior_bills b ON c.parent_id = b.id
+    WHERE c.user_id = ?
+    UNION ALL
+    SELECT b.scope, 'expense' AS type, b.status,
+      MAX(0, b.amount_cents - COALESCE(t.children_total_cents, 0)) AS amount_cents
+    FROM prior_bills b
+    LEFT JOIN bill_children_totals t ON t.parent_id = b.id
+    WHERE b.amount_cents > COALESCE(t.children_total_cents, 0)
+  )
+  SELECT scope,
+    COALESCE(SUM(CASE
+      WHEN type = 'income' THEN amount_cents
+      WHEN type = 'opening_balance' AND status = 'completed' THEN amount_cents
+      WHEN type = 'expense' THEN -amount_cents
+      ELSE 0
+    END), 0) AS estimated_cents,
+    COALESCE(SUM(CASE
+      WHEN status = 'completed' AND type IN ('income', 'opening_balance') THEN amount_cents
+      WHEN status = 'completed' AND type = 'expense' THEN -amount_cents
+      ELSE 0
+    END), 0) AS realized_cents
+  FROM effective_prior
+  GROUP BY scope`;
+
+function mapCategory(row: CategoryRow): FinanceCategory {
+  return {
     id: row.id,
     name: row.name,
     sortOrder: Number(row.sort_order),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
-  }));
+  };
 }
 
-export async function listInstitutions(userId: string): Promise<FinanceInstitution[]> {
-  const { results } = await d1Query<{
-    id: string;
-    name: string;
-    role_note: string;
-    sort_order: number;
-    created_at: number;
-    updated_at: number;
-  }>(
-    `SELECT id, name, role_note, sort_order, created_at, updated_at
-     FROM finance_institutions WHERE user_id = ? ORDER BY sort_order, name`,
-    [userId],
-  );
-  return results.map((row) => ({
+function mapInstitution(row: InstitutionRow): FinanceInstitution {
+  return {
     id: row.id,
     name: row.name,
     roleNote: row.role_note,
     sortOrder: Number(row.sort_order),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
-  }));
+  };
+}
+
+function mapBudget(row: BudgetRow): FinanceBudget {
+  return {
+    id: row.id,
+    categoryId: row.category_id,
+    yearMonth: row.year_month,
+    amountCents: Number(row.amount_cents),
+  };
+}
+
+function mapGoal(row: GoalRow): FinanceIncomeGoal {
+  return {
+    id: row.id,
+    year: Number(row.year),
+    month: Number(row.month),
+    stream: asEnum(row.stream, REVENUE_STREAMS, "revenue stream"),
+    amountCents: Number(row.amount_cents),
+  };
+}
+
+function mapPriorYearBalance(rows: PriorBalanceRow[]): PriorYearBalance {
+  const balance: PriorYearBalance = {
+    estimated: { personal: 0, company: 0 },
+    realized: { personal: 0, company: 0 },
+  };
+  for (const row of rows) {
+    const scope = asEnum(row.scope, FINANCE_SCOPES, "scope");
+    balance.estimated[scope] = Number(row.estimated_cents);
+    balance.realized[scope] = Number(row.realized_cents);
+  }
+  return balance;
+}
+
+export async function listCategories(userId: string): Promise<FinanceCategory[]> {
+  const { results } = await d1Query<CategoryRow>(CATEGORIES_SQL, [userId]);
+  return results.map(mapCategory);
+}
+
+export async function listInstitutions(userId: string): Promise<FinanceInstitution[]> {
+  const { results } = await d1Query<InstitutionRow>(INSTITUTIONS_SQL, [userId]);
+  return results.map(mapInstitution);
 }
 
 async function assertOwned(
@@ -326,19 +448,14 @@ export async function listTransactionsForYear(
 ): Promise<FinanceTransaction[]> {
   const start = `${year}-01-01`;
   const end = `${year}-12-31`;
-  const { results } = await d1Query<TxRow>(
-    `SELECT ${TX_COLUMNS} FROM finance_transactions
-     WHERE user_id = ?
-       AND (
-         (parent_id IS NULL AND occurred_on >= ? AND occurred_on <= ?)
-         OR parent_id IN (
-           SELECT id FROM finance_transactions
-           WHERE user_id = ? AND entry_kind = 'bill' AND occurred_on >= ? AND occurred_on <= ?
-         )
-       )
-     ORDER BY occurred_on DESC, created_at DESC`,
-    [userId, start, end, userId, start, end],
-  );
+  const { results } = await d1Query<TxRow>(TRANSACTIONS_FOR_YEAR_SQL, [
+    userId,
+    start,
+    end,
+    userId,
+    start,
+    end,
+  ]);
   return results.map(mapTransaction);
 }
 
@@ -347,64 +464,15 @@ export async function getBalanceBeforeYear(
   year: string,
 ): Promise<PriorYearBalance> {
   const cutoff = `${year}-01-01`;
-  const { results } = await d1Query<{
-    scope: string;
-    estimated_cents: number;
-    realized_cents: number;
-  }>(
-    `WITH prior_bills AS (
-       SELECT id, scope, status, amount_cents
-       FROM finance_transactions
-       WHERE user_id = ? AND entry_kind = 'bill' AND occurred_on < ?
-     ),
-     bill_children_totals AS (
-       SELECT parent_id, COALESCE(SUM(amount_cents), 0) AS children_total_cents
-       FROM finance_transactions
-       WHERE user_id = ? AND parent_id IN (SELECT id FROM prior_bills)
-       GROUP BY parent_id
-     ),
-     effective_prior AS (
-       SELECT scope, type, status, amount_cents
-       FROM finance_transactions
-       WHERE user_id = ? AND parent_id IS NULL AND entry_kind <> 'bill' AND occurred_on < ?
-       UNION ALL
-       SELECT c.scope, c.type, b.status, c.amount_cents
-       FROM finance_transactions c
-       JOIN prior_bills b ON c.parent_id = b.id
-       WHERE c.user_id = ?
-       UNION ALL
-       SELECT b.scope, 'expense' AS type, b.status,
-         MAX(0, b.amount_cents - COALESCE(t.children_total_cents, 0)) AS amount_cents
-       FROM prior_bills b
-       LEFT JOIN bill_children_totals t ON t.parent_id = b.id
-       WHERE b.amount_cents > COALESCE(t.children_total_cents, 0)
-     )
-     SELECT scope,
-       COALESCE(SUM(CASE
-         WHEN type = 'income' THEN amount_cents
-         WHEN type = 'opening_balance' AND status = 'completed' THEN amount_cents
-         WHEN type = 'expense' THEN -amount_cents
-         ELSE 0
-       END), 0) AS estimated_cents,
-       COALESCE(SUM(CASE
-         WHEN status = 'completed' AND type IN ('income', 'opening_balance') THEN amount_cents
-         WHEN status = 'completed' AND type = 'expense' THEN -amount_cents
-         ELSE 0
-       END), 0) AS realized_cents
-     FROM effective_prior
-     GROUP BY scope`,
-    [userId, cutoff, userId, userId, cutoff, userId],
-  );
-  const balance: PriorYearBalance = {
-    estimated: { personal: 0, company: 0 },
-    realized: { personal: 0, company: 0 },
-  };
-  for (const row of results) {
-    const scope = asEnum(row.scope, FINANCE_SCOPES, "scope");
-    balance.estimated[scope] = Number(row.estimated_cents);
-    balance.realized[scope] = Number(row.realized_cents);
-  }
-  return balance;
+  const { results } = await d1Query<PriorBalanceRow>(PRIOR_YEAR_BALANCE_SQL, [
+    userId,
+    cutoff,
+    userId,
+    userId,
+    cutoff,
+    userId,
+  ]);
+  return mapPriorYearBalance(results);
 }
 
 export async function getTransaction(
@@ -751,22 +819,8 @@ export async function listBudgetsForYear(
   userId: string,
   year: string,
 ): Promise<FinanceBudget[]> {
-  const { results } = await d1Query<{
-    id: string;
-    category_id: string;
-    year_month: string;
-    amount_cents: number;
-  }>(
-    `SELECT id, category_id, year_month, amount_cents
-     FROM finance_budgets WHERE user_id = ? AND year_month LIKE ?`,
-    [userId, `${year}-%`],
-  );
-  return results.map((row) => ({
-    id: row.id,
-    categoryId: row.category_id,
-    yearMonth: row.year_month,
-    amountCents: Number(row.amount_cents),
-  }));
+  const { results } = await d1Query<BudgetRow>(BUDGETS_FOR_YEAR_SQL, [userId, `${year}-%`]);
+  return results.map(mapBudget);
 }
 
 export async function replaceBudgets(
@@ -832,24 +886,8 @@ export async function listGoalsForYear(
   userId: string,
   year: number,
 ): Promise<FinanceIncomeGoal[]> {
-  const { results } = await d1Query<{
-    id: string;
-    year: number;
-    month: number;
-    stream: string;
-    amount_cents: number;
-  }>(
-    `SELECT id, year, month, stream, amount_cents
-     FROM finance_income_goals WHERE user_id = ? AND year = ?`,
-    [userId, year],
-  );
-  return results.map((row) => ({
-    id: row.id,
-    year: Number(row.year),
-    month: Number(row.month),
-    stream: asEnum(row.stream, REVENUE_STREAMS, "revenue stream"),
-    amountCents: Number(row.amount_cents),
-  }));
+  const { results } = await d1Query<GoalRow>(GOALS_FOR_YEAR_SQL, [userId, year]);
+  return results.map(mapGoal);
 }
 
 export async function replaceIncomeGoals(
@@ -934,18 +972,36 @@ export async function loadFinanceScreen(
       }),
     };
   }
-  await ensureFinanceDefaults(userId);
   const year =
     query.period.kind === "year" ? query.period.year : query.period.yearMonth.slice(0, 4);
-  const [categories, institutions, transactions, budgets, goals, priorYearBalance] =
-    await Promise.all([
-      listCategories(userId),
-      listInstitutions(userId),
-      listTransactionsForYear(userId, year),
-      listBudgetsForYear(userId, year),
-      listGoalsForYear(userId, Number(year)),
-      getBalanceBeforeYear(userId, year),
+  const start = `${year}-01-01`;
+  const end = `${year}-12-31`;
+  const [catRes, instRes, txRes, budRes, goalRes, priorRes] = await d1BatchQuery([
+    { sql: CATEGORIES_SQL, params: [userId] },
+    { sql: INSTITUTIONS_SQL, params: [userId] },
+    { sql: TRANSACTIONS_FOR_YEAR_SQL, params: [userId, start, end, userId, start, end] },
+    { sql: BUDGETS_FOR_YEAR_SQL, params: [userId, `${year}-%`] },
+    { sql: GOALS_FOR_YEAR_SQL, params: [userId, Number(year)] },
+    { sql: PRIOR_YEAR_BALANCE_SQL, params: [userId, start, userId, userId, start, userId] },
+  ]);
+
+  let categories = (catRes?.results ?? []).map((r) => mapCategory(r as CategoryRow));
+  let institutions = (instRes?.results ?? []).map((r) => mapInstitution(r as InstitutionRow));
+
+  if (categories.length === 0 || institutions.length === 0) {
+    await ensureFinanceDefaults(userId);
+    const [nextCatRes, nextInstRes] = await d1BatchQuery([
+      { sql: CATEGORIES_SQL, params: [userId] },
+      { sql: INSTITUTIONS_SQL, params: [userId] },
     ]);
+    categories = (nextCatRes?.results ?? []).map((r) => mapCategory(r as CategoryRow));
+    institutions = (nextInstRes?.results ?? []).map((r) => mapInstitution(r as InstitutionRow));
+  }
+
+  const transactions = (txRes?.results ?? []).map((r) => mapTransaction(r as TxRow));
+  const budgets = (budRes?.results ?? []).map((r) => mapBudget(r as BudgetRow));
+  const goals = (goalRes?.results ?? []).map((r) => mapGoal(r as GoalRow));
+  const priorYearBalance = mapPriorYearBalance((priorRes?.results ?? []) as PriorBalanceRow[]);
   return {
     storageConfigured: true,
     categories,

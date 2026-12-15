@@ -1,5 +1,5 @@
 import "server-only";
-import { d1Batch, d1Query } from "@/lib/db/d1-http";
+import { d1Batch, d1BatchQuery, d1Query } from "@/lib/db/d1-http";
 import { listDashboardProjects } from "@/lib/projects/registry";
 import {
   deriveLeadStatusFromOutcome,
@@ -212,44 +212,77 @@ export function mapLogRow(row: LogDbRow): LeadOutreachLog {
 export async function listAvailableLeadProjects(): Promise<
   LeadProjectOption[]
 > {
-  let registryProjects: Awaited<ReturnType<typeof listDashboardProjects>> = [];
   try {
-    registryProjects = await listDashboardProjects();
-  } catch (err) {
-    console.error("[leads] failed to list dashboard projects", err);
-  }
-  const bySlug = new Map<string, LeadProjectOption>();
-
-  for (const p of registryProjects) {
-    bySlug.set(p.slug, {
+    const registryProjects = await listDashboardProjects();
+    return registryProjects.map((p) => ({
       slug: p.slug,
       name: p.name,
       tagline: p.tagline,
-    });
+    }));
+  } catch (err) {
+    console.error("[leads] failed to list dashboard projects", err);
+    return [];
+  }
+}
+
+export async function loadLeadsScreen(): Promise<{
+  projects: LeadProjectOption[];
+  leads: LeadWithStats[];
+  logs: LeadOutreachLog[];
+}> {
+  if (!leadsStorageConfigured()) {
+    return {
+      projects: await listAvailableLeadProjects(),
+      leads: [],
+      logs: [],
+    };
   }
 
-  if (leadsStorageConfigured()) {
-    try {
-      const { results } = await d1Query<{
-        slug: string;
-        name: string;
-        description: string | null;
-      }>(`SELECT slug, name, description FROM apps ORDER BY created_at ASC`);
-      for (const row of results) {
-        if (row.slug && !bySlug.has(row.slug)) {
-          bySlug.set(row.slug, {
-            slug: row.slug,
-            name: row.name || row.slug,
-            tagline: row.description ?? undefined,
-          });
-        }
-      }
-    } catch {
-      // Fall back to static registry if apps table query fails
-    }
+  const runBatch = () =>
+    d1BatchQuery([
+      {
+        sql: `SELECT slug, name, description FROM apps ORDER BY created_at ASC, name ASC`,
+      },
+      {
+        sql: `SELECT
+          l.*,
+          (SELECT COUNT(*) FROM lead_outreach_logs lg WHERE lg.lead_id = l.id) AS outreach_count,
+          (SELECT lg.channel FROM lead_outreach_logs lg WHERE lg.lead_id = l.id ORDER BY lg.approached_at DESC, lg.created_at DESC LIMIT 1) AS last_channel,
+          (SELECT lg.outcome FROM lead_outreach_logs lg WHERE lg.lead_id = l.id ORDER BY lg.approached_at DESC, lg.created_at DESC LIMIT 1) AS last_outcome,
+          (SELECT lg.message FROM lead_outreach_logs lg WHERE lg.lead_id = l.id ORDER BY lg.approached_at DESC, lg.created_at DESC LIMIT 1) AS last_log_message
+        FROM leads l
+        ORDER BY COALESCE(l.last_contacted_at, l.created_at) DESC, l.created_at DESC`,
+      },
+      {
+        sql: `SELECT lg.* FROM lead_outreach_logs lg
+        ORDER BY lg.approached_at DESC, lg.created_at DESC`,
+      },
+    ]);
+
+  let batchResults;
+  try {
+    batchResults = await runBatch();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/no such table/i.test(msg)) throw err;
+    await ensureLeadsSchema();
+    batchResults = await runBatch();
   }
 
-  return Array.from(bySlug.values());
+  const [appsRes, leadsRes, logsRes] = batchResults;
+  const projects: LeadProjectOption[] = (
+    (appsRes?.results ?? []) as { slug: string; name: string; description: string | null }[]
+  )
+    .filter((row) => Boolean(row.slug))
+    .map((row) => ({
+      slug: row.slug,
+      name: row.name || row.slug,
+      tagline: row.description?.trim() ?? "",
+    }));
+  const leads = ((leadsRes?.results ?? []) as LeadDbRow[]).map(mapLeadRow);
+  const logs = ((logsRes?.results ?? []) as LogDbRow[]).map(mapLogRow);
+
+  return { projects, leads, logs };
 }
 
 export async function listLeads(filters?: {
