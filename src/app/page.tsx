@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 export default async function HomePage() {
   const session = await getSession();
   if (session) {
-    redirect("/projects");
+    redirect("/home");
   }
 
   return (
@@ -39,6 +39,9 @@ export default async function HomePage() {
           </div>
 
           <div className="flex items-center gap-3">
+            <Button variant="ghost" size="sm" asChild>
+              <Link href="/mcps">MCPs</Link>
+            </Button>
             <Button variant="ghost" size="sm" asChild>
               <Link href="/sign-in">Sign In</Link>
             </Button>
@@ -279,8 +282,13 @@ export default async function HomePage() {
             <span className="font-medium text-foreground">Potencia Dashboard</span>
             <span>&middot; Lawa Workspace</span>
           </div>
-          <div>
-            &copy; {new Date().getFullYear()} Potencia Dashboard. All rights reserved.
+          <div className="flex items-center gap-4">
+            <Link href="/mcps" className="hover:text-foreground transition-colors">
+              MCP Servers
+            </Link>
+            <span>
+              &copy; {new Date().getFullYear()} Potencia Dashboard. All rights reserved.
+            </span>
           </div>
         </div>
       </footer>

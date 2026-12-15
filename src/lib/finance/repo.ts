@@ -25,10 +25,13 @@ import {
   type FinanceCategory,
   type FinanceIncomeGoal,
   type FinanceInstitution,
+  type FinanceProjectIncome,
+  type FinanceProjectSummary,
   type FinanceQuery,
   type FinanceScreen,
   type FinanceTransaction,
   type PriorYearBalance,
+  type ProjectIncomeDraft,
   type Recurrence,
   type RevenueStream,
   type TransactionDraft,
@@ -56,6 +59,8 @@ type TxRow = {
   transfer_direction: string | null;
   entry_kind: string;
   parent_id: string | null;
+  project_id: string | null;
+  project_income_id: string | null;
   created_at: number;
   updated_at: number;
 };
@@ -108,6 +113,8 @@ function mapTransaction(row: TxRow): FinanceTransaction {
         : asEnum(row.transfer_direction, TRANSFER_DIRECTIONS, "transfer direction"),
     entryKind: asEnum(row.entry_kind, ENTRY_KINDS, "entry kind"),
     parentId: row.parent_id,
+    projectId: row.project_id ?? null,
+    projectIncomeId: row.project_income_id ?? null,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };
@@ -117,7 +124,8 @@ const TX_COLUMNS = `
   id, occurred_on, description, category_id, type, amount_cents, institution_id,
   payment_method, status, notes, installment_index, installment_count, recurrence,
   recurrence_end_on, owed_back_cents, owed_back_pending, scope, revenue_stream,
-  transfer_direction, entry_kind, parent_id, created_at, updated_at
+  transfer_direction, entry_kind, parent_id, project_id, project_income_id,
+  created_at, updated_at
 `;
 
 async function countForUser(table: string, userId: string): Promise<number> {
@@ -229,48 +237,6 @@ const BUDGETS_FOR_YEAR_SQL = `SELECT id, category_id, year_month, amount_cents
 const GOALS_FOR_YEAR_SQL = `SELECT id, year, month, stream, amount_cents
   FROM finance_income_goals WHERE user_id = ? AND year = ?`;
 
-const PRIOR_YEAR_BALANCE_SQL = `WITH prior_bills AS (
-    SELECT id, scope, status, amount_cents
-    FROM finance_transactions
-    WHERE user_id = ? AND entry_kind = 'bill' AND occurred_on < ?
-  ),
-  bill_children_totals AS (
-    SELECT parent_id, COALESCE(SUM(amount_cents), 0) AS children_total_cents
-    FROM finance_transactions
-    WHERE user_id = ? AND parent_id IN (SELECT id FROM prior_bills)
-    GROUP BY parent_id
-  ),
-  effective_prior AS (
-    SELECT scope, type, status, amount_cents
-    FROM finance_transactions
-    WHERE user_id = ? AND parent_id IS NULL AND entry_kind <> 'bill' AND occurred_on < ?
-    UNION ALL
-    SELECT c.scope, c.type, b.status, c.amount_cents
-    FROM finance_transactions c
-    JOIN prior_bills b ON c.parent_id = b.id
-    WHERE c.user_id = ?
-    UNION ALL
-    SELECT b.scope, 'expense' AS type, b.status,
-      MAX(0, b.amount_cents - COALESCE(t.children_total_cents, 0)) AS amount_cents
-    FROM prior_bills b
-    LEFT JOIN bill_children_totals t ON t.parent_id = b.id
-    WHERE b.amount_cents > COALESCE(t.children_total_cents, 0)
-  )
-  SELECT scope,
-    COALESCE(SUM(CASE
-      WHEN type = 'income' THEN amount_cents
-      WHEN type = 'opening_balance' AND status = 'completed' THEN amount_cents
-      WHEN type = 'expense' THEN -amount_cents
-      ELSE 0
-    END), 0) AS estimated_cents,
-    COALESCE(SUM(CASE
-      WHEN status = 'completed' AND type IN ('income', 'opening_balance') THEN amount_cents
-      WHEN status = 'completed' AND type = 'expense' THEN -amount_cents
-      ELSE 0
-    END), 0) AS realized_cents
-  FROM effective_prior
-  GROUP BY scope`;
-
 function mapCategory(row: CategoryRow): FinanceCategory {
   return {
     id: row.id,
@@ -334,6 +300,32 @@ export async function listInstitutions(userId: string): Promise<FinanceInstituti
   return results.map(mapInstitution);
 }
 
+export async function listFinanceProjects(): Promise<FinanceProjectSummary[]> {
+  const { results } = await d1Query<{
+    id: string;
+    slug: string;
+    name: string;
+  }>(`SELECT id, slug, name FROM apps ORDER BY created_at ASC, name ASC`);
+  return results.map((row) => ({
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+  }));
+}
+
+async function resolveProject(
+  projectIdOrSlug: string,
+): Promise<FinanceProjectSummary> {
+  const key = projectIdOrSlug.trim();
+  const { results } = await d1Query<{ id: string; slug: string; name: string }>(
+    `SELECT id, slug, name FROM apps WHERE id = ? OR slug = ? LIMIT 1`,
+    [key, key.toLowerCase()],
+  );
+  const row = results[0];
+  if (!row) throw new FinanceError("Project not found", 400);
+  return { id: row.id, slug: row.slug, name: row.name };
+}
+
 async function assertOwned(
   table: "finance_categories" | "finance_institutions",
   userId: string,
@@ -352,7 +344,10 @@ async function assertDraftRefs(
   userId: string,
   draft: TransactionDraft,
   existingId?: string,
-): Promise<{ status: FinanceTransaction["status"] } | null> {
+): Promise<{
+  parentStatus: FinanceTransaction["status"] | null;
+  projectId: string | null;
+}> {
   await assertOwned(
     "finance_categories",
     userId,
@@ -365,7 +360,12 @@ async function assertDraftRefs(
     draft.institutionId,
     "Institution not found",
   );
-  if (!draft.parentId) return null;
+  let resolvedProjectId: string | null = null;
+  if (draft.projectId) {
+    const project = await resolveProject(draft.projectId);
+    resolvedProjectId = project.id;
+  }
+  if (!draft.parentId) return { parentStatus: null, projectId: resolvedProjectId };
   if (existingId && draft.parentId === existingId) {
     throw new FinanceError("An entry cannot belong to itself", 400);
   }
@@ -378,7 +378,10 @@ async function assertDraftRefs(
   if (parent.entry_kind !== "bill") {
     throw new FinanceError("Parent entry must be a bill", 400);
   }
-  return { status: asEnum(parent.status, TX_STATUSES, "status") };
+  return {
+    parentStatus: asEnum(parent.status, TX_STATUSES, "status"),
+    projectId: resolvedProjectId,
+  };
 }
 
 function draftsForWrite(draft: TransactionDraft): TransactionDraft[] {
@@ -402,6 +405,7 @@ async function insertDraft(
   userId: string,
   draft: TransactionDraft,
   now: number,
+  projectIncomeId: string | null = null,
 ): Promise<string> {
   const id = `txn_${randomUUID()}`;
   await d1Query(
@@ -410,8 +414,8 @@ async function insertDraft(
       institution_id, payment_method, status, notes, installment_index,
       installment_count, recurrence, recurrence_end_on, owed_back_cents,
       owed_back_pending, scope, revenue_stream, transfer_direction,
-      entry_kind, parent_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      entry_kind, parent_id, project_id, project_income_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       userId,
@@ -435,6 +439,8 @@ async function insertDraft(
       draft.transferDirection,
       draft.entryKind,
       draft.parentId,
+      draft.projectId,
+      projectIncomeId,
       now,
       now,
     ],
@@ -459,19 +465,106 @@ export async function listTransactionsForYear(
   return results.map(mapTransaction);
 }
 
+function buildPriorYearBalanceStatement(
+  userId: string,
+  year: string,
+  projectId: string | null = null,
+): { sql: string; params: unknown[] } {
+  const cutoff = `${year}-01-01`;
+  const projectClause = projectId ? " AND project_id = ?" : "";
+  const childProjectClause = projectId ? " AND c.project_id = ?" : "";
+  const p = projectId ? [projectId] : [];
+  return {
+    sql: `WITH prior_bills AS (
+       SELECT id, scope, status, amount_cents
+       FROM finance_transactions
+       WHERE user_id = ? AND entry_kind = 'bill' AND occurred_on < ?${projectClause}
+     ),
+     bill_children_totals AS (
+       SELECT parent_id, COALESCE(SUM(amount_cents), 0) AS children_total_cents
+       FROM finance_transactions
+       WHERE user_id = ? AND parent_id IN (SELECT id FROM prior_bills)${projectClause}
+       GROUP BY parent_id
+     ),
+     effective_prior AS (
+       SELECT scope, type, status, amount_cents
+       FROM finance_transactions
+       WHERE user_id = ? AND parent_id IS NULL AND entry_kind <> 'bill' AND occurred_on < ?${projectClause}
+       UNION ALL
+       SELECT c.scope, c.type, b.status, c.amount_cents
+       FROM finance_transactions c
+       JOIN prior_bills b ON c.parent_id = b.id
+       WHERE c.user_id = ?${childProjectClause}
+       UNION ALL
+       SELECT b.scope, 'expense' AS type, b.status,
+         MAX(0, b.amount_cents - COALESCE(t.children_total_cents, 0)) AS amount_cents
+       FROM prior_bills b
+       LEFT JOIN bill_children_totals t ON t.parent_id = b.id
+       WHERE b.amount_cents > COALESCE(t.children_total_cents, 0)
+     )
+     SELECT scope,
+       COALESCE(SUM(CASE
+         WHEN type = 'income' THEN amount_cents
+         WHEN type = 'opening_balance' AND status = 'completed' THEN amount_cents
+         WHEN type = 'expense' THEN -amount_cents
+         ELSE 0
+       END), 0) AS estimated_cents,
+       COALESCE(SUM(CASE
+         WHEN status = 'completed' AND type IN ('income', 'opening_balance') THEN amount_cents
+         WHEN status = 'completed' AND type = 'expense' THEN -amount_cents
+         ELSE 0
+       END), 0) AS realized_cents
+     FROM effective_prior
+     GROUP BY scope`,
+    params: [userId, cutoff, ...p, userId, ...p, userId, cutoff, ...p, userId, ...p],
+  };
+}
+
+function buildProjectIncomesStatement(
+  userId: string,
+  filterProjectId: string | null = null,
+): { sql: string; params: unknown[] } {
+  const whereProject = filterProjectId ? " AND pi.project_id = ?" : "";
+  const params = filterProjectId ? [userId, userId, filterProjectId] : [userId, userId];
+  return {
+    sql: `SELECT
+       pi.id,
+       pi.project_id,
+       a.slug AS project_slug,
+       a.name AS project_name,
+       pi.description,
+       pi.amount_cents,
+       pi.start_on,
+       pi.month_count,
+       pi.scope,
+       pi.revenue_stream,
+       pi.institution_id,
+       pi.payment_method,
+       pi.notes,
+       COALESCE(SUM(CASE WHEN t.status = 'completed' THEN 1 ELSE 0 END), 0) AS received_count,
+       COALESCE(SUM(CASE WHEN t.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count,
+       COALESCE(SUM(CASE WHEN t.status = 'completed' THEN t.amount_cents ELSE 0 END), 0) AS received_cents,
+       COALESCE(SUM(CASE WHEN t.status = 'pending' THEN t.amount_cents ELSE 0 END), 0) AS pending_cents,
+       pi.created_at,
+       pi.updated_at
+     FROM finance_project_incomes pi
+     JOIN apps a ON a.id = pi.project_id
+     LEFT JOIN finance_transactions t
+       ON t.project_income_id = pi.id AND t.user_id = ?
+     WHERE pi.user_id = ?${whereProject}
+     GROUP BY pi.id
+     ORDER BY pi.start_on DESC, pi.created_at DESC`,
+    params,
+  };
+}
+
 export async function getBalanceBeforeYear(
   userId: string,
   year: string,
+  projectId: string | null = null,
 ): Promise<PriorYearBalance> {
-  const cutoff = `${year}-01-01`;
-  const { results } = await d1Query<PriorBalanceRow>(PRIOR_YEAR_BALANCE_SQL, [
-    userId,
-    cutoff,
-    userId,
-    userId,
-    cutoff,
-    userId,
-  ]);
+  const stmt = buildPriorYearBalanceStatement(userId, year, projectId);
+  const { results } = await d1Query<PriorBalanceRow>(stmt.sql, stmt.params);
   return mapPriorYearBalance(results);
 }
 
@@ -490,8 +583,12 @@ export async function createTransactions(
   userId: string,
   draft: TransactionDraft,
 ): Promise<FinanceTransaction[]> {
-  const parent = await assertDraftRefs(userId, draft);
-  const effectiveDraft = parent ? { ...draft, status: parent.status } : draft;
+  const refs = await assertDraftRefs(userId, draft);
+  const effectiveDraft: TransactionDraft = {
+    ...draft,
+    status: refs.parentStatus ?? draft.status,
+    projectId: refs.projectId,
+  };
   const now = Date.now();
   const ids: string[] = [];
   for (const row of draftsForWrite(effectiveDraft)) {
@@ -517,7 +614,7 @@ export async function updateTransaction(
 ): Promise<FinanceTransaction> {
   const existing = await getTransaction(userId, id);
   if (!existing) throw new FinanceError("Transaction not found", 404);
-  const parent = await assertDraftRefs(userId, draft, id);
+  const refs = await assertDraftRefs(userId, draft, id);
   if (existing.entryKind === "bill" && draft.entryKind === "transaction") {
     const { results } = await d1Query<{ n: number }>(
       `SELECT COUNT(*) AS n FROM finance_transactions WHERE parent_id = ? AND user_id = ?`,
@@ -527,7 +624,11 @@ export async function updateTransaction(
       throw new FinanceError("This bill still has linked items", 409);
     }
   }
-  const nextDraft = parent ? { ...draft, status: parent.status } : draft;
+  const nextDraft: TransactionDraft = {
+    ...draft,
+    status: refs.parentStatus ?? draft.status,
+    projectId: refs.projectId,
+  };
   const now = Date.now();
   const updateStmt = {
     sql: `UPDATE finance_transactions SET
@@ -535,7 +636,7 @@ export async function updateTransaction(
       institution_id = ?, payment_method = ?, status = ?, notes = ?,
       installment_index = ?, installment_count = ?, recurrence = ?, recurrence_end_on = ?,
       owed_back_cents = ?, owed_back_pending = ?, scope = ?, revenue_stream = ?,
-      transfer_direction = ?, entry_kind = ?, parent_id = ?, updated_at = ?
+      transfer_direction = ?, entry_kind = ?, parent_id = ?, project_id = ?, updated_at = ?
      WHERE id = ? AND user_id = ?`,
     params: [
       nextDraft.occurredOn,
@@ -558,6 +659,7 @@ export async function updateTransaction(
       nextDraft.transferDirection,
       nextDraft.entryKind,
       nextDraft.parentId,
+      nextDraft.projectId,
       now,
       id,
       userId,
@@ -606,6 +708,7 @@ export function draftOf(tx: FinanceTransaction): TransactionDraft {
     transferDirection: tx.transferDirection,
     entryKind: tx.entryKind,
     parentId: tx.parentId,
+    projectId: tx.projectId,
   });
 }
 
@@ -951,6 +1054,255 @@ export async function upsertIncomeGoal(
   captureServerEvent("finance_income_goal_set", userId, { year, month, stream });
 }
 
+type ProjectIncomeRow = {
+  id: string;
+  project_id: string;
+  project_slug: string;
+  project_name: string;
+  description: string;
+  amount_cents: number;
+  start_on: string;
+  month_count: number;
+  scope: string;
+  revenue_stream: string;
+  institution_id: string | null;
+  payment_method: string;
+  notes: string | null;
+  received_count: number | null;
+  pending_count: number | null;
+  received_cents: number | null;
+  pending_cents: number | null;
+  created_at: number;
+  updated_at: number;
+};
+
+function mapProjectIncome(row: ProjectIncomeRow): FinanceProjectIncome {
+  const amountCents = Number(row.amount_cents);
+  const monthCount = Number(row.month_count);
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    projectSlug: row.project_slug,
+    projectName: row.project_name,
+    description: row.description,
+    amountCents,
+    startOn: row.start_on,
+    endOn: addMonths(row.start_on, monthCount - 1),
+    monthCount,
+    totalAmountCents: amountCents * monthCount,
+    scope: asEnum(row.scope, FINANCE_SCOPES, "scope"),
+    revenueStream: asEnum(row.revenue_stream, REVENUE_STREAMS, "revenue stream"),
+    institutionId: row.institution_id,
+    paymentMethod: asEnum(row.payment_method, PAYMENT_METHODS, "payment method"),
+    notes: row.notes,
+    receivedCount: Number(row.received_count ?? 0),
+    pendingCount: Number(row.pending_count ?? 0),
+    receivedCents: Number(row.received_cents ?? 0),
+    pendingCents: Number(row.pending_cents ?? 0),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export async function listProjectIncomes(
+  userId: string,
+  projectIdOrSlug?: string | null,
+): Promise<FinanceProjectIncome[]> {
+  let filterProjectId: string | null = null;
+  if (projectIdOrSlug && projectIdOrSlug.trim()) {
+    const key = projectIdOrSlug.trim();
+    const { results: matched } = await d1Query<{ id: string }>(
+      `SELECT id FROM apps WHERE id = ? OR slug = ? LIMIT 1`,
+      [key, key.toLowerCase()],
+    );
+    if (!matched[0]) return [];
+    filterProjectId = matched[0].id;
+  }
+
+  const whereProject = filterProjectId ? " AND pi.project_id = ?" : "";
+  const params = filterProjectId ? [userId, userId, filterProjectId] : [userId, userId];
+
+  const { results } = await d1Query<ProjectIncomeRow>(
+    `SELECT
+       pi.id,
+       pi.project_id,
+       a.slug AS project_slug,
+       a.name AS project_name,
+       pi.description,
+       pi.amount_cents,
+       pi.start_on,
+       pi.month_count,
+       pi.scope,
+       pi.revenue_stream,
+       pi.institution_id,
+       pi.payment_method,
+       pi.notes,
+       COALESCE(SUM(CASE WHEN t.status = 'completed' THEN 1 ELSE 0 END), 0) AS received_count,
+       COALESCE(SUM(CASE WHEN t.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count,
+       COALESCE(SUM(CASE WHEN t.status = 'completed' THEN t.amount_cents ELSE 0 END), 0) AS received_cents,
+       COALESCE(SUM(CASE WHEN t.status = 'pending' THEN t.amount_cents ELSE 0 END), 0) AS pending_cents,
+       pi.created_at,
+       pi.updated_at
+     FROM finance_project_incomes pi
+     JOIN apps a ON a.id = pi.project_id
+     LEFT JOIN finance_transactions t
+       ON t.project_income_id = pi.id AND t.user_id = ?
+     WHERE pi.user_id = ?${whereProject}
+     GROUP BY pi.id
+     ORDER BY pi.start_on DESC, pi.created_at DESC`,
+    params,
+  );
+  return results.map(mapProjectIncome);
+}
+
+export async function createProjectIncome(
+  userId: string,
+  draft: ProjectIncomeDraft,
+): Promise<{ schedule: FinanceProjectIncome; transactions: FinanceTransaction[] }> {
+  const project = await resolveProject(draft.projectId);
+  await assertOwned(
+    "finance_institutions",
+    userId,
+    draft.institutionId,
+    "Institution not found",
+  );
+  const now = Date.now();
+  const scheduleId = `pinc_${randomUUID()}`;
+  const description = draft.description || `${project.name} — Monthly income`;
+  const endOn = addMonths(draft.startOn, draft.monthCount - 1);
+  const recurrence: Recurrence = draft.monthCount > 1 ? "monthly" : "none";
+  const recurrenceEndOn = draft.monthCount > 1 ? endOn : null;
+
+  const txIds: string[] = [];
+  const statements: { sql: string; params: unknown[] }[] = [
+    {
+      sql: `INSERT INTO finance_project_incomes (
+        id, user_id, project_id, description, amount_cents, start_on, month_count,
+        scope, revenue_stream, institution_id, payment_method, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      params: [
+        scheduleId,
+        userId,
+        project.id,
+        description,
+        draft.amountCents,
+        draft.startOn,
+        draft.monthCount,
+        draft.scope,
+        draft.revenueStream,
+        draft.institutionId,
+        draft.paymentMethod,
+        draft.notes,
+        now,
+        now,
+      ],
+    },
+  ];
+
+  for (let index = 0; index < draft.monthCount; index += 1) {
+    const txId = `txn_${randomUUID()}`;
+    txIds.push(txId);
+    const occurredOn = addMonths(draft.startOn, index);
+    statements.push({
+      sql: `INSERT INTO finance_transactions (
+        id, user_id, occurred_on, description, category_id, type, amount_cents,
+        institution_id, payment_method, status, notes, installment_index,
+        installment_count, recurrence, recurrence_end_on, owed_back_cents,
+        owed_back_pending, scope, revenue_stream, transfer_direction,
+        entry_kind, parent_id, project_id, project_income_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      params: [
+        txId,
+        userId,
+        occurredOn,
+        description,
+        null,
+        "income",
+        draft.amountCents,
+        draft.institutionId,
+        draft.paymentMethod,
+        "pending",
+        draft.notes,
+        index + 1,
+        draft.monthCount,
+        recurrence,
+        recurrenceEndOn,
+        0,
+        0,
+        draft.scope,
+        draft.revenueStream,
+        null,
+        "transaction",
+        null,
+        project.id,
+        scheduleId,
+        now,
+        now,
+      ],
+    });
+  }
+
+  await d1Batch(statements);
+
+  const [schedules, txRes] = await Promise.all([
+    listProjectIncomes(userId, project.id),
+    d1Query<TxRow>(
+      `SELECT ${TX_COLUMNS} FROM finance_transactions
+       WHERE user_id = ? AND project_income_id = ?
+       ORDER BY occurred_on ASC, installment_index ASC`,
+      [userId, scheduleId],
+    ),
+  ]);
+  const schedule = schedules.find((item) => item.id === scheduleId);
+  if (!schedule) {
+    throw new FinanceError("Failed to load created project income schedule", 500);
+  }
+  const transactions = txRes.results.map(mapTransaction);
+  captureServerEvent("finance_project_income_created", userId, {
+    projectId: project.id,
+    projectSlug: project.slug,
+    monthCount: draft.monthCount,
+    scope: draft.scope,
+  });
+  return { schedule, transactions };
+}
+
+export async function deleteProjectIncome(
+  userId: string,
+  id: string,
+): Promise<{ deletedPendingCount: number }> {
+  const { results: existing } = await d1Query<{ id: string }>(
+    `SELECT id FROM finance_project_incomes WHERE id = ? AND user_id = ?`,
+    [id, userId],
+  );
+  if (!existing[0]) throw new FinanceError("Project income schedule not found", 404);
+
+  const { results: pending } = await d1Query<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM finance_transactions
+     WHERE user_id = ? AND project_income_id = ? AND status = 'pending'`,
+    [userId, id],
+  );
+  const deletedPendingCount = Number(pending[0]?.n ?? 0);
+
+  await d1Batch([
+    {
+      sql: `DELETE FROM finance_transactions
+            WHERE user_id = ? AND project_income_id = ? AND status = 'pending'`,
+      params: [userId, id],
+    },
+    {
+      sql: `DELETE FROM finance_project_incomes WHERE id = ? AND user_id = ?`,
+      params: [id, userId],
+    },
+  ]);
+
+  captureServerEvent("finance_project_income_deleted", userId, {
+    scheduleId: id,
+    deletedPendingCount,
+  });
+  return { deletedPendingCount };
+}
+
 export async function loadFinanceScreen(
   userId: string,
   query: FinanceQuery,
@@ -960,6 +1312,8 @@ export async function loadFinanceScreen(
       storageConfigured: false,
       categories: [],
       institutions: [],
+      projects: [],
+      projectIncomes: [],
       budgets: [],
       goals: [],
       report: buildFinanceReport({
@@ -976,14 +1330,50 @@ export async function loadFinanceScreen(
     query.period.kind === "year" ? query.period.year : query.period.yearMonth.slice(0, 4);
   const start = `${year}-01-01`;
   const end = `${year}-12-31`;
-  const [catRes, instRes, txRes, budRes, goalRes, priorRes] = await d1BatchQuery([
-    { sql: CATEGORIES_SQL, params: [userId] },
-    { sql: INSTITUTIONS_SQL, params: [userId] },
-    { sql: TRANSACTIONS_FOR_YEAR_SQL, params: [userId, start, end, userId, start, end] },
-    { sql: BUDGETS_FOR_YEAR_SQL, params: [userId, `${year}-%`] },
-    { sql: GOALS_FOR_YEAR_SQL, params: [userId, Number(year)] },
-    { sql: PRIOR_YEAR_BALANCE_SQL, params: [userId, start, userId, userId, start, userId] },
-  ]);
+
+  let projects: FinanceProjectSummary[];
+  let resolvedProjectId: string | null = null;
+  let catRes, instRes, projectIncomesRes, txRes, budRes, goalRes, priorRes;
+
+  if (query.projectId) {
+    projects = await listFinanceProjects();
+    const key = query.projectId.trim();
+    const matched = projects.find(
+      (project) => project.id === key || project.slug === key.toLowerCase(),
+    );
+    resolvedProjectId = matched ? matched.id : key;
+    [catRes, instRes, projectIncomesRes, txRes, budRes, goalRes, priorRes] =
+      await d1BatchQuery([
+        { sql: CATEGORIES_SQL, params: [userId] },
+        { sql: INSTITUTIONS_SQL, params: [userId] },
+        buildProjectIncomesStatement(userId, resolvedProjectId),
+        { sql: TRANSACTIONS_FOR_YEAR_SQL, params: [userId, start, end, userId, start, end] },
+        { sql: BUDGETS_FOR_YEAR_SQL, params: [userId, `${year}-%`] },
+        { sql: GOALS_FOR_YEAR_SQL, params: [userId, Number(year)] },
+        buildPriorYearBalanceStatement(userId, year, resolvedProjectId),
+      ]);
+  } else {
+    let projectsRes;
+    [projectsRes, catRes, instRes, projectIncomesRes, txRes, budRes, goalRes, priorRes] =
+      await d1BatchQuery([
+        { sql: `SELECT id, slug, name FROM apps ORDER BY created_at ASC, name ASC` },
+        { sql: CATEGORIES_SQL, params: [userId] },
+        { sql: INSTITUTIONS_SQL, params: [userId] },
+        buildProjectIncomesStatement(userId, null),
+        { sql: TRANSACTIONS_FOR_YEAR_SQL, params: [userId, start, end, userId, start, end] },
+        { sql: BUDGETS_FOR_YEAR_SQL, params: [userId, `${year}-%`] },
+        { sql: GOALS_FOR_YEAR_SQL, params: [userId, Number(year)] },
+        buildPriorYearBalanceStatement(userId, year, null),
+      ]);
+    projects = (
+      (projectsRes?.results ?? []) as { id: string; slug: string; name: string }[]
+    ).map((row) => ({ id: row.id, slug: row.slug, name: row.name }));
+  }
+
+  const resolvedQuery: FinanceQuery = {
+    ...query,
+    ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+  };
 
   let categories = (catRes?.results ?? []).map((r) => mapCategory(r as CategoryRow));
   let institutions = (instRes?.results ?? []).map((r) => mapInstitution(r as InstitutionRow));
@@ -998,6 +1388,9 @@ export async function loadFinanceScreen(
     institutions = (nextInstRes?.results ?? []).map((r) => mapInstitution(r as InstitutionRow));
   }
 
+  const projectIncomes = (projectIncomesRes?.results ?? []).map((r) =>
+    mapProjectIncome(r as ProjectIncomeRow),
+  );
   const transactions = (txRes?.results ?? []).map((r) => mapTransaction(r as TxRow));
   const budgets = (budRes?.results ?? []).map((r) => mapBudget(r as BudgetRow));
   const goals = (goalRes?.results ?? []).map((r) => mapGoal(r as GoalRow));
@@ -1006,6 +1399,8 @@ export async function loadFinanceScreen(
     storageConfigured: true,
     categories,
     institutions,
+    projects,
+    projectIncomes,
     budgets,
     goals,
     report: buildFinanceReport({
@@ -1014,7 +1409,7 @@ export async function loadFinanceScreen(
       transactions,
       budgets,
       goals,
-      query,
+      query: resolvedQuery,
       priorYearBalance,
     }),
   };

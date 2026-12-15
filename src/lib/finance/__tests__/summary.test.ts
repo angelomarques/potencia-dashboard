@@ -39,6 +39,8 @@ function tx(partial: Partial<FinanceTransaction> & Pick<FinanceTransaction, "id"
     transferDirection: partial.type === "transfer" ? "out" : null,
     entryKind: "transaction",
     parentId: null,
+    projectId: null,
+    projectIncomeId: null,
     createdAt: 1,
     updatedAt: 1,
     ...partial,

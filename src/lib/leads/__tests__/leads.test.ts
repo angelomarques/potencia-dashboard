@@ -332,6 +332,119 @@ describe("Lead Outbound Tracker - Report Aggregation", () => {
     expect(report.leadsApproachedLast7Days).toBe(2);
     expect(report.wonLeads).toBe(1);
   });
+
+  it("counts week-to-date leads and touches on Monday boundary, excluding prior week", () => {
+    const mondayMorning = new Date(2026, 4, 11, 0, 0, 0, 0).getTime(); // Mon May 11, 2026
+    const mondayAfternoon = new Date(2026, 4, 11, 15, 30, 0, 0).getTime();
+    const priorSundayEnd = new Date(2026, 4, 10, 23, 59, 59, 999).getTime(); // Sun May 10, 2026
+
+    const leads: LeadWithStats[] = [
+      { ...sampleLeads[0]!, id: "mon-lead", lastContactedAt: mondayMorning },
+      { ...sampleLeads[1]!, id: "sun-lead", lastContactedAt: priorSundayEnd },
+      {
+        ...sampleLeads[2]!,
+        id: "mon-fallback",
+        status: "contacted",
+        outreachCount: 0,
+        lastContactedAt: mondayAfternoon,
+      },
+    ];
+
+    const logs: LeadOutreachLog[] = [
+      {
+        ...sampleLogs[0]!,
+        id: "w1",
+        leadId: "mon-lead",
+        direction: "outbound",
+        approachedAt: mondayMorning,
+      },
+      {
+        ...sampleLogs[0]!,
+        id: "w2",
+        leadId: "mon-lead",
+        direction: "outbound",
+        approachedAt: mondayAfternoon,
+      },
+      {
+        ...sampleLogs[1]!,
+        id: "w3",
+        leadId: "mon-lead",
+        direction: "inbound",
+        approachedAt: mondayAfternoon + 1_000,
+      },
+      {
+        ...sampleLogs[2]!,
+        id: "w4",
+        leadId: "sun-lead",
+        direction: "outbound",
+        approachedAt: priorSundayEnd,
+      },
+    ];
+
+    const report = computeLeadsReport(leads, logs, mondayAfternoon);
+    expect(report.leadsApproachedThisWeek).toBe(2); // mon-lead + mon-fallback
+    expect(report.approachesThisWeek).toBe(2); // w1 + w2 (excludes inbound w3 and prior-week w4)
+    expect(report.leadsApproachedToday).toBe(2);
+    expect(report.leadsApproachedLast7Days).toBe(3); // includes sun-lead in rolling 7d window
+  });
+
+  it("counts full Monday-through-Sunday week on Sunday and excludes prior week", () => {
+    const sundayAfternoon = new Date(2026, 4, 17, 16, 0, 0, 0).getTime(); // Sun May 17, 2026
+    const mondayStart = new Date(2026, 4, 11, 0, 0, 0, 0).getTime(); // Mon May 11, 2026
+    const wednesday = new Date(2026, 4, 13, 11, 0, 0, 0).getTime();
+    const priorSunday = new Date(2026, 4, 10, 23, 0, 0, 0).getTime();
+
+    const leads: LeadWithStats[] = [
+      { ...sampleLeads[0]!, id: "lead-mon", lastContactedAt: mondayStart },
+      { ...sampleLeads[1]!, id: "lead-wed", lastContactedAt: wednesday },
+      { ...sampleLeads[1]!, id: "lead-sun", lastContactedAt: sundayAfternoon },
+      { ...sampleLeads[2]!, id: "lead-prev", lastContactedAt: priorSunday },
+    ];
+
+    const logs: LeadOutreachLog[] = [
+      {
+        ...sampleLogs[0]!,
+        id: "s1",
+        leadId: "lead-mon",
+        direction: "outbound",
+        approachedAt: mondayStart,
+      },
+      {
+        ...sampleLogs[0]!,
+        id: "s2",
+        leadId: "lead-wed",
+        direction: "outbound",
+        approachedAt: wednesday,
+      },
+      {
+        ...sampleLogs[0]!,
+        id: "s3",
+        leadId: "lead-sun",
+        direction: "outbound",
+        approachedAt: sundayAfternoon,
+      },
+      {
+        ...sampleLogs[0]!,
+        id: "s4",
+        leadId: "lead-sun",
+        direction: "outbound",
+        approachedAt: sundayAfternoon - 60_000,
+      },
+      {
+        ...sampleLogs[0]!,
+        id: "s5",
+        leadId: "lead-prev",
+        direction: "outbound",
+        approachedAt: priorSunday,
+      },
+    ];
+
+    const report = computeLeadsReport(leads, logs, sundayAfternoon);
+    expect(report.leadsApproachedThisWeek).toBe(3); // lead-mon + lead-wed + lead-sun
+    expect(report.approachesThisWeek).toBe(4); // s1 + s2 + s3 + s4
+    expect(report.leadsApproachedToday).toBe(1); // lead-sun only
+    expect(report.leadsApproachedLast7Days).toBe(3); // May 11..17
+  });
 });
 
 describe("Migration 0006_leads_outbound.sql", () => {

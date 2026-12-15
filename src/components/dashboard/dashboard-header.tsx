@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "@/lib/auth/client";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,9 +14,80 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { HelpCircle, Landmark, LogOut, Palette, Send, Video } from "lucide-react";
+import {
+  BarChart3,
+  Bot,
+  Clapperboard,
+  FolderKanban,
+  HelpCircle,
+  Home,
+  Landmark,
+  LogOut,
+  Palette,
+  Send,
+  Video,
+} from "lucide-react";
 import { Logo } from "@/components/brand/logo";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+
+const NAV_ITEMS = [
+  { href: "/home", label: "Home", icon: Home, iconClass: "text-primary" },
+  {
+    href: "/projects",
+    label: "Projects",
+    icon: FolderKanban,
+    iconClass: "text-amber-500",
+  },
+  {
+    href: "/financas",
+    label: "Finance",
+    icon: Landmark,
+    iconClass: "text-emerald-700",
+  },
+  {
+    href: "/leads",
+    label: "Leads",
+    icon: Send,
+    iconClass: "text-emerald-500",
+  },
+  {
+    href: "/content",
+    label: "Content",
+    icon: Clapperboard,
+    iconClass: "text-violet-500",
+  },
+  {
+    href: "/youtube",
+    label: "YouTube",
+    icon: Video,
+    iconClass: "text-red-500",
+  },
+  {
+    href: "/analytics",
+    label: "Analytics",
+    icon: BarChart3,
+    iconClass: "text-violet-500",
+  },
+  {
+    href: "/help-center",
+    label: "Help center",
+    icon: HelpCircle,
+    iconClass: "text-blue-500",
+  },
+  {
+    href: "/daisy",
+    label: "Daisy",
+    icon: Palette,
+    iconClass: "text-pink-500",
+  },
+  {
+    href: "/mcps",
+    label: "MCPs",
+    icon: Bot,
+    iconClass: "text-primary",
+  },
+] as const;
 
 interface DashboardHeaderProps {
   user: {
@@ -29,6 +100,7 @@ interface DashboardHeaderProps {
 
 export function DashboardHeader({ user }: DashboardHeaderProps) {
   const router = useRouter();
+  const pathname = usePathname() ?? "";
 
   const handleSignOut = async () => {
     try {
@@ -53,10 +125,10 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
   return (
     <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-border/70 bg-background/85 px-6 backdrop-blur-md">
       {/* Brand & App Info */}
-      <div className="flex items-center gap-4">
+      <div className="flex min-w-0 items-center gap-4">
         <Link
-          href="/projects"
-          className="flex items-center gap-2.5 transition-opacity hover:opacity-90"
+          href="/home"
+          className="flex shrink-0 items-center gap-2.5 transition-opacity hover:opacity-90"
         >
           <Logo variant="badge" size={36} className="rounded-lg shadow-sm" />
           <div className="flex flex-col">
@@ -69,40 +141,35 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
           </div>
         </Link>
 
-        <div className="h-5 w-[1px] bg-border/80" />
+        <div className="h-5 w-[1px] shrink-0 bg-border/80" />
 
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" asChild className="h-8 gap-1.5 text-xs">
-            <Link href="/financas">
-              <Landmark className="h-3.5 w-3.5 text-emerald-700" />
-              Finance
-            </Link>
-          </Button>
-          <Button variant="ghost" size="sm" asChild className="h-8 gap-1.5 text-xs">
-            <Link href="/leads">
-              <Send className="h-3.5 w-3.5 text-emerald-500" />
-              Leads
-            </Link>
-          </Button>
-          <Button variant="ghost" size="sm" asChild className="h-8 gap-1.5 text-xs">
-            <Link href="/youtube">
-              <Video className="h-3.5 w-3.5 text-red-500" />
-              YouTube
-            </Link>
-          </Button>
-          <Button variant="ghost" size="sm" asChild className="h-8 gap-1.5 text-xs">
-            <Link href="/help-center">
-              <HelpCircle className="h-3.5 w-3.5 text-blue-500" />
-              Help center
-            </Link>
-          </Button>
-          <Button variant="ghost" size="sm" asChild className="h-8 gap-1.5 text-xs">
-            <Link href="/daisy">
-              <Palette className="h-3.5 w-3.5 text-pink-500" />
-              Daisy
-            </Link>
-          </Button>
-        </div>
+        <nav aria-label="Primary" className="flex items-center gap-1 overflow-x-auto">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive =
+              pathname === item.href || pathname.startsWith(`${item.href}/`);
+            return (
+              <Button
+                key={item.href}
+                variant={isActive ? "secondary" : "ghost"}
+                size="sm"
+                asChild
+                className={cn(
+                  "h-8 shrink-0 gap-1.5 text-xs",
+                  isActive && "bg-accent font-semibold text-accent-foreground",
+                )}
+              >
+                <Link
+                  href={item.href}
+                  aria-current={isActive ? "page" : undefined}
+                >
+                  <Icon className={cn("h-3.5 w-3.5", item.iconClass)} />
+                  {item.label}
+                </Link>
+              </Button>
+            );
+          })}
+        </nav>
       </div>
 
       {/* User & Sign Out Menu */}

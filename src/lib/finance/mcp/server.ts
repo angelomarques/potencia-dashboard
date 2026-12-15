@@ -8,6 +8,7 @@ import {
   parseFinanceQuery,
   parseGoalItems,
   parseInstitutionWrite,
+  parseProjectIncomeDraft,
   parseTransactionDraft,
   parseTransactionPatch,
   parseYearMonth,
@@ -15,15 +16,18 @@ import {
 import {
   createCategory,
   createInstitution,
+  createProjectIncome,
   createTransactions,
   deleteCategory,
   deleteInstitution,
+  deleteProjectIncome,
   deleteTransaction,
   draftOf,
   getTransaction,
   listBudgetsForYear,
   listGoalsForYear,
   listInstitutions,
+  listProjectIncomes,
   loadFinanceScreen,
   markTransactionPaid,
   replaceBudgets,
@@ -122,13 +126,14 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
         month: z.string().optional().describe("YYYY-MM"),
         year: z.string().optional().describe("YYYY. Used when month is omitted."),
         scope: scopeSchema.describe("personal, company, or all"),
+        project: z.string().optional().describe("Filter by project slug or id"),
       },
     },
-    async ({ month, year, scope }) => {
+    async ({ month, year, scope, project }) => {
       try {
         const screen = await loadFinanceScreen(
           userId,
-          parseFinanceQuery({ month, year, scope }),
+          parseFinanceQuery({ month, year, scope, project }),
         );
         return ok({
           transactions: screen.report.ledger.map(presentTransaction),
@@ -166,6 +171,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
         transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
         entryKind: z.enum(ENTRY_KINDS).optional().describe("transaction (default) or bill"),
         parentId: z.string().nullable().optional().describe("Parent bill id for itemized bill items"),
+        projectId: z.string().nullable().optional().describe("Linked project id or slug"),
         expandInstallments: z.boolean().optional(),
       },
     },
@@ -205,6 +211,7 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
         transferDirection: z.enum(TRANSFER_DIRECTIONS).nullable().optional(),
         entryKind: z.enum(ENTRY_KINDS).optional(),
         parentId: z.string().nullable().optional(),
+        projectId: z.string().nullable().optional(),
       },
     },
     async ({ id, ...patch }) => {
@@ -586,6 +593,85 @@ export function createFinanceMcpServer(actor: FinanceMcpActor): McpServer {
     async (args) => {
       try {
         return await overview(args);
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err));
+      }
+    },
+  );
+
+  server.registerTool(
+    "list_project_incomes",
+    {
+      description:
+        "List recurring monthly income schedules linked to projects, with received vs. pending progress.",
+      inputSchema: {
+        project: z.string().optional().describe("Optional project slug or id to filter by"),
+      },
+    },
+    async ({ project }) => {
+      try {
+        const schedules = await listProjectIncomes(userId, project);
+        return ok({
+          projectIncomes: schedules.map((item) => ({
+            ...item,
+            amountBrl: formatBrl(item.amountCents),
+            totalAmountBrl: formatBrl(item.totalAmountCents),
+            receivedBrl: formatBrl(item.receivedCents),
+            pendingBrl: formatBrl(item.pendingCents),
+          })),
+        });
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err));
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_project_income",
+    {
+      description:
+        "Link a project to recurring monthly income for a fixed number of months and automatically generate the monthly pending income transactions.",
+      inputSchema: {
+        projectId: z.string().describe("Project id (e.g. app_lawa) or slug (e.g. lawa)"),
+        description: z.string().nullable().optional(),
+        amountCents: z.number().int().positive().describe("Monthly income amount in centavos"),
+        startOn: z.string().describe("First payment date YYYY-MM-DD"),
+        monthCount: z.number().int().min(1).max(120).describe("Number of monthly installments"),
+        scope: z.enum(FINANCE_SCOPES).optional().describe("Default: company"),
+        revenueStream: z.enum(REVENUE_STREAMS).optional().describe("Default: freelance"),
+        institutionId: z.string().nullable().optional(),
+        paymentMethod: z.enum(PAYMENT_METHODS).optional().describe("Default: pix"),
+        notes: z.string().nullable().optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const created = await createProjectIncome(userId, parseProjectIncomeDraft(args));
+        return ok({
+          schedule: {
+            ...created.schedule,
+            amountBrl: formatBrl(created.schedule.amountCents),
+            totalAmountBrl: formatBrl(created.schedule.totalAmountCents),
+          },
+          transactions: created.transactions.map(presentTransaction),
+        });
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err));
+      }
+    },
+  );
+
+  server.registerTool(
+    "delete_project_income",
+    {
+      description:
+        "Delete a project recurring income schedule and cancel its remaining pending monthly transactions (already received transactions are preserved).",
+      inputSchema: { id: z.string() },
+    },
+    async ({ id }) => {
+      try {
+        const result = await deleteProjectIncome(userId, id);
+        return ok({ deleted: id, ...result });
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
       }

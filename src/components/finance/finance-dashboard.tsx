@@ -17,7 +17,7 @@ import {
   STREAM_LABEL,
   TX_TYPE_LABEL,
 } from "@/lib/finance/labels";
-import { formatBrl, formatPercent, parseBrlToCents } from "@/lib/finance/money";
+import { addMonths, formatBrl, formatPercent, parseBrlToCents } from "@/lib/finance/money";
 import {
   ENTRY_KINDS,
   RECURRENCES,
@@ -41,6 +41,7 @@ type FormState = {
   id: string | null;
   entryKind: EntryKind;
   parentId: string;
+  projectId: string;
   occurredOn: string;
   description: string;
   amount: string;
@@ -66,11 +67,12 @@ function centsToInput(cents: number): string {
   return (cents / 100).toFixed(2).replace(".", ",");
 }
 
-function emptyForm(date: string): FormState {
+function emptyForm(date: string, defaultProjectId = ""): FormState {
   return {
     id: null,
     entryKind: "transaction",
     parentId: "",
+    projectId: defaultProjectId,
     occurredOn: date,
     description: "",
     amount: "",
@@ -98,6 +100,7 @@ function formFrom(tx: FinanceTransaction): FormState {
     id: tx.id,
     entryKind: tx.entryKind,
     parentId: tx.parentId ?? "",
+    projectId: tx.projectId ?? "",
     occurredOn: tx.occurredOn,
     description: tx.description,
     amount: centsToInput(tx.amountCents),
@@ -287,9 +290,22 @@ function BillChildrenSection({
 export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
   const router = useRouter();
   const [screen, setScreen] = useState(initial);
+  const activeProjectId = screen.report.query.projectId ?? null;
   const [form, setForm] = useState<FormState>(() =>
-    emptyForm(initial.report.query.asOf),
+    emptyForm(initial.report.query.asOf, initial.report.query.projectId ?? ""),
   );
+  const [scheduleForm, setScheduleForm] = useState(() => ({
+    projectId: initial.report.query.projectId ?? initial.projects[0]?.id ?? "",
+    description: "",
+    amount: "",
+    startOn: initial.report.query.asOf,
+    monthCount: "6",
+    scope: "company" as FinanceScope,
+    revenueStream: "freelance" as RevenueStream,
+    paymentMethod: "pix" as PaymentMethod,
+    institutionId: "",
+    notes: "",
+  }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
@@ -330,14 +346,45 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
     () => new Map(screen.institutions.map((institution) => [institution.id, institution.name])),
     [screen.institutions],
   );
+  const projectById = useMemo(
+    () => new Map(screen.projects.map((project) => [project.id, project])),
+    [screen.projects],
+  );
+  const activeProject = activeProjectId ? projectById.get(activeProjectId) ?? null : null;
+  const activeProjectParam = activeProject?.slug ?? activeProjectId;
 
   const query = useMemo(() => {
     const params = new URLSearchParams();
     if (period.kind === "year") params.set("year", period.year);
     else params.set("month", period.yearMonth);
     if (scope !== "all") params.set("scope", scope);
+    if (activeProjectParam) params.set("project", activeProjectParam);
     return params.toString();
-  }, [period, scope]);
+  }, [period, scope, activeProjectParam]);
+
+  function buildFilterHref(overrides: {
+    month?: string;
+    year?: string;
+    scope?: FinanceScope | "all";
+    project?: string | null;
+  }): string {
+    const params = new URLSearchParams();
+    if (overrides.year) {
+      params.set("year", overrides.year);
+    } else if (overrides.month) {
+      params.set("month", overrides.month);
+    } else if (period.kind === "year") {
+      params.set("year", period.year);
+    } else {
+      params.set("month", month);
+    }
+    const nextScope = overrides.scope ?? scope;
+    params.set("scope", nextScope);
+    const nextProject =
+      overrides.project !== undefined ? overrides.project : activeProjectParam;
+    if (nextProject) params.set("project", nextProject);
+    return `/financas?${params.toString()}`;
+  }
 
   async function reload() {
     const next = await call<FinanceScreen>("GET", `/api/finance/overview?${query}`);
@@ -397,6 +444,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
         form.entryKind === "transaction" && effectiveType === "expense"
           ? form.parentId || null
           : null,
+      projectId: form.projectId || null,
       expandInstallments: form.entryKind === "bill" ? false : form.expandInstallments,
     };
   }
@@ -438,28 +486,53 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" asChild>
-            <a href={`/financas?month=${shiftMonth(month, -1)}&scope=${scope}`}>Previous month</a>
+            <a href={buildFilterHref({ month: shiftMonth(month, -1) })}>Previous month</a>
           </Button>
           <span className="text-sm font-medium" data-testid="finance-month">
             {MONTH_LABEL[monthNumber - 1]} {year}
           </span>
           <Button variant="outline" size="sm" asChild>
-            <a href={`/financas?month=${shiftMonth(month, 1)}&scope=${scope}`}>Next month</a>
+            <a href={buildFilterHref({ month: shiftMonth(month, 1) })}>Next month</a>
           </Button>
           <Button variant="outline" size="sm" asChild>
-            <a href={`/financas?year=${year}&scope=${scope}`}>Year</a>
+            <a href={buildFilterHref({ year: String(year) })}>Year</a>
           </Button>
         </div>
       </header>
 
-      <div className="flex gap-2" data-testid="finance-scope">
-        {(["all", "personal", "company"] as const).map((value) => (
-          <Button key={value} size="sm" variant={scope === value ? "default" : "outline"} asChild>
-            <a href={`/financas?${period.kind === "year" ? `year=${period.year}` : `month=${month}`}&scope=${value}`}>
-              {SCOPE_LABEL[value]}
-            </a>
-          </Button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-2" data-testid="finance-scope">
+          {(["all", "personal", "company"] as const).map((value) => (
+            <Button key={value} size="sm" variant={scope === value ? "default" : "outline"} asChild>
+              <a href={buildFilterHref({ scope: value })}>
+                {SCOPE_LABEL[value]}
+              </a>
+            </Button>
+          ))}
+        </div>
+
+        {screen.projects.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="finance-project-filter">
+            <span className="text-xs text-muted-foreground">Project:</span>
+            <Button
+              size="sm"
+              variant={!activeProjectId ? "default" : "outline"}
+              asChild
+            >
+              <a href={buildFilterHref({ project: null })}>All projects</a>
+            </Button>
+            {screen.projects.map((project) => (
+              <Button
+                key={project.id}
+                size="sm"
+                variant={activeProjectId === project.id ? "default" : "outline"}
+                asChild
+              >
+                <a href={buildFilterHref({ project: project.slug })}>{project.name}</a>
+              </Button>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {!screen.storageConfigured ? (
@@ -718,6 +791,304 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
         </article>
       </section>
 
+      <section className="rounded-xl border bg-card p-4" data-testid="finance-project-incomes">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 className="font-semibold">Project recurring income</h2>
+            <p className="text-xs text-muted-foreground">
+              Link a project to recurring monthly income for a fixed number of months. Each month appears automatically in your ledger.
+            </p>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {screen.projectIncomes.length}{" "}
+            {screen.projectIncomes.length === 1 ? "schedule" : "schedules"}
+          </p>
+        </div>
+
+        {screen.projects.length > 0 ? (
+          <form
+            className="mb-4 grid gap-2 md:grid-cols-4"
+            data-testid="finance-project-income-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void run(async () => {
+                const amountCents = parseBrlToCents(scheduleForm.amount);
+                if (amountCents == null || amountCents <= 0) {
+                  throw new Error("Enter a monthly amount in BRL greater than zero, e.g. 5000,00");
+                }
+                const monthCount = Number.parseInt(scheduleForm.monthCount, 10);
+                if (!Number.isInteger(monthCount) || monthCount < 1 || monthCount > 120) {
+                  throw new Error("Enter a number of months between 1 and 120");
+                }
+                if (!scheduleForm.projectId) {
+                  throw new Error("Select a project");
+                }
+                await call("POST", "/api/finance/project-incomes", {
+                  projectId: scheduleForm.projectId,
+                  description: scheduleForm.description.trim() || null,
+                  amountCents,
+                  startOn: scheduleForm.startOn,
+                  monthCount,
+                  scope: scheduleForm.scope,
+                  revenueStream: scheduleForm.revenueStream,
+                  paymentMethod: scheduleForm.paymentMethod,
+                  institutionId: scheduleForm.institutionId || null,
+                  notes: scheduleForm.notes.trim() || null,
+                });
+                setScheduleForm((prev) => ({
+                  ...prev,
+                  description: "",
+                  amount: "",
+                  notes: "",
+                }));
+              });
+            }}
+          >
+            <label className="text-xs font-medium">
+              Project
+              <select
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                value={scheduleForm.projectId}
+                onChange={(event) =>
+                  setScheduleForm({ ...scheduleForm, projectId: event.target.value })
+                }
+                required
+                data-testid="finance-project-income-project"
+              >
+                <option value="">Select project</option>
+                {screen.projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-medium">
+              Monthly amount (R$)
+              <input
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                inputMode="decimal"
+                placeholder="5000,00"
+                value={scheduleForm.amount}
+                onChange={(event) =>
+                  setScheduleForm({ ...scheduleForm, amount: event.target.value })
+                }
+                required
+                data-testid="finance-project-income-amount"
+              />
+            </label>
+            <label className="text-xs font-medium">
+              First payment date
+              <input
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                type="date"
+                value={scheduleForm.startOn}
+                onChange={(event) =>
+                  setScheduleForm({ ...scheduleForm, startOn: event.target.value })
+                }
+                required
+                data-testid="finance-project-income-start"
+              />
+            </label>
+            <label className="text-xs font-medium">
+              Duration (months)
+              <input
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                type="number"
+                min={1}
+                max={120}
+                value={scheduleForm.monthCount}
+                onChange={(event) =>
+                  setScheduleForm({ ...scheduleForm, monthCount: event.target.value })
+                }
+                required
+                data-testid="finance-project-income-months"
+              />
+            </label>
+            <label className="text-xs font-medium md:col-span-2">
+              Description (optional)
+              <input
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                placeholder="Defaults to Project — Monthly income"
+                value={scheduleForm.description}
+                onChange={(event) =>
+                  setScheduleForm({ ...scheduleForm, description: event.target.value })
+                }
+                data-testid="finance-project-income-description"
+              />
+            </label>
+            <label className="text-xs font-medium">
+              Scope
+              <select
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                value={scheduleForm.scope}
+                onChange={(event) =>
+                  setScheduleForm({
+                    ...scheduleForm,
+                    scope: event.target.value as FinanceScope,
+                  })
+                }
+              >
+                <option value="company">Company</option>
+                <option value="personal">Personal</option>
+              </select>
+            </label>
+            <label className="text-xs font-medium">
+              Source
+              <select
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                value={scheduleForm.revenueStream}
+                onChange={(event) =>
+                  setScheduleForm({
+                    ...scheduleForm,
+                    revenueStream: event.target.value as RevenueStream,
+                  })
+                }
+              >
+                {STREAMS.map((stream) => (
+                  <option key={stream} value={stream}>
+                    {STREAM_LABEL[stream]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-medium">
+              Payment
+              <select
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                value={scheduleForm.paymentMethod}
+                onChange={(event) =>
+                  setScheduleForm({
+                    ...scheduleForm,
+                    paymentMethod: event.target.value as PaymentMethod,
+                  })
+                }
+              >
+                {METHODS.map((method) => (
+                  <option key={method} value={method}>
+                    {PAYMENT_LABEL[method]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-medium">
+              Institution
+              <select
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                value={scheduleForm.institutionId}
+                onChange={(event) =>
+                  setScheduleForm({ ...scheduleForm, institutionId: event.target.value })
+                }
+              >
+                <option value="">None</option>
+                {screen.institutions.map((institution) => (
+                  <option key={institution.id} value={institution.id}>
+                    {institution.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-medium md:col-span-2">
+              Notes
+              <input
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                placeholder="Optional contract or retainer notes"
+                value={scheduleForm.notes}
+                onChange={(event) =>
+                  setScheduleForm({ ...scheduleForm, notes: event.target.value })
+                }
+              />
+            </label>
+            {(() => {
+              const previewCents = scheduleForm.amount.trim()
+                ? parseBrlToCents(scheduleForm.amount)
+                : null;
+              const previewMonths = Number.parseInt(scheduleForm.monthCount, 10);
+              if (
+                previewCents != null &&
+                previewCents > 0 &&
+                Number.isInteger(previewMonths) &&
+                previewMonths >= 1 &&
+                previewMonths <= 120 &&
+                /^\d{4}-\d{2}-\d{2}$/.test(scheduleForm.startOn)
+              ) {
+                const endOn = addMonths(scheduleForm.startOn, previewMonths - 1);
+                return (
+                  <p className="text-xs text-muted-foreground md:col-span-4">
+                    Will generate {previewMonths} monthly pending income{" "}
+                    {previewMonths === 1 ? "entry" : "entries"} of {formatBrl(previewCents)} (total{" "}
+                    {formatBrl(previewCents * previewMonths)}) from{" "}
+                    {formatDateBr(scheduleForm.startOn)} to {formatDateBr(endOn)}.
+                  </p>
+                );
+              }
+              return null;
+            })()}
+            <div className="md:col-span-4">
+              <Button
+                type="submit"
+                size="sm"
+                disabled={busy}
+                data-testid="finance-project-income-submit"
+              >
+                Schedule project income
+              </Button>
+            </div>
+          </form>
+        ) : null}
+
+        {screen.projectIncomes.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No recurring project income schedules yet.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2" data-testid="finance-project-income-list">
+            {screen.projectIncomes.map((schedule) => (
+              <li
+                key={schedule.id}
+                className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm first:border-0 first:pt-0"
+                data-testid={`finance-project-income-${schedule.id}`}
+              >
+                <div>
+                  <p className="font-medium">
+                    <a
+                      href={`/projects/${schedule.projectSlug}`}
+                      className="mr-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary hover:underline"
+                    >
+                      {schedule.projectName}
+                    </a>
+                    {schedule.description}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {formatBrl(schedule.amountCents)}/mo · {schedule.monthCount}{" "}
+                    {schedule.monthCount === 1 ? "month" : "months"} ({formatDateBr(schedule.startOn)}{" "}
+                    → {formatDateBr(schedule.endOn)}) · {SCOPE_LABEL[schedule.scope]} ·{" "}
+                    {STREAM_LABEL[schedule.revenueStream]} · {schedule.receivedCount}/
+                    {schedule.monthCount} received
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-medium">{formatBrl(schedule.totalAmountCents)}</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    data-testid={`finance-project-income-delete-${schedule.id}`}
+                    onClick={() =>
+                      void run(() =>
+                        call("DELETE", `/api/finance/project-incomes/${schedule.id}`),
+                      )
+                    }
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <section className="rounded-xl border bg-card p-4" data-testid="finance-ledger">
         <h2 className="mb-3 font-semibold">Ledger</h2>
         <form
@@ -732,7 +1103,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
               } else {
                 await call("POST", "/api/finance/transactions", body);
               }
-              setForm(emptyForm(form.occurredOn));
+              setForm(emptyForm(form.occurredOn, activeProjectId ?? ""));
             });
           }}
         >
@@ -867,6 +1238,24 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
               <option value="company">Company</option>
             </select>
           </label>
+          {screen.projects.length > 0 ? (
+            <label className="text-xs font-medium">
+              Project
+              <select
+                className="mt-1 w-full rounded-md border px-2 py-1.5 text-sm"
+                value={form.projectId}
+                onChange={(event) => setForm({ ...form, projectId: event.target.value })}
+                data-testid="finance-form-project"
+              >
+                <option value="">None</option>
+                {screen.projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           {form.type === "income" ? (
             <label className="text-xs font-medium">
               Source
@@ -1074,10 +1463,20 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
             }
 
             const schedule = scheduleLabel(tx);
+            const linkedProject = tx.projectId ? projectById.get(tx.projectId) : undefined;
             return (
               <li key={tx.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-sm" data-testid={`finance-tx-${tx.id}`}>
                 <div>
                   <p className="font-medium">
+                    {linkedProject ? (
+                      <a
+                        href={`/projects/${linkedProject.slug}`}
+                        className="mr-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary hover:underline"
+                        data-testid={`finance-tx-project-${tx.id}`}
+                      >
+                        {linkedProject.name}
+                      </a>
+                    ) : null}
                     {tx.description}{" "}
                     <span className="font-normal text-muted-foreground">
                       {formatDateBr(tx.occurredOn)} · {TX_TYPE_LABEL[tx.type]} · {STATUS_LABEL[tx.status]}
@@ -1091,7 +1490,7 @@ export function FinanceDashboard({ initial }: { initial: FinanceScreen }) {
                   <span>{formatBrl(tx.type === "expense" ? -tx.amountCents : tx.amountCents)}</span>
                   {tx.status === "pending" ? (
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => call("POST", `/api/finance/transactions/${tx.id}/pay`, {}))}>
-                      Mark paid
+                      {tx.type === "income" ? "Mark received" : "Mark paid"}
                     </Button>
                   ) : null}
                   <Button size="sm" variant="outline" onClick={() => setForm(formFrom(tx))}>Edit</Button>

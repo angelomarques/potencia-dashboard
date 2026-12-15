@@ -1,8 +1,9 @@
 import React from "react";
 import Link from "next/link";
-import { ChevronLeft, Send } from "lucide-react";
+import { ChevronLeft, Clapperboard, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { KanbanMcpDialog } from "@/components/projects/kanban-mcp-dialog";
+import { ProjectFinanceDialog } from "@/components/projects/project-finance-dialog";
 import type { DashboardProject } from "@/lib/projects/registry";
 
 interface ProjectBoardToolbarProps {
@@ -41,6 +42,7 @@ export function ProjectBoardToolbar({ project }: ProjectBoardToolbarProps) {
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
+        <ProjectFinanceDialog project={project} />
         <Button
           variant="outline"
           size="sm"
@@ -50,6 +52,17 @@ export function ProjectBoardToolbar({ project }: ProjectBoardToolbarProps) {
           <Link href={`/leads?project=${project.slug}`}>
             <Send className="h-3.5 w-3.5 text-emerald-500" />
             <span>Project Leads</span>
+          </Link>
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          asChild
+          className="h-8 gap-1.5 text-xs shrink-0"
+        >
+          <Link href={`/content?project=${project.slug}`}>
+            <Clapperboard className="h-3.5 w-3.5 text-violet-500" />
+            <span>Content</span>
           </Link>
         </Button>
         <KanbanMcpDialog />

@@ -21,6 +21,7 @@ import {
   deleteTask,
   type KanbanDbDeps,
 } from "../service";
+import type { KanbanAttachmentStorage } from "../attachments";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 
@@ -39,6 +40,7 @@ function createSqliteTestDb() {
     ...readMigration("migrations/0002_youtube.sql"),
     ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
     ...readMigration("migrations/0007_video_editor.sql"),
+    ...readMigration("migrations/0012_card_attachments.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -205,6 +207,8 @@ describe("Kanban MCP server (in-memory transport + real SQLite migrations)", () 
   let clock = 50_000;
   let seq = 0;
   let dbDeps: Partial<KanbanDbDeps>;
+  let storageMap: Map<string, { body: Buffer; contentType: string }>;
+  let mockStorage: KanbanAttachmentStorage;
 
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const res = await client.callTool({ name, arguments: args });
@@ -253,6 +257,43 @@ describe("Kanban MCP server (in-memory transport + real SQLite migrations)", () 
       },
     };
 
+    storageMap = new Map();
+    mockStorage = {
+      isConfigured: () => true,
+      async putObject({ key, body, contentType }) {
+        storageMap.set(key, { body, contentType });
+        return { bucket: "test-bucket", key, sizeBytes: body.length };
+      },
+      async headObject(key) {
+        const entry = storageMap.get(key);
+        if (!entry) return { exists: false };
+        return {
+          exists: true,
+          sizeBytes: entry.body.length,
+          contentType: entry.contentType,
+        };
+      },
+      async deleteObject(key) {
+        storageMap.delete(key);
+      },
+      async presignPutUrl({ key, contentType, expiresInSeconds = 900 }) {
+        return {
+          url: `https://r2.test/put/${encodeURIComponent(key)}?ct=${encodeURIComponent(contentType)}`,
+          expiresIn: expiresInSeconds,
+          bucket: "test-bucket",
+          key,
+        };
+      },
+      async presignGetUrl({ key, expiresInSeconds = 900 }) {
+        return {
+          url: `https://r2.test/get/${encodeURIComponent(key)}`,
+          expiresIn: expiresInSeconds,
+          bucket: "test-bucket",
+          key,
+        };
+      },
+    };
+
     const server = createKanbanMcpServer(
       {
         userId: "user_alice",
@@ -261,7 +302,7 @@ describe("Kanban MCP server (in-memory transport + real SQLite migrations)", () 
         tokenId: "kmcp_1",
         tokenName: "Antigravity",
       },
-      dbDeps,
+      { ...dbDeps, attachmentStorage: mockStorage },
     );
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
@@ -278,12 +319,17 @@ describe("Kanban MCP server (in-memory transport + real SQLite migrations)", () 
   it("lists expected kanban tools", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "attach_task_media_base64",
       "change_task_status",
       "create_project",
       "create_task",
+      "create_task_attachment_upload_url",
+      "delete_task_attachment",
       "get_task",
       "list_projects",
+      "list_task_attachments",
       "list_tasks",
+      "register_task_attachment",
       "update_task",
     ]);
   });
@@ -445,5 +491,135 @@ describe("Kanban MCP server (in-memory transport + real SQLite migrations)", () 
 
     const badCard = await call("get_task", { cardId: "card_missing" });
     expect(badCard.isError).toBe(true);
+  });
+
+  it("attaches multiple screenshots and videos for both report and resolution stages via MCP", async () => {
+    const created = await call("create_task", {
+      title: "Fix broken checkout modal",
+      description: "Client attached screenshots of overlap on mobile",
+      priority: "high",
+    });
+    const cardId = created.json.task.id as string;
+
+    const fakePngBase64 = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
+    ]).toString("base64");
+
+    // 1. Attach two report screenshots via base64
+    const rep1 = await call("attach_task_media_base64", {
+      cardId,
+      stage: "report",
+      filename: "bug-mobile-1.png",
+      mimeType: "image/png",
+      base64: fakePngBase64,
+      caption: "Button overflows viewport on iPhone SE",
+    });
+    expect(rep1.isError).toBeFalsy();
+    expect(rep1.json.attachment.stage).toBe("report");
+    expect(rep1.json.attachment.mediaType).toBe("image");
+    expect(rep1.json.attachment.caption).toBe("Button overflows viewport on iPhone SE");
+    expect(rep1.json.attachment.uploadedByRole).toBe("agent");
+    expect(rep1.json.attachment.downloadUrl).toContain("https://r2.test/get/");
+
+    const rep2 = await call("attach_task_media_base64", {
+      cardId,
+      stage: "report",
+      filename: "bug-mobile-2.png",
+      base64: `data:image/png;base64,${fakePngBase64}`,
+      caption: "Modal footer hidden behind keyboard",
+    });
+    expect(rep2.isError).toBeFalsy();
+
+    // 2. Attach post-fix screenshot (default stage='resolution') via base64
+    const fix1 = await call("attach_task_media_base64", {
+      cardId,
+      filename: "after-fix-mobile.png",
+      base64: fakePngBase64,
+      caption: "Button now fits cleanly inside viewport after flex-wrap fix",
+    });
+    expect(fix1.isError).toBeFalsy();
+    expect(fix1.json.attachment.stage).toBe("resolution");
+
+    // 3. Attach post-fix video via presigned upload URL + register_task_attachment
+    const urlRes = await call("create_task_attachment_upload_url", {
+      cardId,
+      filename: "after-fix-walkthrough.mp4",
+      mimeType: "video/mp4",
+    });
+    expect(urlRes.isError).toBeFalsy();
+    expect(urlRes.json.method).toBe("PUT");
+    expect(urlRes.json.uploadKey).toContain(`potencia-dashboard/kanban/board_lawa/${cardId}/`);
+    expect(urlRes.json.curlExample).toContain("curl -X PUT");
+
+    // Simulate client PUT to R2
+    storageMap.set(urlRes.json.uploadKey, {
+      body: Buffer.from("fake-mp4-video-payload-bytes"),
+      contentType: "video/mp4",
+    });
+
+    const fix2 = await call("register_task_attachment", {
+      cardId,
+      uploadKey: urlRes.json.uploadKey,
+      filename: "after-fix-walkthrough.mp4",
+      mimeType: "video/mp4",
+      caption: "Full screen recording showing checkout completing on mobile",
+    });
+    expect(fix2.isError).toBeFalsy();
+    expect(fix2.json.attachment.stage).toBe("resolution");
+    expect(fix2.json.attachment.mediaType).toBe("video");
+    expect(fix2.json.attachment.sizeBytes).toBe(28);
+
+    // 4. Verify get_task returns grouped report + resolution attachments
+    const taskRes = await call("get_task", { cardId });
+    expect(taskRes.isError).toBeFalsy();
+    expect(taskRes.json.task.attachmentCounts).toEqual({
+      report: 2,
+      resolution: 2,
+      total: 4,
+    });
+    expect(taskRes.json.attachments.report).toHaveLength(2);
+    expect(taskRes.json.attachments.resolution).toHaveLength(2);
+
+    // 5. Verify list_tasks includes attachmentCounts
+    const listRes = await call("list_tasks", { status: "To do" });
+    const listedCard = listRes.json.tasks.find((t: { id: string }) => t.id === cardId);
+    expect(listedCard.attachmentCounts).toEqual({
+      report: 2,
+      resolution: 2,
+      total: 4,
+    });
+
+    // 6. Verify list_task_attachments filters by stage
+    const onlyRes = await call("list_task_attachments", {
+      cardId,
+      stage: "resolution",
+    });
+    expect(onlyRes.json.total).toBe(2);
+    expect(
+      onlyRes.json.attachments.map((a: { filename: string }) => a.filename),
+    ).toEqual(["after-fix-mobile.png", "after-fix-walkthrough.mp4"]);
+
+    // 7. Reject registering an uploadKey belonging to a different card
+    const badKey = await call("register_task_attachment", {
+      cardId,
+      uploadKey: "potencia-dashboard/kanban/board_lawa/card_welcome/att_evil_x.png",
+      filename: "evil.png",
+    });
+    expect(badKey.isError).toBe(true);
+    expect(badKey.text).toContain("400");
+
+    // 8. Delete one attachment and confirm both DB + storage cleaned up
+    const del = await call("delete_task_attachment", {
+      cardId,
+      attachmentId: fix2.json.attachment.id,
+    });
+    expect(del.isError).toBeFalsy();
+    expect(storageMap.has(urlRes.json.uploadKey)).toBe(false);
+
+    const afterDel = await call("list_task_attachments", {
+      cardId,
+      stage: "resolution",
+    });
+    expect(afterDel.json.total).toBe(1);
   });
 });

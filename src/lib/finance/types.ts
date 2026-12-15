@@ -65,6 +65,49 @@ export type FinanceInstitution = {
   updatedAt: number;
 };
 
+export type FinanceProjectSummary = {
+  id: string;
+  slug: string;
+  name: string;
+};
+
+export type FinanceProjectIncome = {
+  id: string;
+  projectId: string;
+  projectSlug: string;
+  projectName: string;
+  description: string;
+  amountCents: number;
+  startOn: string;
+  endOn: string;
+  monthCount: number;
+  totalAmountCents: number;
+  scope: FinanceScope;
+  revenueStream: RevenueStream;
+  institutionId: string | null;
+  paymentMethod: PaymentMethod;
+  notes: string | null;
+  receivedCount: number;
+  pendingCount: number;
+  receivedCents: number;
+  pendingCents: number;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type ProjectIncomeDraft = {
+  projectId: string;
+  description: string | null;
+  amountCents: number;
+  startOn: string;
+  monthCount: number;
+  scope: FinanceScope;
+  revenueStream: RevenueStream;
+  institutionId: string | null;
+  paymentMethod: PaymentMethod;
+  notes: string | null;
+};
+
 export type FinanceTransaction = {
   id: string;
   occurredOn: string;
@@ -87,6 +130,8 @@ export type FinanceTransaction = {
   transferDirection: TransferDirection | null;
   entryKind: EntryKind;
   parentId: string | null;
+  projectId: string | null;
+  projectIncomeId: string | null;
   createdAt: number;
   updatedAt: number;
 };
@@ -114,6 +159,7 @@ export type FinanceQuery = {
   period: FinancePeriod;
   scope: FinanceScope | "all";
   asOf: string;
+  projectId?: string | null;
 };
 
 export type TransactionDraft = {
@@ -137,6 +183,7 @@ export type TransactionDraft = {
   transferDirection: TransferDirection | null;
   entryKind: EntryKind;
   parentId: string | null;
+  projectId: string | null;
   expandInstallments: boolean;
 };
 
@@ -243,6 +290,8 @@ export type FinanceScreen = {
   storageConfigured: boolean;
   categories: FinanceCategory[];
   institutions: FinanceInstitution[];
+  projects: FinanceProjectSummary[];
+  projectIncomes: FinanceProjectIncome[];
   budgets: FinanceBudget[];
   goals: FinanceIncomeGoal[];
   report: FinanceReport;

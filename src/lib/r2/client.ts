@@ -123,6 +123,43 @@ export function youtubeMediaKey(parts: {
   return `potencia-dashboard/youtube/${parts.channelId}/${vid}/${safe}`;
 }
 
+export function kanbanAttachmentKey(parts: {
+  boardId: string;
+  cardId: string;
+  attachmentId: string;
+  filename: string;
+}): string {
+  const safe =
+    parts.filename
+      .replace(/[^a-zA-Z0-9._-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 120) || "attachment";
+  return `potencia-dashboard/kanban/${parts.boardId}/${parts.cardId}/${parts.attachmentId}_${safe}`;
+}
+
+/** Short-lived signed PUT URL for direct browser/agent uploads to private R2. */
+export async function presignR2PutUrl(opts: {
+  key: string;
+  contentType: string;
+  bucket?: string;
+  expiresInSeconds?: number;
+}): Promise<{ url: string; expiresIn: number; bucket: string; key: string }> {
+  const { getSignedUrl } = await import("@aws-sdk/s3-request-presigner");
+  const { cfg, client } = getR2();
+  const bucket = opts.bucket ?? cfg.bucket;
+  const expiresIn = opts.expiresInSeconds ?? 900;
+  const url = await getSignedUrl(
+    client,
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: opts.key,
+      ContentType: opts.contentType,
+    }),
+    { expiresIn },
+  );
+  return { url, expiresIn, bucket, key: opts.key };
+}
+
 /** Short-lived signed GET URL for private R2 objects (browser <video> / download). */
 export async function presignR2GetUrl(opts: {
   key: string;

@@ -1,4 +1,12 @@
-import { type AnySQLiteColumn, sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import {
+  type AnySQLiteColumn,
+  sqliteTable,
+  text,
+  integer,
+  real,
+  index,
+  unique,
+} from "drizzle-orm/sqlite-core";
 
 export const apps = sqliteTable("apps", {
   id: text("id").primaryKey(),
@@ -491,4 +499,238 @@ export const downloadVersions = sqliteTable(
 
 export type DownloadRow = typeof downloads.$inferSelect;
 export type DownloadVersionRow = typeof downloadVersions.$inferSelect;
+
+export const socialAccounts = sqliteTable(
+  "social_accounts",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    projectSlug: text("project_slug"),
+    platform: text("platform").notNull(),
+    handle: text("handle").notNull(),
+    displayName: text("display_name").notNull(),
+    profileUrl: text("profile_url"),
+    avatarUrl: text("avatar_url"),
+    notes: text("notes"),
+    isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    unique("uq_social_accounts_user_platform_handle").on(t.userId, t.platform, t.handle),
+    index("idx_social_accounts_user_platform").on(t.userId, t.platform, t.isActive),
+    index("idx_social_accounts_user_project").on(t.userId, t.projectSlug),
+  ],
+);
+
+export const socialDailySnapshots = sqliteTable(
+  "social_daily_snapshots",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => socialAccounts.id, { onDelete: "cascade" }),
+    snapshotDate: text("snapshot_date").notNull(),
+    views: integer("views", { mode: "number" }).notNull().default(0),
+    reach: integer("reach", { mode: "number" }).notNull().default(0),
+    impressions: integer("impressions", { mode: "number" }).notNull().default(0),
+    followersTotal: integer("followers_total", { mode: "number" }).notNull().default(0),
+    followersDelta: integer("followers_delta", { mode: "number" }).notNull().default(0),
+    likes: integer("likes", { mode: "number" }).notNull().default(0),
+    comments: integer("comments", { mode: "number" }).notNull().default(0),
+    shares: integer("shares", { mode: "number" }).notNull().default(0),
+    saves: integer("saves", { mode: "number" }).notNull().default(0),
+    clicks: integer("clicks", { mode: "number" }).notNull().default(0),
+    watchTimeMinutes: integer("watch_time_minutes", { mode: "number" }).notNull().default(0),
+    messagesReceived: integer("messages_received", { mode: "number" }).notNull().default(0),
+    messagesSent: integer("messages_sent", { mode: "number" }).notNull().default(0),
+    estimatedRevenueCents: integer("estimated_revenue_cents", { mode: "number" })
+      .notNull()
+      .default(0),
+    extraMetricsJson: text("extra_metrics_json"),
+    sourceAgent: text("source_agent"),
+    notes: text("notes"),
+    recordedAt: integer("recorded_at", { mode: "number" }).notNull(),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    unique("uq_social_snapshots_account_date").on(t.accountId, t.snapshotDate),
+    index("idx_social_snapshots_user_date").on(t.userId, t.snapshotDate),
+    index("idx_social_snapshots_account_date").on(t.accountId, t.snapshotDate),
+  ],
+);
+
+export const socialContentItems = sqliteTable(
+  "social_content_items",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => socialAccounts.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    title: text("title").notNull(),
+    contentType: text("content_type").notNull().default("post"),
+    publishedOn: text("published_on").notNull(),
+    url: text("url"),
+    thumbnailUrl: text("thumbnail_url"),
+    views: integer("views", { mode: "number" }).notNull().default(0),
+    likes: integer("likes", { mode: "number" }).notNull().default(0),
+    comments: integer("comments", { mode: "number" }).notNull().default(0),
+    shares: integer("shares", { mode: "number" }).notNull().default(0),
+    saves: integer("saves", { mode: "number" }).notNull().default(0),
+    watchTimeMinutes: integer("watch_time_minutes", { mode: "number" }).notNull().default(0),
+    avgViewDurationSec: integer("avg_view_duration_sec", { mode: "number" })
+      .notNull()
+      .default(0),
+    impressions: integer("impressions", { mode: "number" }).notNull().default(0),
+    ctrBps: integer("ctr_bps", { mode: "number" }).notNull().default(0),
+    reach: integer("reach", { mode: "number" }).notNull().default(0),
+    clicks: integer("clicks", { mode: "number" }).notNull().default(0),
+    followersGained: integer("followers_gained", { mode: "number" }).notNull().default(0),
+    extraMetricsJson: text("extra_metrics_json"),
+    lastSyncedAt: integer("last_synced_at", { mode: "number" }).notNull(),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    unique("uq_social_content_account_external").on(t.accountId, t.externalId),
+    index("idx_social_content_user_published").on(t.userId, t.publishedOn),
+    index("idx_social_content_account_views").on(t.accountId, t.views),
+  ],
+);
+
+export type SocialAccountRow = typeof socialAccounts.$inferSelect;
+export type SocialDailySnapshotRow = typeof socialDailySnapshots.$inferSelect;
+export type SocialContentItemRow = typeof socialContentItems.$inferSelect;
+
+export const contentItems = sqliteTable(
+  "content_items",
+  {
+    id: text("id").primaryKey(),
+    projectSlug: text("project_slug").notNull(),
+    title: text("title").notNull(),
+    description: text("description"),
+    mediaType: text("media_type").notNull().default("video"),
+    status: text("status").notNull().default("in_review"),
+    generatorTool: text("generator_tool").notNull().default("other"),
+    mediaUrl: text("media_url"),
+    r2Key: text("r2_key"),
+    thumbnailUrl: text("thumbnail_url"),
+    durationSeconds: real("duration_seconds"),
+    targetPlatformsJson: text("target_platforms_json").notNull().default("[]"),
+    caption: text("caption"),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    scheduledFor: integer("scheduled_for", { mode: "number" }),
+    publishedAt: integer("published_at", { mode: "number" }),
+    publishedUrl: text("published_url"),
+    externalPostIdsJson: text("external_post_ids_json").notNull().default("{}"),
+    sourcePrompt: text("source_prompt"),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_items_project_slug").on(t.projectSlug),
+    index("idx_content_items_status").on(t.status),
+    index("idx_content_items_scheduled_for").on(t.scheduledFor),
+    index("idx_content_items_created_at").on(t.createdAt),
+  ],
+);
+
+export const contentReviewMessages = sqliteTable(
+  "content_review_messages",
+  {
+    id: text("id").primaryKey(),
+    contentItemId: text("content_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "cascade" }),
+    authorType: text("author_type").notNull().default("human"),
+    authorName: text("author_name").notNull(),
+    kind: text("kind").notNull().default("comment"),
+    body: text("body").notNull(),
+    clipStartSec: real("clip_start_sec"),
+    clipEndSec: real("clip_end_sec"),
+    clipLabel: text("clip_label"),
+    status: text("status").notNull().default("open"),
+    resolvedAt: integer("resolved_at", { mode: "number" }),
+    resolvedBy: text("resolved_by"),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_review_item").on(t.contentItemId, t.createdAt),
+    index("idx_content_review_status").on(t.status, t.kind),
+  ],
+);
+
+export const contentInsights = sqliteTable(
+  "content_insights",
+  {
+    id: text("id").primaryKey(),
+    contentItemId: text("content_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "cascade" }),
+    platform: text("platform").notNull(),
+    source: text("source").notNull().default("manual"),
+    externalPostId: text("external_post_id"),
+    recordedAt: integer("recorded_at", { mode: "number" }).notNull(),
+    views: integer("views", { mode: "number" }).notNull().default(0),
+    likes: integer("likes", { mode: "number" }).notNull().default(0),
+    comments: integer("comments", { mode: "number" }).notNull().default(0),
+    shares: integer("shares", { mode: "number" }).notNull().default(0),
+    saves: integer("saves", { mode: "number" }).notNull().default(0),
+    watchTimeSeconds: integer("watch_time_seconds", { mode: "number" }).notNull().default(0),
+    avgViewDurationSeconds: real("avg_view_duration_seconds"),
+    ctrPercent: real("ctr_percent"),
+    followersGained: integer("followers_gained", { mode: "number" }).notNull().default(0),
+    notes: text("notes"),
+    rawPayloadJson: text("raw_payload_json"),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_insights_item").on(t.contentItemId, t.recordedAt),
+    index("idx_content_insights_platform").on(t.platform, t.recordedAt),
+    index("idx_content_insights_recorded_at").on(t.recordedAt),
+  ],
+);
+
+export const contentAttachments = sqliteTable(
+  "content_attachments",
+  {
+    id: text("id").primaryKey(),
+    contentItemId: text("content_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("file"),
+    role: text("role").notNull().default("reference"),
+    title: text("title").notNull(),
+    notes: text("notes"),
+    textContent: text("text_content"),
+    fileUrl: text("file_url"),
+    r2Key: text("r2_key"),
+    fileName: text("file_name"),
+    contentType: text("content_type"),
+    sizeBytes: integer("size_bytes", { mode: "number" }),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_attachments_item").on(t.contentItemId, t.createdAt),
+  ],
+);
+
+export type ContentItemRow = typeof contentItems.$inferSelect;
+export type ContentReviewMessageRow = typeof contentReviewMessages.$inferSelect;
+export type ContentInsightRow = typeof contentInsights.$inferSelect;
+export type ContentAttachmentRow = typeof contentAttachments.$inferSelect;
 
