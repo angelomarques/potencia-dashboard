@@ -36,7 +36,9 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "test": "playwright test",
-    "generate:launcher-icons": "node scripts/generate-launcher-icons.mjs"
+    "generate:launcher-icons": "node scripts/generate-launcher-icons.mjs",
+    "build:apk": "eas build --platform android --profile preview",
+    "build:aab": "eas build --platform android --profile production"
   },
   "private": true
 }
