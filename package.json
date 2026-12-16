@@ -7,6 +7,8 @@
     "dev:web": "next dev",
     "dev:mobile": "pnpm --filter @potencia/android start",
     "android": "pnpm --filter @potencia/android android",
+    "mobile:build:apk": "pnpm --filter @potencia/android build:apk",
+    "mobile:build:aab": "pnpm --filter @potencia/android build:aab",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
