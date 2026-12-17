@@ -257,7 +257,7 @@ export function KanbanMcpDialog({
             </span>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            The same personal token works across all Potencia MCPs: Leads (<code>/api/leads/mcp</code>), Content Studio (<code>/api/content/mcp</code>), Finance (<code>/api/finance/mcp</code>), Analytics (<code>/api/analytics/mcp</code>), Daisy Studio (<code>/api/mcp</code>, owner email), and Downloads (<code>/api/downloads/mcp</code>, admin emails).
+            The same personal token works across all Potencia MCPs: Leads (<code>/api/leads/mcp</code>), Content Studio (<code>/api/content/mcp</code>), Finance (<code>/api/finance/mcp</code>), Analytics (<code>/api/analytics/mcp</code>), and Downloads (<code>/api/downloads/mcp</code>, admin emails).
           </p>
 
           {loading ? (

@@ -1,11 +1,24 @@
-import { verifyMcpAuth, type McpAgent } from "@/lib/daisy/mcp/auth";
-import { isDaisyOwnerEmail } from "@/lib/daisy/owner";
-import { timingSafeEqualString } from "@/lib/daisy/pull";
+import crypto from "node:crypto";
 import {
   authenticateKanbanMcpRequest,
   KANBAN_TOKEN_PREFIX,
   type KanbanTokenDeps,
 } from "@/lib/kanban/mcp/tokens";
+
+/**
+ * Constant-time string equality check to prevent timing attacks.
+ */
+export function timingSafeEqualString(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) {
+    const hashA = crypto.createHash("sha256").update(bufA).digest();
+    const hashB = crypto.createHash("sha256").update(bufB).digest();
+    crypto.timingSafeEqual(hashA, hashB);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 export type OwnerMcpActor = {
   userId: string;
@@ -23,15 +36,6 @@ export type AuthenticateOwnerMcpOptions = {
   lookupUserId: (email: string) => Promise<string | null>;
   notConfiguredCode?: string;
   kanbanDeps?: Partial<KanbanTokenDeps>;
-};
-
-export type DaisyMcpAuthResult =
-  | { ok: true; agent: McpAgent }
-  | { ok: false; status: 401 | 403; code: string };
-
-export type AuthenticateDaisyMcpOptions = {
-  kanbanDeps?: Partial<KanbanTokenDeps>;
-  isOwnerEmail?: (email?: string | null) => boolean;
 };
 
 function extractBearerToken(
@@ -98,66 +102,4 @@ export async function authenticateOwnerMcpRequest(
   }
 
   return { ok: true, actor: { userId, email: owner } };
-}
-
-/**
- * Normalizes a `kbn_` token's human label into a valid Daisy agent name
- * matching `/^[a-z0-9][a-z0-9_-]{0,31}$/i`.
- */
-export function sanitizeDaisyAgentName(tokenName: string): string {
-  const normalized = tokenName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32)
-    .replace(/-+$/g, "");
-  return normalized || "agent";
-}
-
-/**
- * Authenticates Daisy Studio MCP requests using a shared personal `kbn_` token
- * (enforcing Daisy owner email) or legacy `DAISY_MCP_TOKENS` pairs.
- */
-export async function authenticateDaisyMcpRequest(
-  authHeader: string | null | undefined,
-  rawDaisyTokens: string | undefined,
-  options?: AuthenticateDaisyMcpOptions,
-): Promise<DaisyMcpAuthResult> {
-  const presented = extractBearerToken(authHeader);
-  if (!presented) {
-    return { ok: false, status: 401, code: "missing_authorization" };
-  }
-
-  if (isPersonalMcpTokenHeader(authHeader)) {
-    const res = await authenticateKanbanMcpRequest(
-      authHeader?.trim(),
-      options?.kanbanDeps,
-    );
-    if (!res.ok) {
-      return { ok: false, status: 401, code: res.code };
-    }
-
-    const checkOwner = options?.isOwnerEmail ?? isDaisyOwnerEmail;
-    if (!checkOwner(res.actor.userEmail)) {
-      return { ok: false, status: 403, code: "forbidden" };
-    }
-
-    return {
-      ok: true,
-      agent: {
-        name: sanitizeDaisyAgentName(res.actor.tokenName),
-      },
-    };
-  }
-
-  const legacy = verifyMcpAuth(authHeader?.trim(), rawDaisyTokens);
-  if (!legacy.ok) {
-    return {
-      ok: false,
-      status: 401,
-      code: legacy.status === 503 ? "unauthorized" : legacy.code,
-    };
-  }
-
-  return legacy;
 }
