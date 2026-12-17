@@ -18,6 +18,7 @@ import {
   BarChart3,
   Bot,
   Clapperboard,
+  FileText,
   FolderKanban,
   HelpCircle,
   Home,
@@ -54,6 +55,12 @@ const NAV_ITEMS = [
     label: "Content",
     icon: Clapperboard,
     iconClass: "text-violet-500",
+  },
+  {
+    href: "/cms",
+    label: "CMS",
+    icon: FileText,
+    iconClass: "text-sky-500",
   },
   {
     href: "/analytics",

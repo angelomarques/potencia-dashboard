@@ -19,6 +19,7 @@ export interface McpServerDoc {
     | "kanban"
     | "leads"
     | "content"
+    | "cms"
     | "finance"
     | "analytics"
     | "downloads";
@@ -63,7 +64,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "personal-token",
     authLabel: "Personal Bearer Token (kbn_)",
     authDetails:
-      "Mint one personal kbn_ token in /projects → MCP Access (stored as a SHA-256 hash in D1). The same token works across Kanban, Leads, Content Studio, Finance, Analytics, and Downloads.",
+      "Mint one personal kbn_ token in /projects → MCP Access (stored as a SHA-256 hash in D1). The same token works across Kanban, Leads, Content Studio, Website CMS, Finance, Analytics, and Downloads.",
     tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     dashboardPath: "/projects",
     dashboardLabel: "Open Projects & Boards",
@@ -399,6 +400,117 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
         summary:
           "Delete an attachment belonging to a content item by attachmentId.",
         keyArgs: ["contentItemId", "attachmentId"],
+      },
+    ],
+  },
+  {
+    id: "cms",
+    serverKey: "potencia-cms",
+    name: "Website CMS MCP",
+    tagline:
+      "Website articles, SEO metadata, public feeds, and Content Studio links",
+    description:
+      "Author, review, schedule, and publish Markdown articles for Potencia websites. Serves published entries from the cached public read feed and links or spawns promotional media deliverables directly in Content Studio.",
+    category: "Content",
+    endpointPath: "/api/cms/mcp",
+    transport: "Streamable HTTP (stateless JSON)",
+    authKind: "personal-token",
+    authLabel: "Personal Bearer Token (kbn_)",
+    authDetails:
+      "Uses the same shared personal kbn_ bearer token as all other Potencia MCPs. Mint or revoke tokens anytime from /cms → AI MCP Setup or /projects → MCP Access.",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
+    dashboardPath: "/cms",
+    dashboardLabel: "Open Website CMS",
+    publicFeedPath: "/api/cms/public",
+    highlights: [
+      "Idempotent upsert_article by id or (projectSlug, slug) with auto reading time",
+      "Unauthenticated public feed at /api/cms/public and /api/cms/public/[slug]",
+      "Direct Content Studio integration to link assets or spawn promo items",
+    ],
+    tools: [
+      {
+        name: "list_cms_projects",
+        summary:
+          "List available dashboard projects (slug, name, tagline) for organizing website articles.",
+      },
+      {
+        name: "list_articles",
+        summary:
+          "List CMS articles filtered by projectSlug, status, locale, category, tag, featured flag, search text, limit, and offset.",
+        keyArgs: [
+          "projectSlug?",
+          "status?",
+          "locale?",
+          "category?",
+          "tag?",
+          "featured?",
+          "search?",
+        ],
+      },
+      {
+        name: "get_article",
+        summary:
+          "Retrieve full Markdown, SEO metadata, and linked Content Studio items for an article by id or projectSlug + slug.",
+        keyArgs: ["id?", "projectSlug?", "slug?"],
+      },
+      {
+        name: "upsert_article",
+        summary:
+          "Create a new website article (when id is omitted and slug is unmatched) or update an existing one by id or (projectSlug, slug).",
+        keyArgs: [
+          "id?",
+          "projectSlug?",
+          "slug?",
+          "title?",
+          "bodyMarkdown?",
+          "status?",
+          "locale?",
+          "tags?",
+        ],
+      },
+      {
+        name: "publish_article",
+        summary:
+          "Transition an article to published, scheduled, draft, or archived with automatic publishedAt and scheduledFor handling.",
+        keyArgs: [
+          "id?",
+          "projectSlug?",
+          "slug?",
+          "status?",
+          "publishedAt?",
+          "scheduledFor?",
+        ],
+      },
+      {
+        name: "delete_article",
+        summary:
+          "Delete a CMS article by id or (projectSlug, slug) and cascade-delete its Content Studio links.",
+        keyArgs: ["id?", "projectSlug?", "slug?"],
+      },
+      {
+        name: "link_content_item",
+        summary:
+          "Link an existing Content Studio item to a CMS article (idempotently updates relationType if already linked).",
+        keyArgs: ["articleId", "contentItemId", "relationType?"],
+      },
+      {
+        name: "unlink_content_item",
+        summary:
+          "Remove the link between a CMS article and a Content Studio item without deleting either record.",
+        keyArgs: ["articleId", "contentItemId"],
+      },
+      {
+        name: "create_studio_item_from_article",
+        summary:
+          "Spawn a new Content Studio deliverable pre-filled from a CMS article and link them automatically.",
+        keyArgs: [
+          "articleId",
+          "title?",
+          "mediaType?",
+          "generatorTool?",
+          "targetPlatforms?",
+          "relationType?",
+        ],
       },
     ],
   },

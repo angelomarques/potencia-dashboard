@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useMemo, useState } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -48,6 +49,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clapperboard,
+  FileText,
   FolderGit2,
   Kanban,
   Layers,
@@ -539,6 +541,25 @@ export function ContentStudioDashboard({
                 className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
               />
               Refresh
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5 text-xs"
+              asChild
+              data-testid="content-cms-link"
+            >
+              <Link
+                href={
+                  projectFilter !== "all"
+                    ? `/cms?project=${encodeURIComponent(projectFilter)}`
+                    : "/cms"
+                }
+              >
+                <FileText className="h-3.5 w-3.5 text-sky-500" />
+                Website CMS
+              </Link>
             </Button>
 
             <ContentMcpDialog />

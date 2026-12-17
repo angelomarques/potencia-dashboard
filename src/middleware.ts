@@ -65,6 +65,8 @@ export const config = {
     "/analytics/:path*",
     "/content",
     "/content/:path*",
+    "/cms",
+    "/cms/:path*",
     "/financas",
     "/financas/:path*",
     "/api/:path*",

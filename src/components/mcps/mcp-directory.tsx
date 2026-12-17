@@ -11,6 +11,7 @@ import {
   Clapperboard,
   Copy,
   Download,
+  FileText,
   Kanban,
   KeyRound,
   Landmark,
@@ -57,6 +58,11 @@ const SERVER_META: Record<
     icon: Clapperboard,
     accentClass: "text-violet-600 dark:text-violet-400",
     iconBgClass: "bg-violet-500/10 text-violet-600 border-violet-500/20",
+  },
+  cms: {
+    icon: FileText,
+    accentClass: "text-sky-600 dark:text-sky-400",
+    iconBgClass: "bg-sky-500/10 text-sky-600 border-sky-500/20",
   },
   finance: {
     icon: Landmark,
