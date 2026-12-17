@@ -1,5 +1,10 @@
+import { z } from "zod";
 import { getMonthRange } from "./calendar";
 import {
+  FORMAT_ORIENTATIONS,
+  FORMAT_OUTPUT_CATEGORIES,
+  FORMAT_SCENE_ARCHITECTURES,
+  SKILL_SCOPES,
   isValidAttachmentKind,
   isValidAttachmentRole,
   isValidContentStatus,
@@ -11,11 +16,16 @@ import {
   isValidSocialPlatform,
   parseTimestampSeconds,
   type AttachmentRole,
+  type ContentEntityLookup,
   type CreateContentAttachmentInput,
   type CreateContentItemInput,
   type CreateInsightInput,
   type SocialPlatform,
+  type UpdateContentFormatInput,
   type UpdateContentItemInput,
+  type UpdateContentSkillInput,
+  type UpsertContentFormatInput,
+  type UpsertContentSkillInput,
 } from "./types";
 
 export const CONTENT_MEDIA_PREFIX = "potencia-dashboard/content/";
@@ -592,6 +602,9 @@ function parseOptionalFields(
   if (body.sourcePrompt !== undefined) {
     out.sourcePrompt = parseOptionalString(body.sourcePrompt, "sourcePrompt");
   }
+  if (body.formatSlug !== undefined) {
+    out.formatSlug = parseOptionalString(body.formatSlug, "formatSlug", 128);
+  }
 
   return out;
 }
@@ -918,4 +931,246 @@ export function validateCalendarQuery(input: {
   }
 
   return { startDate, endDate, dailyTarget };
+}
+
+const CONTENT_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,127}$/;
+
+export const contentSlugSchema = z
+  .string({ error: "slug is required" })
+  .trim()
+  .toLowerCase()
+  .regex(
+    CONTENT_SLUG_RE,
+    "slug must be 1–128 lowercase letters, digits, hyphens, or underscores starting with a letter or digit",
+  );
+
+const entityIdSchema = z
+  .string({ error: "id must be a string" })
+  .trim()
+  .min(1, "id cannot be empty")
+  .max(128, "id must be 128 characters or fewer");
+
+export const contentEntityLookupSchema = z
+  .object({
+    id: entityIdSchema.optional(),
+    slug: contentSlugSchema.optional(),
+  })
+  .refine((val) => Boolean(val.id || val.slug), {
+    message: "Either id or slug is required",
+  });
+
+const formatOrientationsSchema = z
+  .array(
+    z.enum(FORMAT_ORIENTATIONS, {
+      error: "Invalid orientation; expected 16:9, 9:16, or 1:1",
+    }),
+    { error: "orientations must be an array" },
+  )
+  .min(1, "orientations must contain at least one orientation")
+  .transform((arr) => Array.from(new Set(arr)));
+
+function uniqueStringArraySchema(fieldName: string, maxItemLength = 128) {
+  return z
+    .array(
+      z
+        .string({ error: `${fieldName} entries must be strings` })
+        .trim()
+        .max(
+          maxItemLength,
+          `${fieldName} entries must be ${maxItemLength} characters or fewer`,
+        ),
+      { error: `${fieldName} must be an array of strings` },
+    )
+    .transform((arr) => Array.from(new Set(arr.filter((s) => s.length > 0))));
+}
+
+const formatBaseFields = {
+  orientations: formatOrientationsSchema.optional(),
+  defaultOrientation: z
+    .enum(FORMAT_ORIENTATIONS, {
+      error: "Invalid defaultOrientation; expected 16:9, 9:16, or 1:1",
+    })
+    .optional(),
+  lengthRange: z
+    .string({ error: "lengthRange must be a string" })
+    .trim()
+    .max(120, "lengthRange must be 120 characters or fewer")
+    .optional(),
+  skills: uniqueStringArraySchema("skills", 128).optional(),
+  outputCategory: z
+    .enum(FORMAT_OUTPUT_CATEGORIES, {
+      error: "Invalid outputCategory; expected shorts, series, docs, or brand",
+    })
+    .optional(),
+  supportedNiches: uniqueStringArraySchema("supportedNiches", 128).optional(),
+  sceneArchitecture: z
+    .enum(FORMAT_SCENE_ARCHITECTURES, {
+      error:
+        "Invalid sceneArchitecture; expected modular_chapters, single_hyperframes, ffmpeg_batch, or unknown",
+    })
+    .optional(),
+  pacingMinSec: z
+    .number({ error: "pacingMinSec must be a number" })
+    .finite("pacingMinSec must be a finite number")
+    .min(0, "pacingMinSec must be >= 0")
+    .optional(),
+  pacingMaxSec: z
+    .number({ error: "pacingMaxSec must be a number" })
+    .finite("pacingMaxSec must be a finite number")
+    .min(0, "pacingMaxSec must be >= 0")
+    .optional(),
+  animationNotes: z
+    .string({ error: "animationNotes must be a string" })
+    .trim()
+    .max(20000, "animationNotes must be 20000 characters or fewer")
+    .optional(),
+  scriptTemplate: z
+    .string({ error: "scriptTemplate must be a string" })
+    .trim()
+    .max(50000, "scriptTemplate must be 50000 characters or fewer")
+    .optional(),
+  isActive: z.boolean({ error: "isActive must be a boolean" }).optional(),
+};
+
+function hasValidPacingRange(data: {
+  pacingMinSec?: number;
+  pacingMaxSec?: number;
+}): boolean {
+  return (
+    data.pacingMinSec === undefined ||
+    data.pacingMaxSec === undefined ||
+    data.pacingMinSec <= data.pacingMaxSec
+  );
+}
+
+export const upsertContentFormatSchema = z
+  .object({
+    id: entityIdSchema.optional(),
+    slug: contentSlugSchema,
+    name: z
+      .string({ error: "name is required" })
+      .trim()
+      .min(1, "name is required")
+      .max(200, "name must be 200 characters or fewer"),
+    engine: z
+      .string({ error: "engine is required" })
+      .trim()
+      .min(1, "engine is required")
+      .max(120, "engine must be 120 characters or fewer"),
+    ...formatBaseFields,
+  })
+  .refine(hasValidPacingRange, {
+    message: "pacingMinSec must be less than or equal to pacingMaxSec",
+    path: ["pacingMinSec"],
+  });
+
+export const updateContentFormatSchema = z
+  .object({
+    slug: contentSlugSchema.optional(),
+    name: z
+      .string({ error: "name must be a string" })
+      .trim()
+      .min(1, "name cannot be empty")
+      .max(200, "name must be 200 characters or fewer")
+      .optional(),
+    engine: z
+      .string({ error: "engine must be a string" })
+      .trim()
+      .min(1, "engine cannot be empty")
+      .max(120, "engine must be 120 characters or fewer")
+      .optional(),
+    ...formatBaseFields,
+  })
+  .refine(hasValidPacingRange, {
+    message: "pacingMinSec must be less than or equal to pacingMaxSec",
+    path: ["pacingMinSec"],
+  });
+
+const skillBaseFields = {
+  description: z
+    .string({ error: "description must be a string" })
+    .trim()
+    .max(5000, "description must be 5000 characters or fewer")
+    .optional(),
+  scope: z
+    .enum(SKILL_SCOPES, {
+      error: "Invalid scope; expected local or global",
+    })
+    .optional(),
+  sourcePath: z
+    .string({ error: "sourcePath must be a string or null" })
+    .trim()
+    .max(1000, "sourcePath must be 1000 characters or fewer")
+    .transform((val) => (val.length > 0 ? val : null))
+    .nullable()
+    .optional(),
+  instructionsMarkdown: z
+    .string({ error: "instructionsMarkdown must be a string" })
+    .trim()
+    .max(200_000, "instructionsMarkdown must be 200000 characters or fewer")
+    .optional(),
+  tags: uniqueStringArraySchema("tags", 100).optional(),
+  isActive: z.boolean({ error: "isActive must be a boolean" }).optional(),
+};
+
+export const upsertContentSkillSchema = z.object({
+  id: entityIdSchema.optional(),
+  slug: contentSlugSchema,
+  name: z
+    .string({ error: "name is required" })
+    .trim()
+    .min(1, "name is required")
+    .max(200, "name must be 200 characters or fewer"),
+  ...skillBaseFields,
+});
+
+export const updateContentSkillSchema = z.object({
+  slug: contentSlugSchema.optional(),
+  name: z
+    .string({ error: "name must be a string" })
+    .trim()
+    .min(1, "name cannot be empty")
+    .max(200, "name must be 200 characters or fewer")
+    .optional(),
+  ...skillBaseFields,
+});
+
+function parseWithSchema<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw new ContentValidationError(
+      parsed.error.issues[0]?.message ?? "Invalid request body",
+    );
+  }
+  return parsed.data;
+}
+
+export function validateContentEntityLookup(
+  raw: unknown,
+): ContentEntityLookup {
+  return parseWithSchema(contentEntityLookupSchema, raw);
+}
+
+export function validateUpsertContentFormatBody(
+  body: unknown,
+): UpsertContentFormatInput {
+  return parseWithSchema(upsertContentFormatSchema, body);
+}
+
+export function validateUpdateContentFormatBody(
+  body: unknown,
+): UpdateContentFormatInput {
+  return parseWithSchema(updateContentFormatSchema, body);
+}
+
+export function validateUpsertContentSkillBody(
+  body: unknown,
+): UpsertContentSkillInput {
+  return parseWithSchema(upsertContentSkillSchema, body);
+}
+
+export function validateUpdateContentSkillBody(
+  body: unknown,
+): UpdateContentSkillInput {
+  return parseWithSchema(updateContentSkillSchema, body);
 }

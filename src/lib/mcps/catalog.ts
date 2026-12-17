@@ -332,6 +332,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
           "mediaUrl?",
           "scheduledFor?",
           "sourcePrompt?",
+          "formatSlug?",
         ],
       },
       {
@@ -401,6 +402,74 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
         summary:
           "Delete an attachment belonging to a content item by attachmentId.",
         keyArgs: ["contentItemId", "attachmentId"],
+      },
+      {
+        name: "list_content_formats",
+        summary:
+          "List registered video/content formats filtered by outputCategory, orientation, niche, active state, or search text.",
+        keyArgs: [
+          "outputCategory?",
+          "orientation?",
+          "niche?",
+          "includeInactive?",
+          "search?",
+        ],
+      },
+      {
+        name: "get_content_format",
+        summary:
+          "Fetch a single content format by id or slug along with matching content_skills records (skillRecords).",
+        keyArgs: ["id?", "slug?"],
+      },
+      {
+        name: "upsert_content_format",
+        summary:
+          "Idempotently create or update a content format by id or slug (orientations, engine, skills, pacing, scriptTemplate).",
+        keyArgs: [
+          "id?",
+          "slug",
+          "name",
+          "engine",
+          "orientations?",
+          "skills?",
+          "outputCategory?",
+          "isActive?",
+        ],
+      },
+      {
+        name: "delete_content_format",
+        summary: "Delete a content format by id or slug.",
+        keyArgs: ["id?", "slug?"],
+      },
+      {
+        name: "list_content_skills",
+        summary:
+          "List production skills filtered by scope, active state, or search text (lightweight by default unless includeInstructions is true).",
+        keyArgs: [
+          "scope?",
+          "includeInactive?",
+          "includeInstructions?",
+          "search?",
+        ],
+      },
+      {
+        name: "upsert_content_skill",
+        summary:
+          "Idempotently create or update a production skill by id or slug with markdown instructions and tags.",
+        keyArgs: [
+          "id?",
+          "slug",
+          "name",
+          "scope?",
+          "instructionsMarkdown?",
+          "tags?",
+          "isActive?",
+        ],
+      },
+      {
+        name: "delete_content_skill",
+        summary: "Delete a content skill by id or slug.",
+        keyArgs: ["id?", "slug?"],
       },
     ],
   },

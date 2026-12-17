@@ -265,6 +265,29 @@ export const ATTACHMENT_ROLES = [
 ] as const;
 export type AttachmentRole = (typeof ATTACHMENT_ROLES)[number];
 
+export const FORMAT_ORIENTATIONS = ["16:9", "9:16", "1:1"] as const;
+export type FormatOrientation = (typeof FORMAT_ORIENTATIONS)[number];
+
+export const FORMAT_OUTPUT_CATEGORIES = [
+  "shorts",
+  "series",
+  "docs",
+  "brand",
+] as const;
+export type FormatOutputCategory = (typeof FORMAT_OUTPUT_CATEGORIES)[number];
+
+export const FORMAT_SCENE_ARCHITECTURES = [
+  "modular_chapters",
+  "single_hyperframes",
+  "ffmpeg_batch",
+  "unknown",
+] as const;
+export type FormatSceneArchitecture =
+  (typeof FORMAT_SCENE_ARCHITECTURES)[number];
+
+export const SKILL_SCOPES = ["local", "global"] as const;
+export type SkillScope = (typeof SKILL_SCOPES)[number];
+
 export const ATTACHMENT_ROLE_META: Record<
   AttachmentRole,
   { label: string; badgeClass: string }
@@ -360,6 +383,28 @@ export function isValidAttachmentKind(val: unknown): val is AttachmentKind {
 
 export function isValidAttachmentRole(val: unknown): val is AttachmentRole {
   return isOneOf(ATTACHMENT_ROLES, val);
+}
+
+export function isValidFormatOrientation(
+  val: unknown,
+): val is FormatOrientation {
+  return isOneOf(FORMAT_ORIENTATIONS, val);
+}
+
+export function isValidFormatOutputCategory(
+  val: unknown,
+): val is FormatOutputCategory {
+  return isOneOf(FORMAT_OUTPUT_CATEGORIES, val);
+}
+
+export function isValidFormatSceneArchitecture(
+  val: unknown,
+): val is FormatSceneArchitecture {
+  return isOneOf(FORMAT_SCENE_ARCHITECTURES, val);
+}
+
+export function isValidSkillScope(val: unknown): val is SkillScope {
+  return isOneOf(SKILL_SCOPES, val);
 }
 
 function normalizeValidSeconds(val: number | null | undefined): number | null {
@@ -475,6 +520,7 @@ export interface ContentItem {
   publishedUrl: string | null;
   externalPostIds: Partial<Record<SocialPlatform, string>>;
   sourcePrompt: string | null;
+  formatSlug: string | null;
   createdBy: string | null;
   createdAt: number;
   updatedAt: number;
@@ -555,6 +601,7 @@ export interface CreateContentItemInput {
   publishedUrl?: string | null;
   externalPostIds?: Partial<Record<SocialPlatform, string>>;
   sourcePrompt?: string | null;
+  formatSlug?: string | null;
 }
 
 export interface UpdateContentItemInput {
@@ -576,6 +623,7 @@ export interface UpdateContentItemInput {
   publishedUrl?: string | null;
   externalPostIds?: Partial<Record<SocialPlatform, string>>;
   sourcePrompt?: string | null;
+  formatSlug?: string | null;
 }
 
 export interface CreateReviewMessageInput {
@@ -638,4 +686,121 @@ export interface CreateInsightInput {
   followersGained?: number;
   notes?: string | null;
   rawPayloadJson?: string | null;
+}
+
+export interface ContentFormat {
+  id: string;
+  slug: string;
+  name: string;
+  orientations: FormatOrientation[];
+  defaultOrientation: FormatOrientation;
+  lengthRange: string;
+  engine: string;
+  skills: string[];
+  outputCategory: FormatOutputCategory;
+  supportedNiches: string[];
+  sceneArchitecture: FormatSceneArchitecture;
+  pacingMinSec: number;
+  pacingMaxSec: number;
+  animationNotes: string;
+  scriptTemplate: string;
+  isActive: boolean;
+  createdBy: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ContentSkill {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  scope: SkillScope;
+  sourcePath: string | null;
+  instructionsMarkdown: string;
+  tags: string[];
+  isActive: boolean;
+  createdBy: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ContentEntityLookup {
+  id?: string;
+  slug?: string;
+}
+
+export interface UpsertContentFormatInput {
+  id?: string;
+  slug: string;
+  name: string;
+  orientations?: FormatOrientation[];
+  defaultOrientation?: FormatOrientation;
+  lengthRange?: string;
+  engine: string;
+  skills?: string[];
+  outputCategory?: FormatOutputCategory;
+  supportedNiches?: string[];
+  sceneArchitecture?: FormatSceneArchitecture;
+  pacingMinSec?: number;
+  pacingMaxSec?: number;
+  animationNotes?: string;
+  scriptTemplate?: string;
+  isActive?: boolean;
+}
+
+export interface UpdateContentFormatInput {
+  slug?: string;
+  name?: string;
+  orientations?: FormatOrientation[];
+  defaultOrientation?: FormatOrientation;
+  lengthRange?: string;
+  engine?: string;
+  skills?: string[];
+  outputCategory?: FormatOutputCategory;
+  supportedNiches?: string[];
+  sceneArchitecture?: FormatSceneArchitecture;
+  pacingMinSec?: number;
+  pacingMaxSec?: number;
+  animationNotes?: string;
+  scriptTemplate?: string;
+  isActive?: boolean;
+}
+
+export interface ListContentFormatsFilters {
+  outputCategory?: FormatOutputCategory;
+  orientation?: FormatOrientation;
+  niche?: string;
+  includeInactive?: boolean;
+  search?: string;
+}
+
+export interface UpsertContentSkillInput {
+  id?: string;
+  slug: string;
+  name: string;
+  description?: string;
+  scope?: SkillScope;
+  sourcePath?: string | null;
+  instructionsMarkdown?: string;
+  tags?: string[];
+  isActive?: boolean;
+}
+
+export interface UpdateContentSkillInput {
+  slug?: string;
+  name?: string;
+  description?: string;
+  scope?: SkillScope;
+  sourcePath?: string | null;
+  instructionsMarkdown?: string;
+  tags?: string[];
+  isActive?: boolean;
+}
+
+export interface ListContentSkillsFilters {
+  scope?: SkillScope;
+  includeInactive?: boolean;
+  includeInstructions?: boolean;
+  search?: string;
 }

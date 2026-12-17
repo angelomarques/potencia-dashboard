@@ -52,6 +52,7 @@ function makeItem(overrides: Partial<ContentItem> = {}): ContentItem {
     publishedUrl: null,
     externalPostIds: {},
     sourcePrompt: null,
+    formatSlug: null,
     createdBy: null,
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_000_000,

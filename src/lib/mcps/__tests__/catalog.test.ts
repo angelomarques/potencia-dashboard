@@ -56,7 +56,7 @@ describe("MCP catalog", () => {
   it("computes catalog stats accurately", () => {
     const stats = getMcpCatalogStats();
     expect(stats.serverCount).toBe(7);
-    expect(stats.totalTools).toBe(84);
+    expect(stats.totalTools).toBe(91);
     expect(stats.stdioProxyCount).toBe(2);
   });
 

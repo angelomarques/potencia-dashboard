@@ -1,15 +1,22 @@
 import { NextResponse } from "next/server";
 import { ContentValidationError } from "./validation";
 
-export function parseHasOpenFixesFilter(raw: string | null): boolean | undefined {
+export function parseBooleanFilter(
+  raw: string | null,
+  fieldName: string,
+): boolean | undefined {
   if (raw == null) return undefined;
   const normalized = raw.trim().toLowerCase();
   if (!normalized || normalized === "all") return undefined;
   if (normalized === "true" || normalized === "1") return true;
   if (normalized === "false" || normalized === "0") return false;
   throw new ContentValidationError(
-    "Invalid hasOpenFixes filter: expected true, false, 1, or 0",
+    `Invalid ${fieldName} filter: expected true, false, 1, or 0`,
   );
+}
+
+export function parseHasOpenFixesFilter(raw: string | null): boolean | undefined {
+  return parseBooleanFilter(raw, "hasOpenFixes");
 }
 
 export function parseEnumFilter<T extends string>(
@@ -41,7 +48,9 @@ export function contentErrorResponse(
   if (
     message === "Content item not found" ||
     message === "Review message not found" ||
-    message === "Attachment not found"
+    message === "Attachment not found" ||
+    message === "Content format not found" ||
+    message === "Content skill not found"
   ) {
     return NextResponse.json({ error: message }, { status: 404 });
   }
