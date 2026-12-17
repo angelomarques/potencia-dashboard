@@ -2,9 +2,9 @@ import { env } from "@/env";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
 
-export type DaisyRateLimitKind = "inbound" | "pull" | "ui";
+export type McpRateLimitKind = "inbound" | "pull" | "ui";
 
-const LIMITS: Record<DaisyRateLimitKind, number> = {
+const LIMITS: Record<McpRateLimitKind, number> = {
   inbound: 120,
   pull: 60,
   ui: 60,
@@ -21,7 +21,7 @@ export function clearMemoryRateLimits(): void {
 
 function checkMemoryFallback(
   key: string,
-  kind: DaisyRateLimitKind
+  kind: McpRateLimitKind
 ): { ok: boolean; retryAfter?: number } {
   const limit = LIMITS[kind];
   const now = Date.now();
@@ -42,9 +42,9 @@ function checkMemoryFallback(
   return { ok: true };
 }
 
-let upstashLimiters: Record<DaisyRateLimitKind, Ratelimit> | null = null;
+let upstashLimiters: Record<McpRateLimitKind, Ratelimit> | null = null;
 
-function getUpstashLimiter(kind: DaisyRateLimitKind): Ratelimit | null {
+function getUpstashLimiter(kind: McpRateLimitKind): Ratelimit | null {
   const url = env.UPSTASH_REDIS_REST_URL ?? process.env.UPSTASH_REDIS_REST_URL;
   const token = env.UPSTASH_REDIS_REST_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
 
@@ -58,17 +58,17 @@ function getUpstashLimiter(kind: DaisyRateLimitKind): Ratelimit | null {
       inbound: new Ratelimit({
         redis,
         limiter: Ratelimit.slidingWindow(LIMITS.inbound, "60 s"),
-        prefix: "daisy",
+        prefix: "mcp",
       }),
       pull: new Ratelimit({
         redis,
         limiter: Ratelimit.slidingWindow(LIMITS.pull, "60 s"),
-        prefix: "daisy",
+        prefix: "mcp",
       }),
       ui: new Ratelimit({
         redis,
         limiter: Ratelimit.slidingWindow(LIMITS.ui, "60 s"),
-        prefix: "daisy",
+        prefix: "mcp",
       }),
     };
   }
@@ -76,9 +76,9 @@ function getUpstashLimiter(kind: DaisyRateLimitKind): Ratelimit | null {
   return upstashLimiters[kind];
 }
 
-export async function daisyRateLimit(
+export async function mcpRateLimit(
   key: string,
-  kind: DaisyRateLimitKind
+  kind: McpRateLimitKind
 ): Promise<{ ok: boolean; retryAfter?: number }> {
   const limiter = getUpstashLimiter(kind);
   if (limiter) {

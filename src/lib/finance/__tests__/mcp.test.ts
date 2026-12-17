@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { splitSql } from "../../../../scripts/d1-migrate-lib.mjs";
-import { clearMemoryRateLimits } from "@/lib/daisy/ratelimit";
+import { clearMemoryRateLimits } from "@/lib/mcps/ratelimit";
 import {
   createUserMcpToken,
   revokeUserMcpToken,
