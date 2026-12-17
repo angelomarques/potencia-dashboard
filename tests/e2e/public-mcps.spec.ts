@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Public /mcps page", () => {
-  test("renders all 7 MCP servers publicly without auth redirect", async ({
+  test("renders all 8 MCP servers publicly without auth redirect", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -26,6 +26,7 @@ test.describe("Public /mcps page", () => {
       "kanban",
       "leads",
       "content",
+      "cms",
       "finance",
       "analytics",
       "daisy",
@@ -33,6 +34,16 @@ test.describe("Public /mcps page", () => {
     ]) {
       await expect(page.getByTestId(`mcp-card-${id}`)).toBeVisible();
     }
+
+    // Verify Website CMS MCP card details and expandable tools (9 tools)
+    const cmsCard = page.getByTestId("mcp-card-cms");
+    await expect(cmsCard).toContainText("/api/cms/mcp");
+    await expect(cmsCard).toContainText("/api/cms/public");
+    await expect(cmsCard.locator("pre")).toContainText('"potencia-cms"');
+    await cmsCard.getByRole("button", { name: /Show all 9/i }).click();
+    await expect(
+      cmsCard.getByText("create_studio_item_from_article"),
+    ).toBeVisible();
 
     // Verify Content Studio MCP card details and expandable tools (12 tools)
     const contentCard = page.getByTestId("mcp-card-content");

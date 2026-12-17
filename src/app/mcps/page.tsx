@@ -20,7 +20,7 @@ import { getMcpCatalogStats, MCP_CATALOG } from "@/lib/mcps/catalog";
 export const metadata: Metadata = {
   title: "MCP Servers",
   description:
-    "Public reference for all Potencia Dashboard Model Context Protocol (MCP) servers: Kanban, Leads, Content Studio, Finance, Analytics, Daisy Studio, and Downloads.",
+    "Public reference for all Potencia Dashboard Model Context Protocol (MCP) servers: Kanban, Leads, Content Studio, Website CMS, Finance, Analytics, Daisy Studio, and Downloads.",
 };
 
 export default function PublicMcpsPage() {
@@ -224,10 +224,17 @@ export default function PublicMcpsPage() {
                   >
                     /content
                   </Link>
+                  , or{" "}
+                  <Link
+                    href="/cms"
+                    className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+                  >
+                    /cms
+                  </Link>
                   , and open MCP Access / Setup. One personal{" "}
-                  <code>kbn_</code> token works across all 7 endpoints: Kanban,
-                  Leads, Content Studio, Finance, Analytics, plus Downloads and
-                  Daisy Studio (owner/admin emails).
+                  <code>kbn_</code> token works across all 8 endpoints: Kanban,
+                  Leads, Content Studio, Website CMS, Finance, Analytics, plus
+                  Downloads and Daisy Studio (owner/admin emails).
                 </p>
               </Card>
 

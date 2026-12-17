@@ -14,6 +14,7 @@ const SERVER_FILES: Record<McpServerDoc["id"], string> = {
   kanban: "src/lib/kanban/mcp/server.ts",
   leads: "src/lib/leads/mcp/server.ts",
   content: "src/lib/content/mcp/server.ts",
+  cms: "src/lib/cms/mcp/server.ts",
   finance: "src/lib/finance/mcp/server.ts",
   analytics: "src/lib/analytics/mcp/server.ts",
   daisy: "src/lib/daisy/mcp/server.ts",
@@ -28,11 +29,11 @@ function extractRegisteredTools(relativePath: string): string[] {
 }
 
 describe("MCP catalog", () => {
-  it("lists all 7 MCP servers with unique ids, serverKeys, and endpoint paths", () => {
-    expect(MCP_CATALOG).toHaveLength(7);
-    expect(new Set(MCP_CATALOG.map((s) => s.id)).size).toBe(7);
-    expect(new Set(MCP_CATALOG.map((s) => s.serverKey)).size).toBe(7);
-    expect(new Set(MCP_CATALOG.map((s) => s.endpointPath)).size).toBe(7);
+  it("lists all 8 MCP servers with unique ids, serverKeys, and endpoint paths", () => {
+    expect(MCP_CATALOG).toHaveLength(8);
+    expect(new Set(MCP_CATALOG.map((s) => s.id)).size).toBe(8);
+    expect(new Set(MCP_CATALOG.map((s) => s.serverKey)).size).toBe(8);
+    expect(new Set(MCP_CATALOG.map((s) => s.endpointPath)).size).toBe(8);
   });
 
   it("documents the shared personal kbn_ token across every MCP server", () => {
@@ -55,8 +56,8 @@ describe("MCP catalog", () => {
 
   it("computes catalog stats accurately", () => {
     const stats = getMcpCatalogStats();
-    expect(stats.serverCount).toBe(7);
-    expect(stats.totalTools).toBe(84);
+    expect(stats.serverCount).toBe(8);
+    expect(stats.totalTools).toBe(93);
     expect(stats.stdioProxyCount).toBe(2);
   });
 
