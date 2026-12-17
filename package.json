@@ -24,6 +24,7 @@
     "db:migrate:card-attachments": "node scripts/apply-card-attachments-migration.mjs",
     "db:migrate:content": "node scripts/apply-content-migration.mjs",
     "db:migrate:content-attachments": "node scripts/apply-content-attachments-migration.mjs",
+    "db:migrate:content-formats": "node scripts/apply-content-formats-migration.mjs",
     "test:analytics": "vitest run src/lib/analytics",
     "test:analytics-mcp": "vitest run src/lib/analytics/__tests__/mcp.test.ts",
     "test:downloads": "vitest run src/lib/downloads",
