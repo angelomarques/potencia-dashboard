@@ -26,3 +26,20 @@ Sign in with the same email/password as the web dashboard.
 - YouTube channels/queue via `/api/youtube/*`
 
 Help Center and Daisy Studio stay on the web app (no equivalent public JSON API for those UIs).
+
+## Cloud Builds (EAS Build)
+
+Build Android APKs in the Expo cloud without running Gradle locally:
+
+```bash
+# 1. Authenticate with Expo (one-time)
+eas login
+
+# 2. Link the project to your Expo account (one-time, writes extra.eas.projectId to app.json)
+cd apps/mobile && eas init
+
+# 3. Trigger a cloud APK build
+pnpm mobile:build:apk
+```
+
+The `preview` profile builds an installable `.apk` pointing at `https://dashboard.potenciaapps.com.br`. Use `pnpm mobile:build:aab` for a Play Store `.aab` bundle.

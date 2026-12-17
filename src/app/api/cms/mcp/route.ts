@@ -1,6 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createCmsMcpServer } from "@/lib/cms/mcp/server";
-import { daisyRateLimit } from "@/lib/daisy/ratelimit";
+import { mcpRateLimit } from "@/lib/mcps/ratelimit";
 import { authenticateKanbanMcpRequest } from "@/lib/kanban/mcp/tokens";
 
 export const runtime = "nodejs";
@@ -12,7 +12,7 @@ async function handle(req: Request): Promise<Response> {
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     req.headers.get("x-real-ip") ||
     "127.0.0.1";
-  const rl = await daisyRateLimit(`cms:${ip}`, "inbound");
+  const rl = await mcpRateLimit(`cms:${ip}`, "inbound");
   if (!rl.ok) {
     return Response.json(
       { error: "rate_limited" },

@@ -15,7 +15,6 @@ import {
   Kanban,
   KeyRound,
   Landmark,
-  Palette,
   Search,
   Send,
   Terminal,
@@ -75,11 +74,6 @@ const SERVER_META: Record<
     accentClass: "text-indigo-600 dark:text-indigo-400",
     iconBgClass: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20",
   },
-  daisy: {
-    icon: Palette,
-    accentClass: "text-pink-600 dark:text-pink-400",
-    iconBgClass: "bg-pink-500/10 text-pink-600 border-pink-500/20",
-  },
   downloads: {
     icon: Download,
     accentClass: "text-blue-600 dark:text-blue-400",
@@ -94,7 +88,6 @@ const CATEGORIES = [
   "Content",
   "Operations",
   "Analytics",
-  "Design",
   "Distribution",
 ] as const;
 

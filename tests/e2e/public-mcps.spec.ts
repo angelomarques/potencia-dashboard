@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("Public /mcps page", () => {
-  test("renders all 8 MCP servers publicly without auth redirect", async ({
+  test("renders all 7 MCP servers publicly without auth redirect", async ({
     page,
   }) => {
     const consoleErrors: string[] = [];
@@ -29,7 +29,6 @@ test.describe("Public /mcps page", () => {
       "cms",
       "finance",
       "analytics",
-      "daisy",
       "downloads",
     ]) {
       await expect(page.getByTestId(`mcp-card-${id}`)).toBeVisible();
@@ -81,10 +80,6 @@ test.describe("Public /mcps page", () => {
     await page.getByRole("button", { name: "Content", exact: true }).click();
     await expect(page.getByTestId("mcp-card-content")).toBeVisible();
     await expect(page.getByTestId("mcp-card-kanban")).toHaveCount(0);
-
-    await page.getByRole("button", { name: "Design", exact: true }).click();
-    await expect(page.getByTestId("mcp-card-daisy")).toBeVisible();
-    await expect(page.getByTestId("mcp-card-content")).toHaveCount(0);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

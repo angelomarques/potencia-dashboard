@@ -1,4 +1,4 @@
-import { timingSafeEqualString } from "@/lib/daisy/pull";
+import { timingSafeEqualString } from "@/lib/mcps/auth";
 
 export type AnalyticsMcpActor = { userId: string; email: string };
 

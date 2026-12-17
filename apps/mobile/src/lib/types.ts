@@ -137,29 +137,6 @@ export type EditorSession = {
   composition: VideoComposition;
 };
 
-export type YoutubeChannel = {
-  id: string;
-  name: string;
-  handle: string | null;
-  youtube_channel_id: string | null;
-  token_status: string;
-  notes: string | null;
-};
-
-export type YoutubeVideo = {
-  id: string;
-  channel_id: string;
-  title: string;
-  episode: string | null;
-  status: string;
-  privacy_status: string;
-  r2_key: string | null;
-  r2_size_bytes: number | null;
-  youtube_video_id: string | null;
-  created_at: number;
-  updated_at: number;
-};
-
 export type PushDevice = {
   token: string;
   platform: "android";

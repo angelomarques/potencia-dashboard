@@ -3,20 +3,17 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { splitSql } from "../../../../scripts/d1-migrate-lib.mjs";
-import { clearMemoryRateLimits } from "@/lib/daisy/ratelimit";
+import { clearMemoryRateLimits } from "@/lib/mcps/ratelimit";
 import {
   createUserMcpToken,
   revokeUserMcpToken,
 } from "@/lib/kanban/mcp/tokens";
 import {
-  authenticateDaisyMcpRequest,
   authenticateOwnerMcpRequest,
   isPersonalMcpTokenHeader,
-  sanitizeDaisyAgentName,
 } from "../auth";
 import { POST as ANALYTICS_POST } from "@/app/api/analytics/mcp/route";
 import { POST as FINANCE_POST } from "@/app/api/finance/mcp/route";
-import { POST as DAISY_POST } from "@/app/api/mcp/route";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 
@@ -36,8 +33,6 @@ const { getTestDb, setTestDb, mockEnv } = vi.hoisted(() => {
     FINANCE_MCP_OWNER_EMAIL: string | undefined;
     ANALYTICS_MCP_TOKEN: string | undefined;
     ANALYTICS_MCP_OWNER_EMAIL: string | undefined;
-    DAISY_MCP_TOKENS: string | undefined;
-    DAISY_OWNER_EMAIL: string | undefined;
     UPSTASH_REDIS_REST_URL: string | undefined;
     UPSTASH_REDIS_REST_TOKEN: string | undefined;
   } = {
@@ -45,8 +40,6 @@ const { getTestDb, setTestDb, mockEnv } = vi.hoisted(() => {
     FINANCE_MCP_OWNER_EMAIL: undefined,
     ANALYTICS_MCP_TOKEN: undefined,
     ANALYTICS_MCP_OWNER_EMAIL: undefined,
-    DAISY_MCP_TOKENS: undefined,
-    DAISY_OWNER_EMAIL: undefined,
     UPSTASH_REDIS_REST_URL: undefined,
     UPSTASH_REDIS_REST_TOKEN: undefined,
   };
@@ -88,8 +81,6 @@ function createSqliteTestDb(): SqliteDbInstance {
   db.exec("PRAGMA foreign_keys = ON");
   for (const stmt of [
     ...readMigration("migrations/0001_init.sql"),
-    ...readMigration("migrations/0003_daisy.sql"),
-    ...readMigration("migrations/0004_daisy_sketch_scope.sql"),
     ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
     ...readMigration("migrations/0007_video_editor.sql"),
     ...readMigration("migrations/0009_finance.sql"),
@@ -154,28 +145,6 @@ function mcpListToolsRequest(url: string, token?: string): Request {
   });
 }
 
-function mcpCallToolRequest(
-  url: string,
-  token: string,
-  name: string,
-  args: Record<string, unknown>,
-): Request {
-  return new Request(url, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/call",
-      params: { name, arguments: args },
-    }),
-  });
-}
-
 describe("unified MCP auth helpers", () => {
   it("detects personal kbn_ Bearer headers case-insensitively", () => {
     expect(isPersonalMcpTokenHeader("Bearer kbn_abcdef1234567890")).toBe(true);
@@ -186,34 +155,14 @@ describe("unified MCP auth helpers", () => {
     expect(isPersonalMcpTokenHeader("Bearer ")).toBe(false);
     expect(isPersonalMcpTokenHeader(null)).toBe(false);
   });
-
-  it("sanitizes token names into valid Daisy agent slugs", () => {
-    const validPattern = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
-    const cases: [string, string][] = [
-      ["Cursor Routine Agent", "cursor-routine-agent"],
-      ["  Antigravity! ", "antigravity"],
-      ["my_agent_01", "my-agent-01"],
-      ["___---!!!", "agent"],
-      ["", "agent"],
-      ["a".repeat(40), "a".repeat(32)],
-      [`${"a".repeat(31)}-b`, "a".repeat(31)],
-    ];
-
-    for (const [input, expected] of cases) {
-      const result = sanitizeDaisyAgentName(input);
-      expect(result).toBe(expected);
-      expect(result).toMatch(validPattern);
-    }
-  });
 });
 
-describe("unified kbn_ token & legacy fallback across Finance, Analytics, and Daisy routes", () => {
+describe("unified kbn_ token & legacy fallback across Finance and Analytics routes", () => {
   let testDb: SqliteDbInstance;
   const envBackup = {
     CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
     D1_DATABASE_ID: process.env.D1_DATABASE_ID,
     CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
-    DAISY_OWNER_EMAIL: process.env.DAISY_OWNER_EMAIL,
     VERCEL_ENV: process.env.VERCEL_ENV,
   };
 
@@ -221,7 +170,6 @@ describe("unified kbn_ token & legacy fallback across Finance, Analytics, and Da
     process.env.CLOUDFLARE_ACCOUNT_ID = "acct";
     process.env.D1_DATABASE_ID = "db";
     process.env.CLOUDFLARE_API_TOKEN = "token";
-    delete process.env.DAISY_OWNER_EMAIL;
     delete process.env.VERCEL_ENV;
 
     clearMemoryRateLimits();
@@ -229,8 +177,6 @@ describe("unified kbn_ token & legacy fallback across Finance, Analytics, and Da
     mockEnv.FINANCE_MCP_OWNER_EMAIL = undefined;
     mockEnv.ANALYTICS_MCP_TOKEN = undefined;
     mockEnv.ANALYTICS_MCP_OWNER_EMAIL = undefined;
-    mockEnv.DAISY_MCP_TOKENS = undefined;
-    mockEnv.DAISY_OWNER_EMAIL = undefined;
 
     testDb = createSqliteTestDb();
     setTestDb(testDb);
@@ -242,12 +188,10 @@ describe("unified kbn_ token & legacy fallback across Finance, Analytics, and Da
     process.env.CLOUDFLARE_ACCOUNT_ID = envBackup.CLOUDFLARE_ACCOUNT_ID;
     process.env.D1_DATABASE_ID = envBackup.D1_DATABASE_ID;
     process.env.CLOUDFLARE_API_TOKEN = envBackup.CLOUDFLARE_API_TOKEN;
-    process.env.DAISY_OWNER_EMAIL = envBackup.DAISY_OWNER_EMAIL;
     process.env.VERCEL_ENV = envBackup.VERCEL_ENV;
   });
 
-  it("authenticates Finance, Analytics, and Daisy with the exact same kbn_ token and attributes Daisy agent slug", async () => {
-    mockEnv.DAISY_OWNER_EMAIL = "owner@potencia.test";
+  it("authenticates Finance and Analytics with the exact same kbn_ token", async () => {
     const { token } = await createUserMcpToken(
       "user_owner",
       "Cursor Routine Agent",
@@ -270,61 +214,11 @@ describe("unified kbn_ token & legacy fallback across Finance, Analytics, and Da
       result?: { tools?: { name: string }[] };
     };
     expect(analyticsJson.result?.tools?.length).toBe(11);
-
-    const daisyRes = await DAISY_POST(
-      mcpListToolsRequest("http://localhost/api/mcp", token),
-    );
-    expect(daisyRes.status).toBe(200);
-    const daisyJson = (await daisyRes.json()) as {
-      result?: { tools?: { name: string }[] };
-    };
-    expect(daisyJson.result?.tools?.length).toBe(6);
-
-    const daisyPostMsg = await DAISY_POST(
-      mcpCallToolRequest("http://localhost/api/mcp", token, "post_message", {
-        projectId: "proj_1",
-        body: "Hello from unified token",
-        idempotencyKey: "msg_1",
-      }),
-    );
-    expect(daisyPostMsg.status).toBe(200);
-    const msgRow = testDb.db
-      .prepare("SELECT id, body FROM daisy_messages WHERE project_id = ?")
-      .get("proj_1") as { id: string; body: string } | undefined;
-    expect(msgRow).toEqual({
-      id: "mcp_cursor-routine-agent_msg_1",
-      body: "[cursor-routine-agent] Hello from unified token",
-    });
   });
 
-  it("enforces Daisy owner email (403 without WWW-Authenticate for non-owner and fail-closed prod) while allowing non-owner personal scopes on Finance & Analytics", async () => {
-    mockEnv.DAISY_OWNER_EMAIL = "owner@potencia.test";
+  it("allows non-owner personal scopes on Finance & Analytics", async () => {
     const guestTok = await createUserMcpToken("user_guest", "Guest Agent");
 
-    const daisyForbidden = await DAISY_POST(
-      mcpListToolsRequest("http://localhost/api/mcp", guestTok.token),
-    );
-    expect(daisyForbidden.status).toBe(403);
-    expect(daisyForbidden.headers.get("WWW-Authenticate")).toBeNull();
-    expect(daisyForbidden.headers.get("Cache-Control")).toBe("no-store");
-    expect(
-      ((await daisyForbidden.json()) as { error: { message: string } }).error
-        .message,
-    ).toBe("forbidden");
-
-    // Fail closed in production when DAISY_OWNER_EMAIL is unset
-    mockEnv.DAISY_OWNER_EMAIL = undefined;
-    process.env.VERCEL_ENV = "production";
-    const ownerTok = await createUserMcpToken("user_owner", "Owner Agent");
-    const prodClosed = await DAISY_POST(
-      mcpListToolsRequest("http://localhost/api/mcp", ownerTok.token),
-    );
-    expect(prodClosed.status).toBe(403);
-    expect(
-      ((await prodClosed.json()) as { error: { message: string } }).error.message,
-    ).toBe("forbidden");
-
-    // Non-owner kbn_ token still works on Finance & Analytics (scoped to user_guest)
     const finGuest = await FINANCE_POST(
       mcpListToolsRequest("http://localhost/api/finance/mcp", guestTok.token),
     );
@@ -336,14 +230,12 @@ describe("unified kbn_ token & legacy fallback across Finance, Analytics, and Da
   });
 
   it("returns 401 for revoked/invalid kbn_ tokens, missing headers, and unknown non-kbn_ tokens without leaking 503", async () => {
-    mockEnv.DAISY_OWNER_EMAIL = "owner@potencia.test";
     const created = await createUserMcpToken("user_owner", "Revokable");
     await revokeUserMcpToken("user_owner", created.record.id);
 
     const endpoints: [string, (req: Request) => Promise<Response>, string][] = [
       ["http://localhost/api/finance/mcp", FINANCE_POST, "finance-mcp"],
       ["http://localhost/api/analytics/mcp", ANALYTICS_POST, "analytics-mcp"],
-      ["http://localhost/api/mcp", DAISY_POST, "daisy-mcp"],
     ];
 
     for (const [url, handler, realm] of endpoints) {
@@ -386,16 +278,14 @@ describe("unified kbn_ token & legacy fallback across Finance, Analytics, and Da
     }
   });
 
-  it("preserves legacy env-token fallback on Finance, Analytics, and Daisy", async () => {
+  it("preserves legacy env-token fallback on Finance and Analytics", async () => {
     const finToken = "f".repeat(32);
     const anaToken = "a".repeat(32);
-    const daisyToken = "d".repeat(32);
 
     mockEnv.FINANCE_MCP_TOKEN = finToken;
     mockEnv.FINANCE_MCP_OWNER_EMAIL = "owner@potencia.test";
     mockEnv.ANALYTICS_MCP_TOKEN = anaToken;
     mockEnv.ANALYTICS_MCP_OWNER_EMAIL = "owner@potencia.test";
-    mockEnv.DAISY_MCP_TOKENS = `legacy-cursor:${daisyToken}`;
 
     expect(
       (
@@ -427,23 +317,7 @@ describe("unified kbn_ token & legacy fallback across Finance, Analytics, and Da
       ).status,
     ).toBe(401);
 
-    const daisyCall = await DAISY_POST(
-      mcpCallToolRequest("http://localhost/api/mcp", daisyToken, "post_message", {
-        projectId: "proj_legacy",
-        body: "Legacy token works",
-        idempotencyKey: "legacy_1",
-      }),
-    );
-    expect(daisyCall.status).toBe(200);
-    const msgRow = testDb.db
-      .prepare("SELECT id, body FROM daisy_messages WHERE project_id = ?")
-      .get("proj_legacy") as { id: string; body: string } | undefined;
-    expect(msgRow).toEqual({
-      id: "mcp_legacy-cursor_legacy_1",
-      body: "[legacy-cursor] Legacy token works",
-    });
-
-    // Direct helper unit checks for legacy owner_not_found and missing auth
+    // Direct helper unit check for legacy owner_not_found
     const missingOwner = await authenticateOwnerMcpRequest({
       authHeader: `Bearer ${finToken}`,
       legacyEnvToken: finToken,
@@ -455,16 +329,6 @@ describe("unified kbn_ token & legacy fallback across Finance, Analytics, and Da
       ok: false,
       status: 403,
       code: "owner_not_found",
-    });
-
-    const daisyMissing = await authenticateDaisyMcpRequest(
-      null,
-      mockEnv.DAISY_MCP_TOKENS,
-    );
-    expect(daisyMissing).toEqual({
-      ok: false,
-      status: 401,
-      code: "missing_authorization",
     });
   });
 });

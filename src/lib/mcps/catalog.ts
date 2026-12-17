@@ -22,7 +22,6 @@ export interface McpServerDoc {
     | "cms"
     | "finance"
     | "analytics"
-    | "daisy"
     | "downloads";
   serverKey: string;
   name: string;
@@ -34,7 +33,6 @@ export interface McpServerDoc {
     | "Content"
     | "Operations"
     | "Analytics"
-    | "Design"
     | "Distribution";
   endpointPath: string;
   transport: string;
@@ -66,7 +64,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "personal-token",
     authLabel: "Personal Bearer Token (kbn_)",
     authDetails:
-      "Mint one personal kbn_ token in /projects → MCP Access (stored as a SHA-256 hash in D1). The same token works across Kanban, Leads, Content Studio, Website CMS, Finance, Analytics, Downloads, and Daisy Studio.",
+      "Mint one personal kbn_ token in /projects → MCP Access (stored as a SHA-256 hash in D1). The same token works across Kanban, Leads, Content Studio, Website CMS, Finance, Analytics, and Downloads.",
     tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     dashboardPath: "/projects",
     dashboardLabel: "Open Projects & Boards",
@@ -797,79 +795,6 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     ],
   },
   {
-    id: "daisy",
-    serverKey: "daisy-studio",
-    name: "Daisy Studio MCP",
-    tagline: "Design sketch delivery, R2 hosting, and owner feedback loop",
-    description:
-      "Push design and UI sketch iterations straight into Daisy Studio and read back owner feedback, pinned sketch comments, chosen/rejected alternatives, and section gates for rapid visual iteration.",
-    category: "Design",
-    endpointPath: "/api/mcp",
-    transport: "Streamable HTTP + optional local stdio proxy",
-    authKind: "admin-token",
-    authLabel: "Personal Token (kbn_) + Owner Email",
-    authDetails:
-      "Uses the same shared personal kbn_ token (minted in /projects → MCP Access) with Daisy owner email enforcement (DAISY_OWNER_EMAIL in production), deriving agent attribution from the token label. Legacy DAISY_MCP_TOKENS pairs remain an optional fallback.",
-    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
-    dashboardPath: "/daisy",
-    dashboardLabel: "Open Daisy Studio",
-    highlights: [
-      "Reuses the idempotent webhook domain path (applyInboundEvent)",
-      "Supports imageUrl, imageBase64, sourceUrl (auto-hosted to R2), or local filePath via stdio",
-      "Cursor-based get_feedback returns pinned x/y comments and gate notes",
-    ],
-    tools: [
-      {
-        name: "list_projects",
-        summary:
-          "List Daisy Studio projects ordered by newest activity (optional status filter).",
-        keyArgs: ["status?"],
-      },
-      {
-        name: "upsert_project",
-        summary: "Create or update a Daisy Studio project by projectId.",
-        keyArgs: ["projectId", "name", "status?", "summary?", "currentSection?"],
-      },
-      {
-        name: "push_sketch",
-        summary:
-          "Add or replace a sketch using imageUrl, imageBase64, sourceUrl (re-hosted to R2), or local filePath via stdio proxy.",
-        keyArgs: [
-          "projectId",
-          "label",
-          "sketchId?",
-          "round?",
-          "groupId?",
-          "imageUrl | imageBase64 | sourceUrl",
-        ],
-      },
-      {
-        name: "update_sketch",
-        summary:
-          "Partial update of an existing sketch (label, imageUrl, url, section, groupId, kind).",
-        keyArgs: ["projectId", "sketchId", "label?", "section?", "groupId?"],
-      },
-      {
-        name: "post_message",
-        summary:
-          "Post a Markdown run summary to the project chat thread, shown as [<agent>] …, with optional idempotencyKey.",
-        keyArgs: ["projectId", "body", "idempotencyKey?"],
-      },
-      {
-        name: "get_feedback",
-        summary:
-          "Read owner chat messages, pinned sketch comments (x/y 0..1), chosen/rejected status, and section gates with cursor pagination.",
-        keyArgs: ["projectId", "since?", "sketchId?", "includeAgentMessages?"],
-      },
-    ],
-    stdioProxy: {
-      scriptPath: "/path/to/potencia-dashboard/scripts/daisy-mcp-stdio.mjs",
-      tokenEnvVar: "DAISY_MCP_TOKEN",
-      urlEnvVar: "DAISY_MCP_URL",
-      note: "Forwards every tool to the remote HTTP endpoint and adds local `filePath` support to `push_sketch` so models never emit raw base64.",
-    },
-  },
-  {
     id: "downloads",
     serverKey: "potencia-downloads",
     name: "Downloads MCP",
@@ -882,7 +807,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "admin-token",
     authLabel: "Personal Token (kbn_) + Admin Allowlist",
     authDetails:
-      "Uses the same shared personal kbn_ token as all other Potencia MCPs, plus an admin email allowlist (DOWNLOADS_ADMIN_EMAILS, falling back to DAISY_OWNER_EMAIL; fails closed with 403 if unset).",
+      "Uses the same shared personal kbn_ token as all other Potencia MCPs, plus an admin email allowlist (DOWNLOADS_ADMIN_EMAILS; fails closed with 403 if unset).",
     tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     publicFeedPath: "/api/downloads/public",
     highlights: [
