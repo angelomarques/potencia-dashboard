@@ -100,6 +100,7 @@ function LeadDialogForm({
     toLocalDateTimeInputValue(lead?.nextFollowUpAt),
   );
   const [notes, setNotes] = useState(lead?.notes || "");
+  const [message, setMessage] = useState(lead?.message || "");
 
   // Optional initial approach when creating a new lead
   const [logInitialApproach, setLogInitialApproach] = useState(false);
@@ -140,6 +141,7 @@ function LeadDialogForm({
           status,
           nextFollowUpAt,
           notes: notes.trim() || null,
+          message: message.trim() || null,
         });
       } else {
         const approachedAt =
@@ -157,6 +159,7 @@ function LeadDialogForm({
           status,
           nextFollowUpAt,
           notes: notes.trim() || null,
+          message: message.trim() || null,
           initialApproach: logInitialApproach
             ? {
                 channel: approachChannel,
@@ -354,6 +357,19 @@ function LeadDialogForm({
           onChange={(e) => setNotes(e.target.value)}
           rows={2}
           disabled={isSubmitting}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="lead-message">Message</Label>
+        <Textarea
+          id="lead-message"
+          placeholder="Outreach message or pitch for this lead..."
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          rows={2}
+          disabled={isSubmitting}
+          data-testid="lead-message-input"
         />
       </div>
 

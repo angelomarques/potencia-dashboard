@@ -111,16 +111,17 @@
 
 .leads-data-table {
   width: 100%;
-  min-inline-size: 920px;
+  min-inline-size: 1080px;
   border-collapse: separate;
   border-spacing: 0;
   --label-2: "Project";
   --label-3: "Company & Web";
   --label-4: "Contact";
   --label-5: "Status";
-  --label-6: "Last Approached";
-  --label-7: "Next Follow-up";
-  --label-8: "Actions";
+  --label-6: "Message";
+  --label-7: "Last Approached";
+  --label-8: "Next Follow-up";
+  --label-9: "Actions";
 }
 
 .leads-data-table thead {
@@ -301,6 +302,12 @@
   }
   .leads-data-table tbody td:nth-child(8)::before {
     content: var(--label-8) ": ";
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
+  }
+  .leads-data-table tbody td:nth-child(9)::before {
+    content: var(--label-9) ": ";
     font-size: 0.75rem;
     font-weight: 500;
     color: var(--muted-foreground);
