@@ -20,7 +20,7 @@ import { getMcpCatalogStats, MCP_CATALOG } from "@/lib/mcps/catalog";
 export const metadata: Metadata = {
   title: "MCP Servers",
   description:
-    "Public reference for all Potencia Dashboard Model Context Protocol (MCP) servers: Kanban, Leads, Content Studio, Finance, Analytics, Daisy Studio, and Downloads.",
+    "Public reference for all Potencia Dashboard Model Context Protocol (MCP) servers: Kanban, Leads, Content Studio, Website CMS, Finance, Analytics, and Downloads.",
 };
 
 export default function PublicMcpsPage() {
@@ -224,10 +224,17 @@ export default function PublicMcpsPage() {
                   >
                     /content
                   </Link>
+                  , or{" "}
+                  <Link
+                    href="/cms"
+                    className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
+                  >
+                    /cms
+                  </Link>
                   , and open MCP Access / Setup. One personal{" "}
                   <code>kbn_</code> token works across all 7 endpoints: Kanban,
-                  Leads, Content Studio, Finance, Analytics, plus Downloads and
-                  Daisy Studio (owner/admin emails).
+                  Leads, Content Studio, Website CMS, Finance, Analytics, plus
+                  Downloads (admin emails).
                 </p>
               </Card>
 
@@ -241,12 +248,10 @@ export default function PublicMcpsPage() {
                 <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
                   No env tokens are required when using a personal{" "}
                   <code>kbn_</code> token. <strong>Finance MCP</strong> (
-                  <code>FINANCE_MCP_TOKEN</code>),{" "}
+                  <code>FINANCE_MCP_TOKEN</code>) and{" "}
                   <strong>Analytics MCP</strong> (
-                  <code>ANALYTICS_MCP_TOKEN</code>), and{" "}
-                  <strong>Daisy Studio MCP</strong> (
-                  <code>DAISY_MCP_TOKENS</code>) still accept legacy env tokens
-                  in constant time as optional fallbacks.
+                  <code>ANALYTICS_MCP_TOKEN</code>) still accept legacy env
+                  tokens in constant time as optional fallbacks.
                 </p>
               </Card>
 
@@ -259,9 +264,8 @@ export default function PublicMcpsPage() {
                 </h3>
                 <p className="mt-1.5 text-xs text-muted-foreground leading-relaxed">
                   Remote HTTP servers cannot read files on your local disk. For{" "}
-                  <strong>Daisy Studio</strong> (local sketches) and{" "}
                   <strong>Downloads</strong> (APKs/installers), run the bundled
-                  Node stdio proxy scripts to upload local files directly.
+                  Node stdio proxy script to upload local files directly.
                 </p>
               </Card>
             </div>

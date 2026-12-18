@@ -11,11 +11,11 @@ import {
   Clapperboard,
   Copy,
   Download,
+  FileText,
   Kanban,
   KeyRound,
   Landmark,
   ListOrdered,
-  Palette,
   Search,
   Send,
   Terminal,
@@ -60,6 +60,11 @@ const SERVER_META: Record<
     accentClass: "text-violet-600 dark:text-violet-400",
     iconBgClass: "bg-violet-500/10 text-violet-600 border-violet-500/20",
   },
+  cms: {
+    icon: FileText,
+    accentClass: "text-sky-600 dark:text-sky-400",
+    iconBgClass: "bg-sky-500/10 text-sky-600 border-sky-500/20",
+  },
   finance: {
     icon: Landmark,
     accentClass: "text-emerald-700 dark:text-emerald-300",
@@ -75,11 +80,6 @@ const SERVER_META: Record<
     accentClass: "text-indigo-600 dark:text-indigo-400",
     iconBgClass: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20",
   },
-  daisy: {
-    icon: Palette,
-    accentClass: "text-pink-600 dark:text-pink-400",
-    iconBgClass: "bg-pink-500/10 text-pink-600 border-pink-500/20",
-  },
   downloads: {
     icon: Download,
     accentClass: "text-blue-600 dark:text-blue-400",
@@ -94,7 +94,6 @@ const CATEGORIES = [
   "Content",
   "Operations",
   "Analytics",
-  "Design",
   "Distribution",
 ] as const;
 

@@ -66,6 +66,7 @@ function createSqliteTestDb(): SqliteDbInstance {
     ...readMigration("migrations/0007_video_editor.sql"),
     ...readMigration("migrations/0012_ai_content_studio.sql"),
     ...readMigration("migrations/0013_content_attachments.sql"),
+    ...readMigration("migrations/0015_content_formats_and_skills.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -160,22 +161,29 @@ describe("AI Content Studio MCP server (node:sqlite + InMemoryTransport)", () =>
     testDb.db.close();
   });
 
-  it("tools/list registers all 12 content studio tools", async () => {
+  it("tools/list registers all 19 content studio tools", async () => {
     const { tools } = await client.listTools();
     const toolNames = tools.map((t) => t.name).sort();
     expect(toolNames).toEqual([
       "add_content_attachment",
       "delete_content_attachment",
+      "delete_content_format",
+      "delete_content_skill",
+      "get_content_format",
       "get_content_item",
       "get_pending_fixes",
       "get_schedule_gaps",
       "list_content_attachments",
+      "list_content_formats",
       "list_content_items",
       "list_content_projects",
+      "list_content_skills",
       "log_content_insight",
       "post_review_message",
       "resolve_review_comment",
+      "upsert_content_format",
       "upsert_content_item",
+      "upsert_content_skill",
     ]);
   });
 
@@ -660,6 +668,185 @@ describe("AI Content Studio MCP server (node:sqlite + InMemoryTransport)", () =>
     expect(res.isError).toBe(true);
     expect(res.text).toBe("Database storage is not configured");
   });
+
+  it("supports upsert_content_item with formatSlug (set, update, clear to null) across list and get", async () => {
+    const created = await call("upsert_content_item", {
+      projectSlug: "lawa",
+      title: "Motion Hook v1",
+      generatorTool: "hyperframes",
+      formatSlug: "explainer-short",
+    });
+    expect(created.isError).toBe(false);
+    expect(created.json.item.formatSlug).toBe("explainer-short");
+
+    const itemId = created.json.item.id;
+    const detail = await call("get_content_item", { id: itemId });
+    expect(detail.isError).toBe(false);
+    expect(detail.json.item.formatSlug).toBe("explainer-short");
+
+    const listed = await call("list_content_items", { projectSlug: "lawa" });
+    expect(listed.isError).toBe(false);
+    expect(listed.json.items[0].formatSlug).toBe("explainer-short");
+
+    const updated = await call("upsert_content_item", {
+      id: itemId,
+      formatSlug: "case-breakdown",
+    });
+    expect(updated.isError).toBe(false);
+    expect(updated.json.item.formatSlug).toBe("case-breakdown");
+
+    const cleared = await call("upsert_content_item", {
+      id: itemId,
+      formatSlug: null,
+    });
+    expect(cleared.isError).toBe(false);
+    expect(cleared.json.item.formatSlug).toBeNull();
+
+    const detailAfterClear = await call("get_content_item", { id: itemId });
+    expect(detailAfterClear.json.item.formatSlug).toBeNull();
+  });
+
+  it("supports content formats & skills MCP tools (upsert, list, get with skillRecords, delete)", async () => {
+    // 1. Upsert skills
+    const skillCreate = await call("upsert_content_skill", {
+      slug: "Kinetic-Type",
+      name: "Kinetic Typography",
+      description: "High-contrast beat-synced kinetic captions",
+      scope: "local",
+      sourcePath: ".agents/skills/kinetic-type/SKILL.md",
+      instructionsMarkdown: "# Kinetic Type\nSync word reveals to beat markers.",
+      tags: ["captions", "motion", "captions"],
+    });
+    expect(skillCreate.isError).toBe(false);
+    expect(skillCreate.json.created).toBe(true);
+    const skillId = skillCreate.json.skill.id;
+    expect(skillId).toMatch(/^skl_/);
+    expect(skillCreate.json.skill.slug).toBe("kinetic-type");
+    expect(skillCreate.json.skill.tags).toEqual(["captions", "motion"]);
+    expect(skillCreate.json.skill.instructionsMarkdown).toContain("# Kinetic Type");
+
+    // Idempotent upsert by slug preserves id and keeps omitted fields
+    const skillUpdate = await call("upsert_content_skill", {
+      slug: "kinetic-type",
+      name: "Kinetic Typography v2",
+    });
+    expect(skillUpdate.isError).toBe(false);
+    expect(skillUpdate.json.created).toBe(false);
+    expect(skillUpdate.json.skill.id).toBe(skillId);
+    expect(skillUpdate.json.skill.instructionsMarkdown).toContain("# Kinetic Type");
+
+    // Inactive global skill
+    await call("upsert_content_skill", {
+      slug: "legacy-fade",
+      name: "Legacy Fade",
+      scope: "global",
+      instructionsMarkdown: "Secret legacy instructions",
+      isActive: false,
+    });
+
+    // list_content_skills omits instructionsMarkdown by default
+    const skillsLight = await call("list_content_skills", {});
+    expect(skillsLight.isError).toBe(false);
+    expect(skillsLight.json.totalMatched).toBe(1);
+    expect(skillsLight.json.skills[0].slug).toBe("kinetic-type");
+    expect("instructionsMarkdown" in skillsLight.json.skills[0]).toBe(false);
+
+    // includeInstructions: true + includeInactive: true returns full markdown & inactive
+    const skillsFull = await call("list_content_skills", {
+      includeInactive: true,
+      includeInstructions: true,
+    });
+    expect(skillsFull.isError).toBe(false);
+    expect(skillsFull.json.totalMatched).toBe(2);
+    const kineticFull = skillsFull.json.skills.find(
+      (s: { slug: string }) => s.slug === "kinetic-type",
+    );
+    expect(kineticFull.instructionsMarkdown).toContain("# Kinetic Type");
+
+    // 2. Upsert formats
+    const fmtCreate = await call("upsert_content_format", {
+      slug: "Explainer-Short",
+      name: "Explainer Short",
+      orientations: ["9:16", "1:1", "9:16"],
+      defaultOrientation: "9:16",
+      lengthRange: "45-60s",
+      engine: "hyperframes",
+      skills: ["kinetic-type", "missing-skill"],
+      outputCategory: "shorts",
+      supportedNiches: ["legaltech", "saas"],
+      sceneArchitecture: "single_hyperframes",
+      pacingMinSec: 1.5,
+      pacingMaxSec: 3.5,
+      animationNotes: "Fast hook punch-in at 0.3s",
+      scriptTemplate: "Hook -> Problem -> Payoff",
+    });
+    expect(fmtCreate.isError).toBe(false);
+    expect(fmtCreate.json.created).toBe(true);
+    const fmtId = fmtCreate.json.format.id;
+    expect(fmtId).toMatch(/^fmt_/);
+    expect(fmtCreate.json.format.slug).toBe("explainer-short");
+    expect(fmtCreate.json.format.orientations).toEqual(["9:16", "1:1"]);
+    expect(fmtCreate.json.format.createdBy).toBe("user_angelo");
+
+    // Idempotent upsert by id updates fields and preserves createdBy/id
+    const fmtUpdate = await call("upsert_content_format", {
+      id: fmtId,
+      slug: "explainer-short",
+      name: "Explainer Short Pro",
+      engine: "hyperframes",
+    });
+    expect(fmtUpdate.isError).toBe(false);
+    expect(fmtUpdate.json.created).toBe(false);
+    expect(fmtUpdate.json.format.id).toBe(fmtId);
+    expect(fmtUpdate.json.format.animationNotes).toBe("Fast hook punch-in at 0.3s");
+
+    // Inactive format for filter check
+    await call("upsert_content_format", {
+      slug: "archived-doc",
+      name: "Archived Doc",
+      engine: "ffmpeg",
+      outputCategory: "docs",
+      isActive: false,
+    });
+
+    const formatsListed = await call("list_content_formats", {
+      outputCategory: "shorts",
+      orientation: "9:16",
+      niche: "LegalTech",
+    });
+    expect(formatsListed.isError).toBe(false);
+    expect(formatsListed.json.totalMatched).toBe(1);
+    expect(formatsListed.json.formats[0].id).toBe(fmtId);
+
+    const formatsWithInactive = await call("list_content_formats", {
+      includeInactive: true,
+    });
+    expect(formatsWithInactive.json.totalMatched).toBe(2);
+
+    // get_content_format returns format + matching skillRecords
+    const fmtDetail = await call("get_content_format", { slug: "explainer-short" });
+    expect(fmtDetail.isError).toBe(false);
+    expect(fmtDetail.json.format.id).toBe(fmtId);
+    expect(fmtDetail.json.skillRecords).toHaveLength(1);
+    expect(fmtDetail.json.skillRecords[0].slug).toBe("kinetic-type");
+    expect(fmtDetail.json.skillRecords[0].instructionsMarkdown).toContain("# Kinetic Type");
+
+    // Validation failure on get_content_format without id or slug
+    const missingLookup = await call("get_content_format", {});
+    expect(missingLookup.isError).toBe(true);
+
+    // delete_content_format and delete_content_skill return { ok: true, id }
+    const fmtDeleted = await call("delete_content_format", { slug: "explainer-short" });
+    expect(fmtDeleted.isError).toBe(false);
+    expect(fmtDeleted.json).toEqual({ ok: true, id: fmtId });
+
+    const fmtAfterDelete = await call("get_content_format", { id: fmtId });
+    expect(fmtAfterDelete.isError).toBe(true);
+
+    const skillDeleted = await call("delete_content_skill", { id: skillId });
+    expect(skillDeleted.isError).toBe(false);
+    expect(skillDeleted.json).toEqual({ ok: true, id: skillId });
+  });
 });
 
 describe("Content MCP authentication & HTTP route handler", () => {
@@ -743,5 +930,71 @@ describe("Content MCP authentication & HTTP route handler", () => {
     const names = (json.result?.tools ?? []).map((t: { name: string }) => t.name);
     expect(names).toContain("get_pending_fixes");
     expect(names).toContain("upsert_content_item");
+    expect(names).toContain("list_content_formats");
+    expect(names).toContain("upsert_content_format");
+    expect(names).toContain("list_content_skills");
+  });
+
+  it("executes upsert_content_format and list_content_formats via /api/content/mcp POST with kbn_ bearer token", async () => {
+    const created = await createUserMcpToken("user_angelo", "Motion Studio");
+
+    const upsertRes = await POST(
+      new Request("http://localhost:3000/api/content/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${created.token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: "tools/call",
+          params: {
+            name: "upsert_content_format",
+            arguments: {
+              slug: "brand-loop",
+              name: "Brand Loop",
+              engine: "hyperframes",
+              outputCategory: "brand",
+              orientations: ["16:9", "1:1"],
+            },
+          },
+          id: 2,
+        }),
+      }),
+    );
+
+    expect(upsertRes.status).toBe(200);
+    const upsertJson = await upsertRes.json();
+    const upsertPayload = JSON.parse(upsertJson.result.content[0].text);
+    expect(upsertPayload.created).toBe(true);
+    expect(upsertPayload.format.slug).toBe("brand-loop");
+    expect(upsertPayload.format.createdBy).toBe("user_angelo");
+
+    const listRes = await POST(
+      new Request("http://localhost:3000/api/content/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${created.token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: "tools/call",
+          params: {
+            name: "list_content_formats",
+            arguments: { outputCategory: "brand" },
+          },
+          id: 3,
+        }),
+      }),
+    );
+
+    expect(listRes.status).toBe(200);
+    const listJson = await listRes.json();
+    const listPayload = JSON.parse(listJson.result.content[0].text);
+    expect(listPayload.totalMatched).toBe(1);
+    expect(listPayload.formats[0].slug).toBe("brand-loop");
   });
 });

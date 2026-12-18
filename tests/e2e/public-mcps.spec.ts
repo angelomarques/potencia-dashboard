@@ -26,13 +26,23 @@ test.describe("Public /mcps page", () => {
       "kanban",
       "leads",
       "content",
+      "cms",
       "finance",
       "analytics",
-      "daisy",
       "downloads",
     ]) {
       await expect(page.getByTestId(`mcp-card-${id}`)).toBeVisible();
     }
+
+    // Verify Website CMS MCP card details and expandable tools (9 tools)
+    const cmsCard = page.getByTestId("mcp-card-cms");
+    await expect(cmsCard).toContainText("/api/cms/mcp");
+    await expect(cmsCard).toContainText("/api/cms/public");
+    await expect(cmsCard.locator("pre")).toContainText('"potencia-cms"');
+    await cmsCard.getByRole("button", { name: /Show all 9/i }).click();
+    await expect(
+      cmsCard.getByText("create_studio_item_from_article"),
+    ).toBeVisible();
 
     // Verify Content Studio MCP card details and expandable tools (12 tools)
     const contentCard = page.getByTestId("mcp-card-content");
@@ -70,10 +80,6 @@ test.describe("Public /mcps page", () => {
     await page.getByRole("button", { name: "Content", exact: true }).click();
     await expect(page.getByTestId("mcp-card-content")).toBeVisible();
     await expect(page.getByTestId("mcp-card-kanban")).toHaveCount(0);
-
-    await page.getByRole("button", { name: "Design", exact: true }).click();
-    await expect(page.getByTestId("mcp-card-daisy")).toBeVisible();
-    await expect(page.getByTestId("mcp-card-content")).toHaveCount(0);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

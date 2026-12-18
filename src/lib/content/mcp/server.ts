@@ -8,33 +8,47 @@ import {
   contentStorageConfigured,
   createContentItem,
   deleteContentAttachment,
+  deleteContentFormat,
+  deleteContentSkill,
   getContentAttachmentById,
+  getContentFormat,
   getContentItemById,
   listAvailableContentProjects,
   listContentAttachments,
+  listContentFormats,
   listContentItems,
+  listContentSkills,
+  listContentSkillsBySlugs,
   listInsights,
   listPendingFixes,
   listReviewMessages,
   resolveReviewMessage,
   updateContentItem,
+  upsertContentFormat,
+  upsertContentSkill,
 } from "@/lib/content/repo";
 import {
   ATTACHMENT_KINDS,
   ATTACHMENT_ROLES,
   CONTENT_STATUSES,
+  FORMAT_ORIENTATIONS,
+  FORMAT_OUTPUT_CATEGORIES,
+  FORMAT_SCENE_ARCHITECTURES,
   formatClipRange,
   GENERATOR_TOOLS,
   INSIGHT_SOURCES,
   MEDIA_TYPES,
   REVIEW_AUTHOR_TYPES,
   REVIEW_MESSAGE_KINDS,
+  SKILL_SCOPES,
   SOCIAL_PLATFORMS,
   type ContentAttachment,
+  type ContentFormat,
   type ContentInsight,
   type ContentItem,
   type ContentItemWithStats,
   type ContentReviewMessage,
+  type ContentSkill,
 } from "@/lib/content/types";
 import {
   ContentValidationError,
@@ -43,8 +57,11 @@ import {
   parseOptionalString,
   parseTimestampMs,
   validateCalendarQuery,
+  validateContentEntityLookup,
   validateContentUrl,
   validateR2KeyInput,
+  validateUpsertContentFormatBody,
+  validateUpsertContentSkillBody,
 } from "@/lib/content/validation";
 import type { KanbanMcpActor } from "@/lib/kanban/mcp/tokens";
 import { presignR2GetUrl } from "@/lib/r2/client";
@@ -102,6 +119,7 @@ function formatContentItem(item: ContentItem | ContentItemWithStats) {
     publishedUrl: item.publishedUrl,
     externalPostIds: item.externalPostIds,
     sourcePrompt: item.sourcePrompt,
+    formatSlug: item.formatSlug,
     createdBy: item.createdBy,
     createdAt: new Date(item.createdAt).toISOString(),
     createdAtMs: item.createdAt,
@@ -214,6 +232,57 @@ async function serializeAttachmentForMcp(attachment: ContentAttachment) {
   };
 }
 
+function formatContentFormat(format: ContentFormat) {
+  return {
+    id: format.id,
+    slug: format.slug,
+    name: format.name,
+    orientations: format.orientations,
+    defaultOrientation: format.defaultOrientation,
+    lengthRange: format.lengthRange,
+    engine: format.engine,
+    skills: format.skills,
+    outputCategory: format.outputCategory,
+    supportedNiches: format.supportedNiches,
+    sceneArchitecture: format.sceneArchitecture,
+    pacingMinSec: format.pacingMinSec,
+    pacingMaxSec: format.pacingMaxSec,
+    animationNotes: format.animationNotes,
+    scriptTemplate: format.scriptTemplate,
+    isActive: format.isActive,
+    createdBy: format.createdBy,
+    createdAt: new Date(format.createdAt).toISOString(),
+    createdAtMs: format.createdAt,
+    updatedAt: new Date(format.updatedAt).toISOString(),
+    updatedAtMs: format.updatedAt,
+  };
+}
+
+function formatContentSkill(
+  skill: ContentSkill,
+  opts: { includeInstructions?: boolean } = {},
+) {
+  const includeInstructions = opts.includeInstructions ?? true;
+  return {
+    id: skill.id,
+    slug: skill.slug,
+    name: skill.name,
+    description: skill.description,
+    scope: skill.scope,
+    sourcePath: skill.sourcePath,
+    ...(includeInstructions
+      ? { instructionsMarkdown: skill.instructionsMarkdown }
+      : {}),
+    tags: skill.tags,
+    isActive: skill.isActive,
+    createdBy: skill.createdBy,
+    createdAt: new Date(skill.createdAt).toISOString(),
+    createdAtMs: skill.createdAt,
+    updatedAt: new Date(skill.updatedAt).toISOString(),
+    updatedAtMs: skill.updatedAt,
+  };
+}
+
 export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
   const server = new McpServer(
     { name: "potencia-content", version: "1.0.0" },
@@ -223,6 +292,7 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
         "Call list_content_projects and list_content_items to inspect existing content. " +
         "Call get_pending_fixes to see clip-timestamped change requests (start/end seconds, clipLabel, parent sourcePrompt, mediaUrl, and attachment summaries) so you know exactly which clips to re-render. " +
         "Use list_content_attachments, add_content_attachment, and delete_content_attachment to read reference files (with short-lived presigned downloadUrl links), inline prompts/scripts, or attach generated assets. " +
+        "Use list_content_formats, get_content_format, upsert_content_format, delete_content_format, list_content_skills, upsert_content_skill, and delete_content_skill to manage shared video formats and production skills. " +
         "Use upsert_content_item to submit new assets or updated renders, post_review_message / resolve_review_comment to communicate in the review thread and move items back to in_review, log_content_insight to record metrics, and get_schedule_gaps to find missing calendar days.",
     },
   );
@@ -542,6 +612,12 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
           .nullable()
           .optional()
           .describe("Generation prompt, Blender/Three.js scene notes, or seed instructions."),
+        formatSlug: z
+          .string()
+          .max(128)
+          .nullable()
+          .optional()
+          .describe("Optional content format slug (e.g. 'explainer-short')."),
       },
     },
     async (args) => {
@@ -625,6 +701,10 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
               args.sourcePrompt !== undefined
                 ? parseOptionalString(args.sourcePrompt, "sourcePrompt")
                 : undefined,
+            formatSlug:
+              args.formatSlug !== undefined
+                ? parseOptionalString(args.formatSlug, "formatSlug", 128)
+                : undefined,
           });
 
           return ok({
@@ -662,6 +742,10 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
             publishedUrl,
             externalPostIds,
             sourcePrompt: args.sourcePrompt,
+            formatSlug:
+              args.formatSlug !== undefined
+                ? parseOptionalString(args.formatSlug, "formatSlug", 128)
+                : undefined,
           },
           actor.userId,
         );
@@ -1238,6 +1322,366 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
           deleted: true,
           attachmentId,
         });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "list_content_formats",
+    {
+      description:
+        "List registered video/content formats with optional filtering by outputCategory, orientation, supported niche, inactive state, or text search.",
+      inputSchema: {
+        outputCategory: z
+          .enum(FORMAT_OUTPUT_CATEGORIES)
+          .optional()
+          .describe("Filter by output category ('shorts', 'series', 'docs', or 'brand')."),
+        orientation: z
+          .enum(FORMAT_ORIENTATIONS)
+          .optional()
+          .describe("Filter by supported orientation ('16:9', '9:16', or '1:1')."),
+        niche: z
+          .string()
+          .max(128)
+          .optional()
+          .describe("Filter by supported niche slug/name (case-insensitive exact match)."),
+        includeInactive: z
+          .boolean()
+          .default(false)
+          .optional()
+          .describe("Include inactive formats (defaults to false)."),
+        search: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("Case-insensitive search across slug, name, engine, notes, niches, and skills."),
+      },
+    },
+    async ({ outputCategory, orientation, niche, includeInactive, search }) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const formats = await listContentFormats({
+          outputCategory,
+          orientation,
+          niche,
+          includeInactive: includeInactive ?? false,
+          search,
+        });
+        return ok({
+          totalMatched: formats.length,
+          formats: formats.map(formatContentFormat),
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_content_format",
+    {
+      description:
+        "Fetch a single content format by id or slug along with full skillRecords matching its skills list.",
+      inputSchema: {
+        id: z
+          .string()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("Format ID (e.g. 'fmt_...')."),
+        slug: z
+          .string()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("Unique format slug (e.g. 'explainer-short')."),
+      },
+    },
+    async (args) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const lookup = validateContentEntityLookup(args);
+        const format = await getContentFormat(lookup);
+        if (!format) {
+          return fail("Content format not found");
+        }
+        const skillRecords = await listContentSkillsBySlugs(format.skills);
+        return ok({
+          format: formatContentFormat(format),
+          skillRecords: skillRecords.map((s) => formatContentSkill(s)),
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "upsert_content_format",
+    {
+      description:
+        "Idempotently create or update a content format by id or slug. Omitted optional fields keep their existing values on update or use schema defaults on insert.",
+      inputSchema: {
+        id: z
+          .string()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("Optional format ID; omit to match by slug or generate a new 'fmt_...' ID."),
+        slug: z
+          .string()
+          .min(1)
+          .max(128)
+          .describe("Unique format slug (lowercase letters, digits, hyphens, underscores)."),
+        name: z.string().min(1).max(200).describe("Human-readable format name."),
+        orientations: z
+          .array(z.enum(FORMAT_ORIENTATIONS))
+          .min(1)
+          .optional()
+          .describe("Supported aspect ratios (e.g. ['16:9', '9:16'])."),
+        defaultOrientation: z
+          .enum(FORMAT_ORIENTATIONS)
+          .optional()
+          .describe("Default aspect ratio ('16:9', '9:16', or '1:1')."),
+        lengthRange: z
+          .string()
+          .max(120)
+          .optional()
+          .describe("Target duration range description (e.g. '45-60s')."),
+        engine: z
+          .string()
+          .min(1)
+          .max(120)
+          .describe("Primary rendering engine (e.g. 'hyperframes', 'blender', 'ffmpeg')."),
+        skills: z
+          .array(z.string().max(128))
+          .optional()
+          .describe("Ordered list of skill slugs used by this format."),
+        outputCategory: z
+          .enum(FORMAT_OUTPUT_CATEGORIES)
+          .optional()
+          .describe("Output category ('shorts', 'series', 'docs', or 'brand')."),
+        supportedNiches: z
+          .array(z.string().max(128))
+          .optional()
+          .describe("Supported niche tags."),
+        sceneArchitecture: z
+          .enum(FORMAT_SCENE_ARCHITECTURES)
+          .optional()
+          .describe(
+            "Scene architecture ('modular_chapters', 'single_hyperframes', 'ffmpeg_batch', or 'unknown').",
+          ),
+        pacingMinSec: z
+          .number()
+          .nonnegative()
+          .optional()
+          .describe("Minimum seconds per beat/shot (>= 0)."),
+        pacingMaxSec: z
+          .number()
+          .nonnegative()
+          .optional()
+          .describe("Maximum seconds per beat/shot (>= pacingMinSec)."),
+        animationNotes: z
+          .string()
+          .max(20000)
+          .optional()
+          .describe("Animation, camera, and motion direction notes."),
+        scriptTemplate: z
+          .string()
+          .max(50000)
+          .optional()
+          .describe("Reusable script/prompt template."),
+        isActive: z
+          .boolean()
+          .optional()
+          .describe("Whether the format is active (defaults to true on insert)."),
+      },
+    },
+    async (args) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const input = validateUpsertContentFormatBody(args);
+        const result = await upsertContentFormat(input, actor.userId);
+        return ok({
+          format: formatContentFormat(result.format),
+          created: result.created,
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "delete_content_format",
+    {
+      description: "Delete a content format by id or slug.",
+      inputSchema: {
+        id: z.string().min(1).max(128).optional().describe("Format ID."),
+        slug: z.string().min(1).max(128).optional().describe("Format slug."),
+      },
+    },
+    async (args) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const lookup = validateContentEntityLookup(args);
+        const deleted = await deleteContentFormat(lookup);
+        if (!deleted) {
+          return fail("Content format not found");
+        }
+        return ok({ ok: true, id: deleted.id });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "list_content_skills",
+    {
+      description:
+        "List production skills with optional filtering by scope, inactive state, or search text. Omits instructionsMarkdown unless includeInstructions is true.",
+      inputSchema: {
+        scope: z
+          .enum(SKILL_SCOPES)
+          .optional()
+          .describe("Filter by skill scope ('local' or 'global')."),
+        includeInactive: z
+          .boolean()
+          .default(false)
+          .optional()
+          .describe("Include inactive skills (defaults to false)."),
+        includeInstructions: z
+          .boolean()
+          .default(false)
+          .optional()
+          .describe("Include instructionsMarkdown in each item (defaults to false)."),
+        search: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("Case-insensitive search across slug, name, description, and tags."),
+      },
+    },
+    async ({ scope, includeInactive, includeInstructions, search }) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const withInstructions = includeInstructions === true;
+        const skills = await listContentSkills({
+          scope,
+          includeInactive: includeInactive ?? false,
+          includeInstructions: withInstructions,
+          search,
+        });
+        return ok({
+          totalMatched: skills.length,
+          skills: skills.map((s) =>
+            formatContentSkill(s, { includeInstructions: withInstructions }),
+          ),
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "upsert_content_skill",
+    {
+      description:
+        "Idempotently create or update a production skill by id or slug. Omitted optional fields keep their existing values on update or use schema defaults on insert.",
+      inputSchema: {
+        id: z
+          .string()
+          .min(1)
+          .max(128)
+          .optional()
+          .describe("Optional skill ID; omit to match by slug or generate a new 'skl_...' ID."),
+        slug: z
+          .string()
+          .min(1)
+          .max(128)
+          .describe("Unique skill slug (lowercase letters, digits, hyphens, underscores)."),
+        name: z.string().min(1).max(200).describe("Human-readable skill name."),
+        description: z
+          .string()
+          .max(5000)
+          .optional()
+          .describe("Short skill summary."),
+        scope: z
+          .enum(SKILL_SCOPES)
+          .optional()
+          .describe("Skill scope ('local' or 'global')."),
+        sourcePath: z
+          .string()
+          .max(1000)
+          .nullable()
+          .optional()
+          .describe("Optional source file path (e.g. '.agents/skills/.../SKILL.md')."),
+        instructionsMarkdown: z
+          .string()
+          .max(200_000)
+          .optional()
+          .describe("Full markdown instructions for the skill."),
+        tags: z
+          .array(z.string().max(100))
+          .optional()
+          .describe("Skill classification tags."),
+        isActive: z
+          .boolean()
+          .optional()
+          .describe("Whether the skill is active (defaults to true on insert)."),
+      },
+    },
+    async (args) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const input = validateUpsertContentSkillBody(args);
+        const result = await upsertContentSkill(input, actor.userId);
+        return ok({
+          skill: formatContentSkill(result.skill),
+          created: result.created,
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "delete_content_skill",
+    {
+      description: "Delete a content skill by id or slug.",
+      inputSchema: {
+        id: z.string().min(1).max(128).optional().describe("Skill ID."),
+        slug: z.string().min(1).max(128).optional().describe("Skill slug."),
+      },
+    },
+    async (args) => {
+      if (!contentStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const lookup = validateContentEntityLookup(args);
+        const deleted = await deleteContentSkill(lookup);
+        if (!deleted) {
+          return fail("Content skill not found");
+        }
+        return ok({ ok: true, id: deleted.id });
       } catch (err) {
         return formatError(err);
       }

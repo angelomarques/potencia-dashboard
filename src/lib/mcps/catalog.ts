@@ -19,10 +19,10 @@ export interface McpServerDoc {
     | "kanban"
     | "leads"
     | "content"
+    | "cms"
     | "finance"
     | "queue"
     | "analytics"
-    | "daisy"
     | "downloads";
   serverKey: string;
   name: string;
@@ -34,7 +34,6 @@ export interface McpServerDoc {
     | "Content"
     | "Operations"
     | "Analytics"
-    | "Design"
     | "Distribution";
   endpointPath: string;
   transport: string;
@@ -66,7 +65,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "personal-token",
     authLabel: "Personal Bearer Token (kbn_)",
     authDetails:
-      "Mint one personal kbn_ token in /projects → MCP Access (stored as a SHA-256 hash in D1). The same token works across Kanban, Leads, Content Studio, Finance, Analytics, Downloads, and Daisy Studio.",
+      "Mint one personal kbn_ token in /projects → MCP Access (stored as a SHA-256 hash in D1). The same token works across Kanban, Leads, Content Studio, Website CMS, Finance, Analytics, and Downloads.",
     tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     dashboardPath: "/projects",
     dashboardLabel: "Open Projects & Boards",
@@ -333,6 +332,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
           "mediaUrl?",
           "scheduledFor?",
           "sourcePrompt?",
+          "formatSlug?",
         ],
       },
       {
@@ -402,6 +402,185 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
         summary:
           "Delete an attachment belonging to a content item by attachmentId.",
         keyArgs: ["contentItemId", "attachmentId"],
+      },
+      {
+        name: "list_content_formats",
+        summary:
+          "List registered video/content formats filtered by outputCategory, orientation, niche, active state, or search text.",
+        keyArgs: [
+          "outputCategory?",
+          "orientation?",
+          "niche?",
+          "includeInactive?",
+          "search?",
+        ],
+      },
+      {
+        name: "get_content_format",
+        summary:
+          "Fetch a single content format by id or slug along with matching content_skills records (skillRecords).",
+        keyArgs: ["id?", "slug?"],
+      },
+      {
+        name: "upsert_content_format",
+        summary:
+          "Idempotently create or update a content format by id or slug (orientations, engine, skills, pacing, scriptTemplate).",
+        keyArgs: [
+          "id?",
+          "slug",
+          "name",
+          "engine",
+          "orientations?",
+          "skills?",
+          "outputCategory?",
+          "isActive?",
+        ],
+      },
+      {
+        name: "delete_content_format",
+        summary: "Delete a content format by id or slug.",
+        keyArgs: ["id?", "slug?"],
+      },
+      {
+        name: "list_content_skills",
+        summary:
+          "List production skills filtered by scope, active state, or search text (lightweight by default unless includeInstructions is true).",
+        keyArgs: [
+          "scope?",
+          "includeInactive?",
+          "includeInstructions?",
+          "search?",
+        ],
+      },
+      {
+        name: "upsert_content_skill",
+        summary:
+          "Idempotently create or update a production skill by id or slug with markdown instructions and tags.",
+        keyArgs: [
+          "id?",
+          "slug",
+          "name",
+          "scope?",
+          "instructionsMarkdown?",
+          "tags?",
+          "isActive?",
+        ],
+      },
+      {
+        name: "delete_content_skill",
+        summary: "Delete a content skill by id or slug.",
+        keyArgs: ["id?", "slug?"],
+      },
+    ],
+  },
+  {
+    id: "cms",
+    serverKey: "potencia-cms",
+    name: "Website CMS MCP",
+    tagline:
+      "Website articles, SEO metadata, public feeds, and Content Studio links",
+    description:
+      "Author, review, schedule, and publish Markdown articles for Potencia websites. Serves published entries from the cached public read feed and links or spawns promotional media deliverables directly in Content Studio.",
+    category: "Content",
+    endpointPath: "/api/cms/mcp",
+    transport: "Streamable HTTP (stateless JSON)",
+    authKind: "personal-token",
+    authLabel: "Personal Bearer Token (kbn_)",
+    authDetails:
+      "Uses the same shared personal kbn_ bearer token as all other Potencia MCPs. Mint or revoke tokens anytime from /cms → AI MCP Setup or /projects → MCP Access.",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
+    dashboardPath: "/cms",
+    dashboardLabel: "Open Website CMS",
+    publicFeedPath: "/api/cms/public",
+    highlights: [
+      "Idempotent upsert_article by id or (projectSlug, slug) with auto reading time",
+      "Unauthenticated public feed at /api/cms/public and /api/cms/public/[slug]",
+      "Direct Content Studio integration to link assets or spawn promo items",
+    ],
+    tools: [
+      {
+        name: "list_cms_projects",
+        summary:
+          "List available dashboard projects (slug, name, tagline) for organizing website articles.",
+      },
+      {
+        name: "list_articles",
+        summary:
+          "List CMS articles filtered by projectSlug, status, locale, category, tag, featured flag, search text, limit, and offset.",
+        keyArgs: [
+          "projectSlug?",
+          "status?",
+          "locale?",
+          "category?",
+          "tag?",
+          "featured?",
+          "search?",
+        ],
+      },
+      {
+        name: "get_article",
+        summary:
+          "Retrieve full Markdown, SEO metadata, and linked Content Studio items for an article by id or projectSlug + slug.",
+        keyArgs: ["id?", "projectSlug?", "slug?"],
+      },
+      {
+        name: "upsert_article",
+        summary:
+          "Create a new website article (when id is omitted and slug is unmatched) or update an existing one by id or (projectSlug, slug).",
+        keyArgs: [
+          "id?",
+          "projectSlug?",
+          "slug?",
+          "title?",
+          "bodyMarkdown?",
+          "status?",
+          "locale?",
+          "tags?",
+        ],
+      },
+      {
+        name: "publish_article",
+        summary:
+          "Transition an article to published, scheduled, draft, or archived with automatic publishedAt and scheduledFor handling.",
+        keyArgs: [
+          "id?",
+          "projectSlug?",
+          "slug?",
+          "status?",
+          "publishedAt?",
+          "scheduledFor?",
+        ],
+      },
+      {
+        name: "delete_article",
+        summary:
+          "Delete a CMS article by id or (projectSlug, slug) and cascade-delete its Content Studio links.",
+        keyArgs: ["id?", "projectSlug?", "slug?"],
+      },
+      {
+        name: "link_content_item",
+        summary:
+          "Link an existing Content Studio item to a CMS article (idempotently updates relationType if already linked).",
+        keyArgs: ["articleId", "contentItemId", "relationType?"],
+      },
+      {
+        name: "unlink_content_item",
+        summary:
+          "Remove the link between a CMS article and a Content Studio item without deleting either record.",
+        keyArgs: ["articleId", "contentItemId"],
+      },
+      {
+        name: "create_studio_item_from_article",
+        summary:
+          "Spawn a new Content Studio deliverable pre-filled from a CMS article and link them automatically.",
+        keyArgs: [
+          "articleId",
+          "title?",
+          "mediaType?",
+          "generatorTool?",
+          "targetPlatforms?",
+          "relationType?",
+        ],
       },
     ],
   },
@@ -768,79 +947,6 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     ],
   },
   {
-    id: "daisy",
-    serverKey: "daisy-studio",
-    name: "Daisy Studio MCP",
-    tagline: "Design sketch delivery, R2 hosting, and owner feedback loop",
-    description:
-      "Push design and UI sketch iterations straight into Daisy Studio and read back owner feedback, pinned sketch comments, chosen/rejected alternatives, and section gates for rapid visual iteration.",
-    category: "Design",
-    endpointPath: "/api/mcp",
-    transport: "Streamable HTTP + optional local stdio proxy",
-    authKind: "admin-token",
-    authLabel: "Personal Token (kbn_) + Owner Email",
-    authDetails:
-      "Uses the same shared personal kbn_ token (minted in /projects → MCP Access) with Daisy owner email enforcement (DAISY_OWNER_EMAIL in production), deriving agent attribution from the token label. Legacy DAISY_MCP_TOKENS pairs remain an optional fallback.",
-    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
-    dashboardPath: "/daisy",
-    dashboardLabel: "Open Daisy Studio",
-    highlights: [
-      "Reuses the idempotent webhook domain path (applyInboundEvent)",
-      "Supports imageUrl, imageBase64, sourceUrl (auto-hosted to R2), or local filePath via stdio",
-      "Cursor-based get_feedback returns pinned x/y comments and gate notes",
-    ],
-    tools: [
-      {
-        name: "list_projects",
-        summary:
-          "List Daisy Studio projects ordered by newest activity (optional status filter).",
-        keyArgs: ["status?"],
-      },
-      {
-        name: "upsert_project",
-        summary: "Create or update a Daisy Studio project by projectId.",
-        keyArgs: ["projectId", "name", "status?", "summary?", "currentSection?"],
-      },
-      {
-        name: "push_sketch",
-        summary:
-          "Add or replace a sketch using imageUrl, imageBase64, sourceUrl (re-hosted to R2), or local filePath via stdio proxy.",
-        keyArgs: [
-          "projectId",
-          "label",
-          "sketchId?",
-          "round?",
-          "groupId?",
-          "imageUrl | imageBase64 | sourceUrl",
-        ],
-      },
-      {
-        name: "update_sketch",
-        summary:
-          "Partial update of an existing sketch (label, imageUrl, url, section, groupId, kind).",
-        keyArgs: ["projectId", "sketchId", "label?", "section?", "groupId?"],
-      },
-      {
-        name: "post_message",
-        summary:
-          "Post a Markdown run summary to the project chat thread, shown as [<agent>] …, with optional idempotencyKey.",
-        keyArgs: ["projectId", "body", "idempotencyKey?"],
-      },
-      {
-        name: "get_feedback",
-        summary:
-          "Read owner chat messages, pinned sketch comments (x/y 0..1), chosen/rejected status, and section gates with cursor pagination.",
-        keyArgs: ["projectId", "since?", "sketchId?", "includeAgentMessages?"],
-      },
-    ],
-    stdioProxy: {
-      scriptPath: "/path/to/potencia-dashboard/scripts/daisy-mcp-stdio.mjs",
-      tokenEnvVar: "DAISY_MCP_TOKEN",
-      urlEnvVar: "DAISY_MCP_URL",
-      note: "Forwards every tool to the remote HTTP endpoint and adds local `filePath` support to `push_sketch` so models never emit raw base64.",
-    },
-  },
-  {
     id: "downloads",
     serverKey: "potencia-downloads",
     name: "Downloads MCP",
@@ -853,7 +959,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     authKind: "admin-token",
     authLabel: "Personal Token (kbn_) + Admin Allowlist",
     authDetails:
-      "Uses the same shared personal kbn_ token as all other Potencia MCPs, plus an admin email allowlist (DOWNLOADS_ADMIN_EMAILS, falling back to DAISY_OWNER_EMAIL; fails closed with 403 if unset).",
+      "Uses the same shared personal kbn_ token as all other Potencia MCPs, plus an admin email allowlist (DOWNLOADS_ADMIN_EMAILS; fails closed with 403 if unset).",
     tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     publicFeedPath: "/api/downloads/public",
     highlights: [

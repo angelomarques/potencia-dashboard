@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { splitSql } from "../../../../scripts/d1-migrate-lib.mjs";
-import { clearMemoryRateLimits } from "@/lib/daisy/ratelimit";
+import { clearMemoryRateLimits } from "@/lib/mcps/ratelimit";
 import {
   createUserMcpToken,
   revokeUserMcpToken,
@@ -61,6 +61,15 @@ vi.mock("@/lib/db/d1-http", () => ({
     const inst = getTestDb();
     if (!inst) throw new Error("Test DB not initialized");
     return inst.batch(statements);
+  },
+  d1BatchQuery: async (statements: { sql: string; params?: unknown[] }[]) => {
+    const inst = getTestDb();
+    if (!inst) throw new Error("Test DB not initialized");
+    const out = [];
+    for (const statement of statements) {
+      out.push(await inst.query(statement.sql, statement.params ?? []));
+    }
+    return out;
   },
 }));
 

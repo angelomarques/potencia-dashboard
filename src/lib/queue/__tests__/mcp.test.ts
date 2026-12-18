@@ -72,7 +72,7 @@ function createSqliteTestDb(): SqliteDbInstance {
   const migrations = [
     ...readMigration("migrations/0001_init.sql"),
     ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
-    ...readMigration("migrations/0014_queue_jobs.sql"),
+    ...readMigration("migrations/0016_queue_jobs.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);

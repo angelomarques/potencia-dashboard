@@ -200,6 +200,8 @@ function makeAnalyticsScreen(storageConfigured = true): AnalyticsScreen {
     storageConfigured,
     accounts,
     projects: [],
+    contentTotal: 0,
+    contentHasMore: false,
     report: buildAnalyticsReport({
       accounts,
       snapshots,

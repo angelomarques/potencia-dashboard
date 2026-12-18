@@ -81,6 +81,15 @@ export function leadOutreachMetricsFromReport(
   };
 }
 
+export interface LeadReportWindows {
+  now: number;
+  soonHorizonMs: number;
+  startOfTodayMs: number;
+  startOfWeekMs: number;
+  startOfTomorrowMs: number;
+  startOfLast7DaysMs: number;
+}
+
 function startOfLocalDayMs(now: number): number {
   const nowDate = new Date(now);
   return new Date(
@@ -90,7 +99,33 @@ function startOfLocalDayMs(now: number): number {
   ).getTime();
 }
 
-function roundPercent(numerator: number, denominator: number): number {
+export function computeReportWindows(
+  now: number = Date.now(),
+): LeadReportWindows {
+  const soonHorizonMs = now + 3 * 24 * 60 * 60 * 1000; // next 72 hours
+  const startOfTodayMs = startOfLocalDayMs(now);
+  const startOfToday = new Date(startOfTodayMs);
+  const daysSinceMonday = (startOfToday.getDay() + 6) % 7;
+  const startOfWeekMs = new Date(
+    startOfToday.getFullYear(),
+    startOfToday.getMonth(),
+    startOfToday.getDate() - daysSinceMonday,
+  ).getTime();
+  const startOfTomorrowMs = startOfTodayMs + 24 * 60 * 60 * 1000;
+  const startOfLast7DaysMs =
+    startOfTodayMs - (LEAD_OUTREACH_WINDOW_DAYS - 1) * 24 * 60 * 60 * 1000;
+
+  return {
+    now,
+    soonHorizonMs,
+    startOfTodayMs,
+    startOfWeekMs,
+    startOfTomorrowMs,
+    startOfLast7DaysMs,
+  };
+}
+
+export function roundPercent(numerator: number, denominator: number): number {
   if (denominator <= 0) return 0;
   return Math.round((numerator / denominator) * 1000) / 10;
 }
@@ -122,18 +157,13 @@ export function computeLeadsReport(
   let dueTodayOrSoonFollowUps = 0;
   let totalTouchesAcrossLeads = 0;
 
-  const soonHorizonMs = now + 3 * 24 * 60 * 60 * 1000; // next 72 hours
-  const startOfTodayMs = startOfLocalDayMs(now);
-  const startOfToday = new Date(startOfTodayMs);
-  const daysSinceMonday = (startOfToday.getDay() + 6) % 7;
-  const startOfWeekMs = new Date(
-    startOfToday.getFullYear(),
-    startOfToday.getMonth(),
-    startOfToday.getDate() - daysSinceMonday,
-  ).getTime();
-  const startOfTomorrowMs = startOfTodayMs + 24 * 60 * 60 * 1000;
-  const startOfLast7DaysMs =
-    startOfTodayMs - (LEAD_OUTREACH_WINDOW_DAYS - 1) * 24 * 60 * 60 * 1000;
+  const {
+    soonHorizonMs,
+    startOfTodayMs,
+    startOfWeekMs,
+    startOfTomorrowMs,
+    startOfLast7DaysMs,
+  } = computeReportWindows(now);
 
   const projectMap = new Map<
     string,

@@ -635,6 +635,7 @@ export const contentItems = sqliteTable(
     publishedUrl: text("published_url"),
     externalPostIdsJson: text("external_post_ids_json").notNull().default("{}"),
     sourcePrompt: text("source_prompt"),
+    formatSlug: text("format_slug"),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: integer("created_at", { mode: "number" }).notNull(),
     updatedAt: integer("updated_at", { mode: "number" }).notNull(),
@@ -730,10 +731,66 @@ export const contentAttachments = sqliteTable(
   ],
 );
 
+export const contentFormats = sqliteTable(
+  "content_formats",
+  {
+    id: text("id").primaryKey(),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    orientationsJson: text("orientations_json").notNull().default('["16:9"]'),
+    defaultOrientation: text("default_orientation").notNull().default("16:9"),
+    lengthRange: text("length_range").notNull().default(""),
+    engine: text("engine").notNull(),
+    skillsJson: text("skills_json").notNull().default("[]"),
+    outputCategory: text("output_category").notNull().default("shorts"),
+    supportedNichesJson: text("supported_niches_json").notNull().default("[]"),
+    sceneArchitecture: text("scene_architecture")
+      .notNull()
+      .default("single_hyperframes"),
+    pacingMinSec: real("pacing_min_sec").notNull().default(2.0),
+    pacingMaxSec: real("pacing_max_sec").notNull().default(4.0),
+    animationNotes: text("animation_notes").notNull().default(""),
+    scriptTemplate: text("script_template").notNull().default(""),
+    isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_formats_slug").on(t.slug),
+    index("idx_content_formats_output_category").on(t.outputCategory),
+    index("idx_content_formats_is_active").on(t.isActive),
+  ],
+);
+
+export const contentSkills = sqliteTable(
+  "content_skills",
+  {
+    id: text("id").primaryKey(),
+    slug: text("slug").notNull().unique(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    scope: text("scope").notNull().default("local"),
+    sourcePath: text("source_path"),
+    instructionsMarkdown: text("instructions_markdown").notNull().default(""),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_content_skills_slug").on(t.slug),
+    index("idx_content_skills_scope").on(t.scope),
+  ],
+);
+
 export type ContentItemRow = typeof contentItems.$inferSelect;
 export type ContentReviewMessageRow = typeof contentReviewMessages.$inferSelect;
 export type ContentInsightRow = typeof contentInsights.$inferSelect;
 export type ContentAttachmentRow = typeof contentAttachments.$inferSelect;
+export type ContentFormatRow = typeof contentFormats.$inferSelect;
+export type ContentSkillRow = typeof contentSkills.$inferSelect;
 
 export const queueJobs = sqliteTable(
   "queue_jobs",

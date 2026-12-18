@@ -161,7 +161,7 @@ export function McpSetupDialog({ open, onOpenChange }: McpSetupDialogProps) {
             <p className="text-xs text-muted-foreground leading-relaxed">
               Analytics MCP uses the same personal <code className="font-mono">kbn_</code> bearer
               token minted in <strong className="text-foreground">/projects → MCP Access</strong>{" "}
-              and shared across Kanban, Leads, Content Studio, Finance, Downloads, and Daisy
+              and shared across Kanban, Leads, Content Studio, Finance, and Downloads
               Studio. No extra environment variables are required.
             </p>
             <p className="text-[11px] text-muted-foreground">

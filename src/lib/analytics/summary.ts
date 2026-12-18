@@ -223,6 +223,23 @@ function accountMatchesQuery(account: SocialAccount, query: AnalyticsQuery): boo
   return true;
 }
 
+export function enrichTopContentRow(
+  item: SocialContentItem,
+  account: Pick<SocialAccount, "platform" | "handle" | "displayName" | "projectSlug">,
+): TopContentRow {
+  const engagement = item.likes + item.comments + item.shares + item.saves;
+  const denom = item.views > 0 ? item.views : item.reach;
+  return {
+    ...item,
+    platform: account.platform,
+    accountHandle: account.handle,
+    accountDisplayName: account.displayName,
+    projectSlug: account.projectSlug,
+    engagement,
+    engagementRatePct: roundPct(engagement, denom),
+  };
+}
+
 export function buildAnalyticsReport(input: AnalyticsReportInput): AnalyticsReport {
   const { query } = input;
   const scopedAccounts = input.accounts.filter((account) =>
@@ -456,20 +473,7 @@ export function buildAnalyticsReport(input: AnalyticsReportInput): AnalyticsRepo
 
   const topContent: TopContentRow[] = input.contentItems
     .filter((item) => scopedAccountMap.has(item.accountId) && item.publishedOn <= query.asOf)
-    .map((item) => {
-      const account = scopedAccountMap.get(item.accountId)!;
-      const engagement = item.likes + item.comments + item.shares + item.saves;
-      const denom = item.views > 0 ? item.views : item.reach;
-      return {
-        ...item,
-        platform: account.platform,
-        accountHandle: account.handle,
-        accountDisplayName: account.displayName,
-        projectSlug: account.projectSlug,
-        engagement,
-        engagementRatePct: roundPct(engagement, denom),
-      };
-    })
+    .map((item) => enrichTopContentRow(item, scopedAccountMap.get(item.accountId)!))
     .sort((a, b) => {
       if (b.views !== a.views) return b.views - a.views;
       if (b.engagement !== a.engagement) return b.engagement - a.engagement;

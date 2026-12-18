@@ -14,10 +14,10 @@ const SERVER_FILES: Record<McpServerDoc["id"], string> = {
   kanban: "src/lib/kanban/mcp/server.ts",
   leads: "src/lib/leads/mcp/server.ts",
   content: "src/lib/content/mcp/server.ts",
+  cms: "src/lib/cms/mcp/server.ts",
   finance: "src/lib/finance/mcp/server.ts",
   queue: "src/lib/queue/mcp/server.ts",
   analytics: "src/lib/analytics/mcp/server.ts",
-  daisy: "src/lib/daisy/mcp/server.ts",
   downloads: "src/lib/downloads/mcp/server.ts",
 };
 
@@ -57,8 +57,8 @@ describe("MCP catalog", () => {
   it("computes catalog stats accurately", () => {
     const stats = getMcpCatalogStats();
     expect(stats.serverCount).toBe(8);
-    expect(stats.totalTools).toBe(94);
-    expect(stats.stdioProxyCount).toBe(2);
+    expect(stats.totalTools).toBe(104);
+    expect(stats.stdioProxyCount).toBe(1);
   });
 
   it("generates valid JSON snippets for Antigravity, Cursor, and Stdio proxies", () => {

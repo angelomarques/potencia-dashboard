@@ -1,21 +1,47 @@
 import "server-only";
-import { d1Batch, d1BatchQuery, d1Query } from "@/lib/db/d1-http";
+import {
+  d1Batch,
+  d1BatchQuery,
+  d1Query,
+  type D1QueryResult,
+  type D1Statement,
+} from "@/lib/db/d1-http";
 import { listDashboardProjects } from "@/lib/projects/registry";
 import {
+  computeLeadsReport,
+  computeReportWindows,
+  roundPercent,
+  type ChannelOutreachBreakdown,
+  type LeadsReportSummary,
+  type ProjectOutreachBreakdown,
+} from "./report";
+import {
+  LEAD_LOGS_PAGE_SIZE,
+  LEADS_PAGE_SIZE,
+  OUTREACH_CHANNELS,
   deriveLeadStatusFromOutcome,
+  isValidLeadFollowUpFilter,
+  isValidLeadSortColumn,
   isValidLeadStatus,
   isValidOutreachChannel,
   isValidOutreachDirection,
   isValidOutreachOutcome,
+  isValidSortDirection,
+  parsePageLimit,
+  parsePageOffset,
   type CreateLeadInput,
   type CreateOutreachLogInput,
   type Lead,
+  type LeadFollowUpFilter,
   type LeadOutreachLog,
+  type LeadOutreachLogWithLead,
+  type LeadSortColumn,
   type LeadStatus,
   type LeadWithStats,
   type OutreachChannel,
   type OutreachDirection,
   type OutreachOutcome,
+  type SortDirection,
   type UpdateLeadInput,
 } from "./types";
 
@@ -54,6 +80,78 @@ type LogDbRow = {
   approached_at: number;
   created_by: string | null;
   created_at: number;
+};
+
+type LogWithLeadDbRow = LogDbRow & {
+  lead_name?: string | null;
+  lead_company?: string | null;
+  lead_project_slug?: string | null;
+};
+
+type LeadReportSummaryRow = {
+  total_leads: number;
+  status_new: number;
+  status_contacted: number;
+  status_replied: number;
+  status_meeting_booked: number;
+  status_won: number;
+  status_lost: number;
+  contacted_leads: number;
+  engaged_leads: number;
+  meetings_booked: number;
+  won_leads: number;
+  lost_leads: number;
+  overdue_follow_ups: number;
+  due_today_or_soon_follow_ups: number;
+};
+
+type ProjectBreakdownRow = {
+  project_slug: string;
+  total_leads: number;
+  contacted_leads: number;
+  replied_leads: number;
+  meetings_booked: number;
+  won_leads: number;
+  lost_leads: number;
+  total_logs: number;
+};
+
+type ChannelBreakdownRow = {
+  channel: string;
+  total_logs: number;
+  positive_outcomes: number;
+};
+
+type ApproachWindowsRow = {
+  approaches_today: number;
+  approaches_this_week: number;
+  leads_approached_today: number;
+  leads_approached_this_week: number;
+  leads_approached_last_7_days: number;
+};
+
+const LEAD_WITH_STATS_SELECT = `
+  SELECT
+    l.*,
+    (SELECT COUNT(*) FROM lead_outreach_logs lg WHERE lg.lead_id = l.id) AS outreach_count,
+    (SELECT lg.channel FROM lead_outreach_logs lg WHERE lg.lead_id = l.id ORDER BY lg.approached_at DESC, lg.created_at DESC LIMIT 1) AS last_channel,
+    (SELECT lg.outcome FROM lead_outreach_logs lg WHERE lg.lead_id = l.id ORDER BY lg.approached_at DESC, lg.created_at DESC LIMIT 1) AS last_outcome,
+    (SELECT lg.message FROM lead_outreach_logs lg WHERE lg.lead_id = l.id ORDER BY lg.approached_at DESC, lg.created_at DESC LIMIT 1) AS last_log_message
+  FROM leads l
+`;
+
+const LEAD_SORT_SQL: Record<LeadSortColumn, (dir: "ASC" | "DESC") => string> = {
+  default: () =>
+    "COALESCE(l.last_contacted_at, l.created_at) DESC, l.created_at DESC, l.id DESC",
+  name: (dir) => `LOWER(l.name) ${dir}, l.id ${dir}`,
+  project: (dir) =>
+    `LOWER(l.project_slug) ${dir}, LOWER(l.name) ASC, l.id ${dir}`,
+  company: (dir) =>
+    `LOWER(COALESCE(l.company, l.website, '')) ${dir}, LOWER(l.name) ASC, l.id ${dir}`,
+  status: (dir) => `l.status ${dir}, LOWER(l.name) ASC, l.id ${dir}`,
+  lastContactedAt: (dir) => `COALESCE(l.last_contacted_at, 0) ${dir}, l.id ${dir}`,
+  nextFollowUpAt: (dir) =>
+    `CASE WHEN l.next_follow_up_at IS NULL THEN 1 ELSE 0 END ASC, COALESCE(l.next_follow_up_at, 0) ${dir}, l.id ${dir}`,
 };
 
 export interface LeadProjectOption {
@@ -209,6 +307,481 @@ export function mapLogRow(row: LogDbRow): LeadOutreachLog {
   };
 }
 
+export function mapLogWithLeadRow(
+  row: LogWithLeadDbRow,
+): LeadOutreachLogWithLead {
+  return {
+    ...mapLogRow(row),
+    leadName: row.lead_name ?? null,
+    leadCompany: row.lead_company ?? null,
+    leadProjectSlug: row.lead_project_slug ?? null,
+  };
+}
+
+async function withLeadsSchemaRetry<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!/no such table/i.test(msg)) throw err;
+    await ensureLeadsSchema();
+    return await run();
+  }
+}
+
+export interface LeadsPageFilters {
+  projectSlug?: string;
+  status?: LeadStatus;
+  followUp?: LeadFollowUpFilter;
+  search?: string;
+  sortBy?: LeadSortColumn;
+  sortDir?: SortDirection;
+  limit?: number;
+  offset?: number;
+  now?: number;
+}
+
+export interface LeadsPageResult {
+  leads: LeadWithStats[];
+  total: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+}
+
+function buildLeadsPageStatements(filters?: LeadsPageFilters): {
+  limit: number;
+  offset: number;
+  statements: [D1Statement, D1Statement];
+} {
+  const now =
+    typeof filters?.now === "number" && Number.isFinite(filters.now)
+      ? filters.now
+      : Date.now();
+  const { soonHorizonMs } = computeReportWindows(now);
+  const limit = parsePageLimit(filters?.limit, LEADS_PAGE_SIZE);
+  const offset = parsePageOffset(filters?.offset);
+
+  const whereClauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (filters?.projectSlug && filters.projectSlug !== "all") {
+    whereClauses.push("l.project_slug = ?");
+    params.push(filters.projectSlug);
+  }
+
+  if (filters?.status && isValidLeadStatus(filters.status)) {
+    whereClauses.push("l.status = ?");
+    params.push(filters.status);
+  }
+
+  const followUp: LeadFollowUpFilter = isValidLeadFollowUpFilter(
+    filters?.followUp,
+  )
+    ? filters.followUp
+    : "all";
+
+  if (followUp === "overdue") {
+    whereClauses.push(
+      "l.next_follow_up_at IS NOT NULL AND l.next_follow_up_at < ? AND l.status NOT IN ('won', 'lost')",
+    );
+    params.push(now);
+  } else if (followUp === "upcoming") {
+    whereClauses.push(
+      "l.next_follow_up_at IS NOT NULL AND l.next_follow_up_at <= ? AND l.status NOT IN ('won', 'lost')",
+    );
+    params.push(soonHorizonMs);
+  }
+
+  if (filters?.search && filters.search.trim()) {
+    const escaped = filters.search
+      .trim()
+      .toLowerCase()
+      .replace(/[\\%_]/g, "\\$&");
+    const q = `%${escaped}%`;
+    whereClauses.push(
+      `(LOWER(l.name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(l.email, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(l.company, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(l.website, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(l.role, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(l.phone, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(l.source, '')) LIKE ? ESCAPE '\\' OR LOWER(l.project_slug) LIKE ? ESCAPE '\\')`,
+    );
+    params.push(q, q, q, q, q, q, q, q);
+  }
+
+  const whereSql =
+    whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+
+  const sortBy: LeadSortColumn = isValidLeadSortColumn(filters?.sortBy)
+    ? filters.sortBy
+    : "default";
+  const sortDir: "ASC" | "DESC" =
+    isValidSortDirection(filters?.sortDir) && filters.sortDir === "desc"
+      ? "DESC"
+      : "ASC";
+  const orderBySql = LEAD_SORT_SQL[sortBy](sortDir);
+
+  return {
+    limit,
+    offset,
+    statements: [
+      {
+        sql: `SELECT COUNT(*) AS total FROM leads l ${whereSql}`,
+        params,
+      },
+      {
+        sql: `
+          ${LEAD_WITH_STATS_SELECT}
+          ${whereSql}
+          ORDER BY ${orderBySql}
+          LIMIT ? OFFSET ?
+        `,
+        params: [...params, limit + 1, offset],
+      },
+    ],
+  };
+}
+
+function assembleLeadsPageFromBatch(
+  countRes: D1QueryResult | undefined,
+  rowsRes: D1QueryResult | undefined,
+  limit: number,
+  offset: number,
+): LeadsPageResult {
+  const total = Number(
+    (countRes?.results?.[0] as { total?: number } | undefined)?.total ?? 0,
+  );
+  const rows = (rowsRes?.results ?? []) as LeadDbRow[];
+  const hasMore = rows.length > limit;
+  const leads = (hasMore ? rows.slice(0, limit) : rows).map(mapLeadRow);
+  const nextOffset = hasMore ? offset + leads.length : null;
+  return { leads, total, hasMore, nextOffset };
+}
+
+function buildOutboundApproachesCountSubquery(
+  projectAndPrefix: string,
+  projectParams: unknown[],
+  startMs: number,
+  endMs: number,
+): { sql: string; params: unknown[] } {
+  return {
+    sql: `(
+      SELECT COUNT(*)
+      FROM lead_outreach_logs lg
+      INNER JOIN leads l ON l.id = lg.lead_id
+      WHERE ${projectAndPrefix}lg.direction = 'outbound'
+        AND lg.approached_at >= ?
+        AND lg.approached_at < ?
+    )`,
+    params: [...projectParams, startMs, endMs],
+  };
+}
+
+function buildLeadWindowCountSubquery(
+  projectAndPrefix: string,
+  projectParams: unknown[],
+  startMs: number,
+  endMs: number,
+): { sql: string; params: unknown[] } {
+  return {
+    sql: `(
+      SELECT COUNT(*) FROM (
+        SELECT lg.lead_id
+        FROM lead_outreach_logs lg
+        INNER JOIN leads l ON l.id = lg.lead_id
+        WHERE ${projectAndPrefix}lg.direction = 'outbound'
+          AND lg.approached_at >= ?
+          AND lg.approached_at < ?
+        UNION
+        SELECT l.id AS lead_id
+        FROM leads l
+        WHERE ${projectAndPrefix}l.last_contacted_at IS NOT NULL
+          AND l.last_contacted_at >= ?
+          AND l.last_contacted_at < ?
+          AND NOT EXISTS (
+            SELECT 1 FROM lead_outreach_logs lg WHERE lg.lead_id = l.id
+          )
+      )
+    )`,
+    params: [
+      ...projectParams,
+      startMs,
+      endMs,
+      ...projectParams,
+      startMs,
+      endMs,
+    ],
+  };
+}
+
+function buildLeadsReportStatements(
+  projectSlug?: string,
+  now: number = Date.now(),
+): [D1Statement, D1Statement, D1Statement, D1Statement] {
+  const windows = computeReportWindows(now);
+  const scopedSlug =
+    projectSlug && projectSlug !== "all" ? projectSlug : undefined;
+  const projectWhere = scopedSlug ? "WHERE l.project_slug = ?" : "";
+  const projectAndPrefix = scopedSlug ? "l.project_slug = ? AND " : "";
+  const projectParams = scopedSlug ? [scopedSlug] : [];
+
+  const approachesTodaySub = buildOutboundApproachesCountSubquery(
+    projectAndPrefix,
+    projectParams,
+    windows.startOfTodayMs,
+    windows.startOfTomorrowMs,
+  );
+  const approachesWeekSub = buildOutboundApproachesCountSubquery(
+    projectAndPrefix,
+    projectParams,
+    windows.startOfWeekMs,
+    windows.startOfTomorrowMs,
+  );
+  const leadsTodaySub = buildLeadWindowCountSubquery(
+    projectAndPrefix,
+    projectParams,
+    windows.startOfTodayMs,
+    windows.startOfTomorrowMs,
+  );
+  const leadsWeekSub = buildLeadWindowCountSubquery(
+    projectAndPrefix,
+    projectParams,
+    windows.startOfWeekMs,
+    windows.startOfTomorrowMs,
+  );
+  const leadsLast7DaysSub = buildLeadWindowCountSubquery(
+    projectAndPrefix,
+    projectParams,
+    windows.startOfLast7DaysMs,
+    windows.startOfTomorrowMs,
+  );
+
+  return [
+    {
+      sql: `
+        SELECT
+          COUNT(*) AS total_leads,
+          COALESCE(SUM(CASE WHEN l.status NOT IN ('contacted', 'replied', 'meeting_booked', 'won', 'lost') THEN 1 ELSE 0 END), 0) AS status_new,
+          COALESCE(SUM(CASE WHEN l.status = 'contacted' THEN 1 ELSE 0 END), 0) AS status_contacted,
+          COALESCE(SUM(CASE WHEN l.status = 'replied' THEN 1 ELSE 0 END), 0) AS status_replied,
+          COALESCE(SUM(CASE WHEN l.status = 'meeting_booked' THEN 1 ELSE 0 END), 0) AS status_meeting_booked,
+          COALESCE(SUM(CASE WHEN l.status = 'won' THEN 1 ELSE 0 END), 0) AS status_won,
+          COALESCE(SUM(CASE WHEN l.status = 'lost' THEN 1 ELSE 0 END), 0) AS status_lost,
+          COALESCE(SUM(CASE
+            WHEN l.status != 'new'
+              OR l.last_contacted_at IS NOT NULL
+              OR EXISTS (SELECT 1 FROM lead_outreach_logs lg WHERE lg.lead_id = l.id)
+            THEN 1 ELSE 0 END), 0) AS contacted_leads,
+          COALESCE(SUM(CASE WHEN l.status IN ('replied', 'meeting_booked', 'won') THEN 1 ELSE 0 END), 0) AS engaged_leads,
+          COALESCE(SUM(CASE WHEN l.status IN ('meeting_booked', 'won') THEN 1 ELSE 0 END), 0) AS meetings_booked,
+          COALESCE(SUM(CASE WHEN l.status = 'won' THEN 1 ELSE 0 END), 0) AS won_leads,
+          COALESCE(SUM(CASE WHEN l.status = 'lost' THEN 1 ELSE 0 END), 0) AS lost_leads,
+          COALESCE(SUM(CASE
+            WHEN l.next_follow_up_at IS NOT NULL
+              AND l.next_follow_up_at < ?
+              AND l.status NOT IN ('won', 'lost')
+            THEN 1 ELSE 0 END), 0) AS overdue_follow_ups,
+          COALESCE(SUM(CASE
+            WHEN l.next_follow_up_at IS NOT NULL
+              AND l.next_follow_up_at >= ?
+              AND l.next_follow_up_at <= ?
+              AND l.status NOT IN ('won', 'lost')
+            THEN 1 ELSE 0 END), 0) AS due_today_or_soon_follow_ups
+        FROM leads l
+        ${projectWhere}
+      `,
+      params: [
+        windows.now,
+        windows.now,
+        windows.soonHorizonMs,
+        ...projectParams,
+      ],
+    },
+    {
+      sql: `
+        SELECT
+          l.project_slug AS project_slug,
+          COUNT(*) AS total_leads,
+          COALESCE(SUM(CASE
+            WHEN l.status != 'new'
+              OR l.last_contacted_at IS NOT NULL
+              OR COALESCE(lc.cnt, 0) > 0
+            THEN 1 ELSE 0 END), 0) AS contacted_leads,
+          COALESCE(SUM(CASE WHEN l.status IN ('replied', 'meeting_booked', 'won') THEN 1 ELSE 0 END), 0) AS replied_leads,
+          COALESCE(SUM(CASE WHEN l.status IN ('meeting_booked', 'won') THEN 1 ELSE 0 END), 0) AS meetings_booked,
+          COALESCE(SUM(CASE WHEN l.status = 'won' THEN 1 ELSE 0 END), 0) AS won_leads,
+          COALESCE(SUM(CASE WHEN l.status = 'lost' THEN 1 ELSE 0 END), 0) AS lost_leads,
+          COALESCE(SUM(COALESCE(lc.cnt, 0)), 0) AS total_logs
+        FROM leads l
+        LEFT JOIN (
+          SELECT lead_id, COUNT(*) AS cnt
+          FROM lead_outreach_logs
+          GROUP BY lead_id
+        ) lc ON lc.lead_id = l.id
+        ${projectWhere}
+        GROUP BY l.project_slug
+        ORDER BY total_leads DESC
+      `,
+      params: projectParams,
+    },
+    {
+      sql: `
+        SELECT
+          lg.channel AS channel,
+          COUNT(*) AS total_logs,
+          COALESCE(SUM(CASE WHEN lg.outcome IN ('replied', 'interested', 'meeting_booked') THEN 1 ELSE 0 END), 0) AS positive_outcomes
+        FROM lead_outreach_logs lg
+        INNER JOIN leads l ON l.id = lg.lead_id
+        ${projectWhere}
+        GROUP BY lg.channel
+      `,
+      params: projectParams,
+    },
+    {
+      sql: `
+        SELECT
+          ${approachesTodaySub.sql} AS approaches_today,
+          ${approachesWeekSub.sql} AS approaches_this_week,
+          ${leadsTodaySub.sql} AS leads_approached_today,
+          ${leadsWeekSub.sql} AS leads_approached_this_week,
+          ${leadsLast7DaysSub.sql} AS leads_approached_last_7_days
+      `,
+      params: [
+        ...approachesTodaySub.params,
+        ...approachesWeekSub.params,
+        ...leadsTodaySub.params,
+        ...leadsWeekSub.params,
+        ...leadsLast7DaysSub.params,
+      ],
+    },
+  ];
+}
+
+function assembleLeadsReportFromBatch(
+  summaryRes: D1QueryResult | undefined,
+  byProjectRes: D1QueryResult | undefined,
+  byChannelRes: D1QueryResult | undefined,
+  windowsRes: D1QueryResult | undefined,
+): LeadsReportSummary {
+  const summaryRow = (summaryRes?.results?.[0] ?? {}) as Partial<LeadReportSummaryRow>;
+  const totalLeads = Number(summaryRow.total_leads ?? 0);
+  const contactedLeads = Number(summaryRow.contacted_leads ?? 0);
+  const uncontactedLeads = Math.max(0, totalLeads - contactedLeads);
+  const engagedLeads = Number(summaryRow.engaged_leads ?? 0);
+  const meetingsBooked = Number(summaryRow.meetings_booked ?? 0);
+  const wonLeads = Number(summaryRow.won_leads ?? 0);
+  const lostLeads = Number(summaryRow.lost_leads ?? 0);
+  const overdueFollowUps = Number(summaryRow.overdue_follow_ups ?? 0);
+  const dueTodayOrSoonFollowUps = Number(
+    summaryRow.due_today_or_soon_follow_ups ?? 0,
+  );
+
+  const byStatus: Record<LeadStatus, number> = {
+    new: Number(summaryRow.status_new ?? 0),
+    contacted: Number(summaryRow.status_contacted ?? 0),
+    replied: Number(summaryRow.status_replied ?? 0),
+    meeting_booked: Number(summaryRow.status_meeting_booked ?? 0),
+    won: Number(summaryRow.status_won ?? 0),
+    lost: Number(summaryRow.status_lost ?? 0),
+  };
+
+  const byProjectRows = (byProjectRes?.results ?? []) as ProjectBreakdownRow[];
+  const byProject: ProjectOutreachBreakdown[] = byProjectRows.map((row) => {
+    const projTotalLeads = Number(row.total_leads ?? 0);
+    const projContactedLeads = Number(row.contacted_leads ?? 0);
+    const projRepliedLeads = Number(row.replied_leads ?? 0);
+    return {
+      projectSlug: row.project_slug,
+      totalLeads: projTotalLeads,
+      contactedLeads: projContactedLeads,
+      repliedLeads: projRepliedLeads,
+      meetingsBooked: Number(row.meetings_booked ?? 0),
+      wonLeads: Number(row.won_leads ?? 0),
+      lostLeads: Number(row.lost_leads ?? 0),
+      totalLogs: Number(row.total_logs ?? 0),
+      replyRatePercent: roundPercent(projRepliedLeads, projContactedLeads),
+    };
+  });
+
+  const channelMap = new Map<
+    OutreachChannel,
+    { totalLogs: number; positiveOutcomes: number }
+  >();
+  for (const ch of OUTREACH_CHANNELS) {
+    channelMap.set(ch, { totalLogs: 0, positiveOutcomes: 0 });
+  }
+  const byChannelRows = (byChannelRes?.results ?? []) as ChannelBreakdownRow[];
+  let totalLogsAcrossChannels = 0;
+  for (const row of byChannelRows) {
+    const channel: OutreachChannel = isValidOutreachChannel(row.channel)
+      ? row.channel
+      : "other";
+    const totalLogs = Number(row.total_logs ?? 0);
+    const positiveOutcomes = Number(row.positive_outcomes ?? 0);
+    totalLogsAcrossChannels += totalLogs;
+    const prev = channelMap.get(channel) ?? {
+      totalLogs: 0,
+      positiveOutcomes: 0,
+    };
+    channelMap.set(channel, {
+      totalLogs: prev.totalLogs + totalLogs,
+      positiveOutcomes: prev.positiveOutcomes + positiveOutcomes,
+    });
+  }
+
+  const byChannel: ChannelOutreachBreakdown[] = OUTREACH_CHANNELS.map(
+    (channel) => {
+      const s = channelMap.get(channel) ?? {
+        totalLogs: 0,
+        positiveOutcomes: 0,
+      };
+      return {
+        channel,
+        totalLogs: s.totalLogs,
+        positiveOutcomes: s.positiveOutcomes,
+        positiveRatePercent: roundPercent(s.positiveOutcomes, s.totalLogs),
+      };
+    },
+  ).filter((c) => c.totalLogs > 0);
+
+  const windowsRow = (windowsRes?.results?.[0] ?? {}) as Partial<ApproachWindowsRow>;
+  const approachesToday = Number(windowsRow.approaches_today ?? 0);
+  const approachesThisWeek = Number(windowsRow.approaches_this_week ?? 0);
+  const leadsApproachedToday = Number(windowsRow.leads_approached_today ?? 0);
+  const leadsApproachedThisWeek = Number(
+    windowsRow.leads_approached_this_week ?? 0,
+  );
+  const leadsApproachedLast7Days = Number(
+    windowsRow.leads_approached_last_7_days ?? 0,
+  );
+
+  const totalOutreachLogs = totalLogsAcrossChannels;
+  const avgTouchesPerContactedLead =
+    contactedLeads > 0
+      ? Math.round((totalOutreachLogs / contactedLeads) * 10) / 10
+      : 0;
+
+  return {
+    totalLeads,
+    contactedLeads,
+    uncontactedLeads,
+    engagedLeads,
+    meetingsBooked,
+    wonLeads,
+    lostLeads,
+    totalOutreachLogs,
+    leadsApproachedToday,
+    leadsApproachedThisWeek,
+    leadsApproachedLast7Days,
+    approachesToday,
+    approachesThisWeek,
+    avgTouchesPerContactedLead,
+    contactRatePercent: roundPercent(contactedLeads, totalLeads),
+    replyRatePercent: roundPercent(engagedLeads, contactedLeads),
+    conversionRatePercent: roundPercent(wonLeads, totalLeads),
+    overdueFollowUps,
+    dueTodayOrSoonFollowUps,
+    byStatus,
+    byProject,
+    byChannel,
+  };
+}
+
 export async function listAvailableLeadProjects(): Promise<
   LeadProjectOption[]
 > {
@@ -225,53 +798,169 @@ export async function listAvailableLeadProjects(): Promise<
   }
 }
 
-export async function loadLeadsScreen(): Promise<{
+export async function loadLeadsReport(
+  projectSlug?: string,
+  now: number = Date.now(),
+): Promise<LeadsReportSummary> {
+  if (!leadsStorageConfigured()) {
+    return computeLeadsReport([], [], now);
+  }
+
+  const statements = buildLeadsReportStatements(projectSlug, now);
+  const [summaryRes, byProjectRes, byChannelRes, windowsRes] =
+    await withLeadsSchemaRetry(() => d1BatchQuery(statements));
+
+  return assembleLeadsReportFromBatch(
+    summaryRes,
+    byProjectRes,
+    byChannelRes,
+    windowsRes,
+  );
+}
+
+export async function listLeadsPage(
+  filters?: LeadsPageFilters,
+): Promise<LeadsPageResult> {
+  if (!leadsStorageConfigured()) {
+    return { leads: [], total: 0, hasMore: false, nextOffset: null };
+  }
+
+  const { limit, offset, statements } = buildLeadsPageStatements(filters);
+  const [countRes, rowsRes] = await withLeadsSchemaRetry(() =>
+    d1BatchQuery(statements),
+  );
+  return assembleLeadsPageFromBatch(countRes, rowsRes, limit, offset);
+}
+
+export async function listOutreachLogsPage(filters?: {
+  projectSlug?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{
+  logs: LeadOutreachLogWithLead[];
+  total: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+}> {
+  if (!leadsStorageConfigured()) {
+    return { logs: [], total: 0, hasMore: false, nextOffset: null };
+  }
+
+  const limit = parsePageLimit(filters?.limit, LEAD_LOGS_PAGE_SIZE);
+  const offset = parsePageOffset(filters?.offset);
+  const params: unknown[] = [];
+  let whereSql = "";
+
+  if (filters?.projectSlug && filters.projectSlug !== "all") {
+    whereSql = "WHERE l.project_slug = ?";
+    params.push(filters.projectSlug);
+  }
+
+  const [countRes, rowsRes] = await withLeadsSchemaRetry(() =>
+    d1BatchQuery([
+      {
+        sql: `
+          SELECT COUNT(*) AS total
+          FROM lead_outreach_logs lg
+          LEFT JOIN leads l ON l.id = lg.lead_id
+          ${whereSql}
+        `,
+        params,
+      },
+      {
+        sql: `
+          SELECT
+            lg.*,
+            l.name AS lead_name,
+            l.company AS lead_company,
+            l.project_slug AS lead_project_slug
+          FROM lead_outreach_logs lg
+          LEFT JOIN leads l ON l.id = lg.lead_id
+          ${whereSql}
+          ORDER BY lg.approached_at DESC, lg.created_at DESC, lg.id DESC
+          LIMIT ? OFFSET ?
+        `,
+        params: [...params, limit + 1, offset],
+      },
+    ]),
+  );
+
+  const total = Number(
+    (countRes?.results?.[0] as { total?: number } | undefined)?.total ?? 0,
+  );
+  const rows = (rowsRes?.results ?? []) as LogWithLeadDbRow[];
+  const hasMore = rows.length > limit;
+  const logs = (hasMore ? rows.slice(0, limit) : rows).map(mapLogWithLeadRow);
+  const nextOffset = hasMore ? offset + logs.length : null;
+
+  return { logs, total, hasMore, nextOffset };
+}
+
+export async function loadLeadsScreen(options?: {
+  projectSlug?: string;
+  limit?: number;
+  now?: number;
+}): Promise<{
   projects: LeadProjectOption[];
   leads: LeadWithStats[];
-  logs: LeadOutreachLog[];
+  totalLeads: number;
+  hasMoreLeads: boolean;
+  nextLeadsOffset: number | null;
+  report: LeadsReportSummary;
+  nowMs: number;
 }> {
+  const now =
+    typeof options?.now === "number" && Number.isFinite(options.now)
+      ? options.now
+      : Date.now();
+
   if (!leadsStorageConfigured()) {
     return {
       projects: await listAvailableLeadProjects(),
       leads: [],
-      logs: [],
+      totalLeads: 0,
+      hasMoreLeads: false,
+      nextLeadsOffset: null,
+      report: computeLeadsReport([], [], now),
+      nowMs: now,
     };
   }
 
-  const runBatch = () =>
+  const pageQuery = buildLeadsPageStatements({
+    projectSlug: options?.projectSlug,
+    limit: options?.limit,
+    offset: 0,
+    now,
+  });
+  const reportStatements = buildLeadsReportStatements(
+    options?.projectSlug,
+    now,
+  );
+
+  const [
+    appsRes,
+    leadsCountRes,
+    leadsRowsRes,
+    reportSummaryRes,
+    reportByProjectRes,
+    reportByChannelRes,
+    reportWindowsRes,
+  ] = await withLeadsSchemaRetry(() =>
     d1BatchQuery([
       {
         sql: `SELECT slug, name, description FROM apps ORDER BY created_at ASC, name ASC`,
       },
-      {
-        sql: `SELECT
-          l.*,
-          (SELECT COUNT(*) FROM lead_outreach_logs lg WHERE lg.lead_id = l.id) AS outreach_count,
-          (SELECT lg.channel FROM lead_outreach_logs lg WHERE lg.lead_id = l.id ORDER BY lg.approached_at DESC, lg.created_at DESC LIMIT 1) AS last_channel,
-          (SELECT lg.outcome FROM lead_outreach_logs lg WHERE lg.lead_id = l.id ORDER BY lg.approached_at DESC, lg.created_at DESC LIMIT 1) AS last_outcome,
-          (SELECT lg.message FROM lead_outreach_logs lg WHERE lg.lead_id = l.id ORDER BY lg.approached_at DESC, lg.created_at DESC LIMIT 1) AS last_log_message
-        FROM leads l
-        ORDER BY COALESCE(l.last_contacted_at, l.created_at) DESC, l.created_at DESC`,
-      },
-      {
-        sql: `SELECT lg.* FROM lead_outreach_logs lg
-        ORDER BY lg.approached_at DESC, lg.created_at DESC`,
-      },
-    ]);
+      ...pageQuery.statements,
+      ...reportStatements,
+    ]),
+  );
 
-  let batchResults;
-  try {
-    batchResults = await runBatch();
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!/no such table/i.test(msg)) throw err;
-    await ensureLeadsSchema();
-    batchResults = await runBatch();
-  }
-
-  const [appsRes, leadsRes, logsRes] = batchResults;
   const projects: LeadProjectOption[] = (
-    (appsRes?.results ?? []) as { slug: string; name: string; description: string | null }[]
+    (appsRes?.results ?? []) as {
+      slug: string;
+      name: string;
+      description: string | null;
+    }[]
   )
     .filter((row) => Boolean(row.slug))
     .map((row) => ({
@@ -279,10 +968,30 @@ export async function loadLeadsScreen(): Promise<{
       name: row.name || row.slug,
       tagline: row.description?.trim() ?? "",
     }));
-  const leads = ((leadsRes?.results ?? []) as LeadDbRow[]).map(mapLeadRow);
-  const logs = ((logsRes?.results ?? []) as LogDbRow[]).map(mapLogRow);
 
-  return { projects, leads, logs };
+  const page = assembleLeadsPageFromBatch(
+    leadsCountRes,
+    leadsRowsRes,
+    pageQuery.limit,
+    pageQuery.offset,
+  );
+
+  const report = assembleLeadsReportFromBatch(
+    reportSummaryRes,
+    reportByProjectRes,
+    reportByChannelRes,
+    reportWindowsRes,
+  );
+
+  return {
+    projects,
+    leads: page.leads,
+    totalLeads: page.total,
+    hasMoreLeads: page.hasMore,
+    nextLeadsOffset: page.nextOffset,
+    report,
+    nowMs: now,
+  };
 }
 
 export async function listLeads(filters?: {
