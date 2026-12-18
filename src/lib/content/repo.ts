@@ -9,35 +9,60 @@ import {
   isValidAttachmentKind,
   isValidAttachmentRole,
   isValidContentStatus,
+  isValidFormatOrientation,
+  isValidFormatOutputCategory,
+  isValidFormatSceneArchitecture,
   isValidGeneratorTool,
   isValidInsightSource,
   isValidMediaType,
   isValidReviewAuthorType,
   isValidReviewMessageKind,
   isValidReviewMessageStatus,
+  isValidSkillScope,
   isValidSocialPlatform,
   type AttachmentKind,
   type AttachmentRole,
   type ContentAttachment,
+  type ContentEntityLookup,
+  type ContentFormat,
   type ContentInsight,
   type ContentItem,
   type ContentItemWithStats,
   type ContentReviewMessage,
+  type ContentSkill,
   type ContentStatus,
   type CreateContentAttachmentInput,
   type CreateContentItemInput,
   type CreateInsightInput,
   type CreateReviewMessageInput,
+  type FormatOrientation,
+  type FormatOutputCategory,
+  type FormatSceneArchitecture,
   type GeneratorTool,
   type InsightSource,
+  type ListContentFormatsFilters,
+  type ListContentSkillsFilters,
   type MediaType,
   type PendingFixItem,
   type ReviewAuthorType,
   type ReviewMessageKind,
   type ReviewMessageStatus,
+  type SkillScope,
   type SocialPlatform,
+  type UpdateContentFormatInput,
   type UpdateContentItemInput,
+  type UpdateContentSkillInput,
+  type UpsertContentFormatInput,
+  type UpsertContentSkillInput,
 } from "./types";
+import {
+  ContentValidationError,
+  validateContentEntityLookup,
+  validateUpdateContentFormatBody,
+  validateUpdateContentSkillBody,
+  validateUpsertContentFormatBody,
+  validateUpsertContentSkillBody,
+} from "./validation";
 
 type ContentItemDbRow = {
   id: string;
@@ -59,6 +84,7 @@ type ContentItemDbRow = {
   published_url: string | null;
   external_post_ids_json: string;
   source_prompt: string | null;
+  format_slug: string | null;
   created_by: string | null;
   created_at: number;
   updated_at: number;
@@ -82,6 +108,43 @@ type ContentAttachmentDbRow = {
   size_bytes: number | null;
   created_by: string | null;
   created_at: number;
+};
+
+type ContentFormatDbRow = {
+  id: string;
+  slug: string;
+  name: string;
+  orientations_json: string;
+  default_orientation: string;
+  length_range: string;
+  engine: string;
+  skills_json: string;
+  output_category: string;
+  supported_niches_json: string;
+  scene_architecture: string;
+  pacing_min_sec: number;
+  pacing_max_sec: number;
+  animation_notes: string;
+  script_template: string;
+  is_active: number;
+  created_by: string | null;
+  created_at: number;
+  updated_at: number;
+};
+
+type ContentSkillDbRow = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  scope: string;
+  source_path: string | null;
+  instructions_markdown: string;
+  tags_json: string;
+  is_active: number;
+  created_by: string | null;
+  created_at: number;
+  updated_at: number;
 };
 
 type ReviewMessageDbRow = {
@@ -172,6 +235,7 @@ export async function ensureContentSchema(): Promise<void> {
         published_url TEXT,
         external_post_ids_json TEXT NOT NULL DEFAULT '{}',
         source_prompt TEXT,
+        format_slug TEXT,
         created_by TEXT REFERENCES user(id) ON DELETE SET NULL,
         created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
         updated_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
@@ -266,6 +330,60 @@ export async function ensureContentSchema(): Promise<void> {
     {
       sql: `CREATE INDEX IF NOT EXISTS idx_content_attachments_item ON content_attachments(content_item_id, created_at ASC)`,
     },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS content_formats (
+        id TEXT PRIMARY KEY NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        orientations_json TEXT NOT NULL DEFAULT '["16:9"]',
+        default_orientation TEXT NOT NULL DEFAULT '16:9',
+        length_range TEXT NOT NULL DEFAULT '',
+        engine TEXT NOT NULL,
+        skills_json TEXT NOT NULL DEFAULT '[]',
+        output_category TEXT NOT NULL DEFAULT 'shorts',
+        supported_niches_json TEXT NOT NULL DEFAULT '[]',
+        scene_architecture TEXT NOT NULL DEFAULT 'single_hyperframes',
+        pacing_min_sec REAL NOT NULL DEFAULT 2.0,
+        pacing_max_sec REAL NOT NULL DEFAULT 4.0,
+        animation_notes TEXT NOT NULL DEFAULT '',
+        script_template TEXT NOT NULL DEFAULT '',
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT REFERENCES user(id) ON DELETE SET NULL,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
+        updated_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
+      )`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS content_skills (
+        id TEXT PRIMARY KEY NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        scope TEXT NOT NULL DEFAULT 'local',
+        source_path TEXT,
+        instructions_markdown TEXT NOT NULL DEFAULT '',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT REFERENCES user(id) ON DELETE SET NULL,
+        created_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
+        updated_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
+      )`,
+    },
+    {
+      sql: `CREATE INDEX IF NOT EXISTS idx_content_formats_slug ON content_formats(slug)`,
+    },
+    {
+      sql: `CREATE INDEX IF NOT EXISTS idx_content_formats_output_category ON content_formats(output_category)`,
+    },
+    {
+      sql: `CREATE INDEX IF NOT EXISTS idx_content_formats_is_active ON content_formats(is_active)`,
+    },
+    {
+      sql: `CREATE INDEX IF NOT EXISTS idx_content_skills_slug ON content_skills(slug)`,
+    },
+    {
+      sql: `CREATE INDEX IF NOT EXISTS idx_content_skills_scope ON content_skills(scope)`,
+    },
   ]);
 
   schemaBootstrapped = true;
@@ -336,7 +454,7 @@ function parseTargetPlatformsJson(raw: string | null | undefined): SocialPlatfor
   }
 }
 
-function parseTagsJson(raw: string | null | undefined): string[] {
+function parseStringArrayJson(raw: string | null | undefined): string[] {
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -352,6 +470,27 @@ function parseTagsJson(raw: string | null | undefined): string[] {
   } catch {
     return [];
   }
+}
+
+function parseOrientationsJson(
+  raw: string | null | undefined,
+): FormatOrientation[] {
+  if (!raw) return ["16:9"];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return ["16:9"];
+    const seen = new Set<FormatOrientation>();
+    for (const entry of parsed) {
+      if (isValidFormatOrientation(entry)) seen.add(entry);
+    }
+    return seen.size > 0 ? Array.from(seen) : ["16:9"];
+  } catch {
+    return ["16:9"];
+  }
+}
+
+function parseTagsJson(raw: string | null | undefined): string[] {
+  return parseStringArrayJson(raw);
 }
 
 function parseExternalPostIdsJson(
@@ -449,6 +588,7 @@ export function mapContentItemRow(row: ContentItemDbRow): ContentItem {
     publishedUrl: row.published_url ?? null,
     externalPostIds: parseExternalPostIdsJson(row.external_post_ids_json),
     sourcePrompt: row.source_prompt ?? null,
+    formatSlug: row.format_slug ?? null,
     createdBy: row.created_by ?? null,
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -561,6 +701,67 @@ export function mapContentAttachmentRow(
     sizeBytes: toNullableNumber(row.size_bytes),
     createdBy: row.created_by ?? null,
     createdAt: Number(row.created_at),
+  };
+}
+
+export function mapContentFormatRow(row: ContentFormatDbRow): ContentFormat {
+  const orientations = parseOrientationsJson(row.orientations_json);
+  const defaultOrientation: FormatOrientation = isValidFormatOrientation(
+    row.default_orientation,
+  )
+    ? row.default_orientation
+    : orientations[0];
+  const outputCategory: FormatOutputCategory = isValidFormatOutputCategory(
+    row.output_category,
+  )
+    ? row.output_category
+    : "shorts";
+  const sceneArchitecture: FormatSceneArchitecture =
+    isValidFormatSceneArchitecture(row.scene_architecture)
+      ? row.scene_architecture
+      : "single_hyperframes";
+  const pacingMinRaw = Number(row.pacing_min_sec);
+  const pacingMaxRaw = Number(row.pacing_max_sec);
+
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    orientations,
+    defaultOrientation,
+    lengthRange: row.length_range ?? "",
+    engine: row.engine,
+    skills: parseStringArrayJson(row.skills_json),
+    outputCategory,
+    supportedNiches: parseStringArrayJson(row.supported_niches_json),
+    sceneArchitecture,
+    pacingMinSec: Number.isFinite(pacingMinRaw) ? pacingMinRaw : 2.0,
+    pacingMaxSec: Number.isFinite(pacingMaxRaw) ? pacingMaxRaw : 4.0,
+    animationNotes: row.animation_notes ?? "",
+    scriptTemplate: row.script_template ?? "",
+    isActive: Number(row.is_active) !== 0,
+    createdBy: row.created_by ?? null,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export function mapContentSkillRow(row: ContentSkillDbRow): ContentSkill {
+  const scope: SkillScope = isValidSkillScope(row.scope) ? row.scope : "local";
+
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    description: row.description ?? "",
+    scope,
+    sourcePath: row.source_path ?? null,
+    instructionsMarkdown: row.instructions_markdown ?? "",
+    tags: parseStringArrayJson(row.tags_json),
+    isActive: Number(row.is_active) !== 0,
+    createdBy: row.created_by ?? null,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
   };
 }
 
@@ -821,8 +1022,8 @@ export async function createContentItem(
       media_url, r2_key, thumbnail_url, duration_seconds,
       target_platforms_json, caption, tags_json,
       scheduled_for, published_at, published_url, external_post_ids_json,
-      source_prompt, created_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      source_prompt, format_slug, created_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       projectSlug,
@@ -843,6 +1044,7 @@ export async function createContentItem(
       cleanOptionalText(input.publishedUrl),
       JSON.stringify(externalPostIds),
       cleanOptionalText(input.sourcePrompt),
+      cleanOptionalText(input.formatSlug),
       createdBy ?? null,
       now,
       now,
@@ -958,6 +1160,10 @@ export async function updateContentItem(
     input.sourcePrompt !== undefined
       ? cleanOptionalText(input.sourcePrompt)
       : existing.sourcePrompt;
+  const nextFormatSlug =
+    input.formatSlug !== undefined
+      ? cleanOptionalText(input.formatSlug)
+      : existing.formatSlug;
 
   const now = Date.now();
 
@@ -981,6 +1187,7 @@ export async function updateContentItem(
          published_url = ?,
          external_post_ids_json = ?,
          source_prompt = ?,
+         format_slug = ?,
          updated_at = ?
      WHERE id = ?`,
     [
@@ -1002,6 +1209,7 @@ export async function updateContentItem(
       nextPublishedUrl,
       JSON.stringify(nextExternalPostIds),
       nextSourcePrompt,
+      nextFormatSlug,
       now,
       id,
     ],
@@ -1528,4 +1736,584 @@ export async function deleteContentAttachment(id: string): Promise<boolean> {
 
   await d1Query(`DELETE FROM content_attachments WHERE id = ?`, [id]);
   return true;
+}
+
+export async function listContentFormats(
+  filters?: ListContentFormatsFilters,
+): Promise<ContentFormat[]> {
+  await ensureContentSchema();
+
+  const whereClauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (!filters?.includeInactive) {
+    whereClauses.push("cf.is_active = 1");
+  }
+
+  if (
+    filters?.outputCategory &&
+    isValidFormatOutputCategory(filters.outputCategory)
+  ) {
+    whereClauses.push("cf.output_category = ?");
+    params.push(filters.outputCategory);
+  }
+
+  if (filters?.orientation && isValidFormatOrientation(filters.orientation)) {
+    whereClauses.push(
+      `json_valid(cf.orientations_json) AND EXISTS (SELECT 1 FROM json_each(cf.orientations_json) je WHERE je.value = ?)`,
+    );
+    params.push(filters.orientation);
+  }
+
+  const niche = filters?.niche?.trim().toLowerCase();
+  if (niche) {
+    whereClauses.push(
+      `json_valid(cf.supported_niches_json) AND EXISTS (SELECT 1 FROM json_each(cf.supported_niches_json) je WHERE LOWER(je.value) = ?)`,
+    );
+    params.push(niche);
+  }
+
+  if (filters?.search && filters.search.trim()) {
+    const q = `%${filters.search.trim().toLowerCase()}%`;
+    whereClauses.push(
+      `(LOWER(cf.slug) LIKE ? OR LOWER(cf.name) LIKE ? OR LOWER(cf.engine) LIKE ? OR LOWER(cf.length_range) LIKE ? OR LOWER(cf.animation_notes) LIKE ? OR LOWER(cf.supported_niches_json) LIKE ? OR LOWER(cf.skills_json) LIKE ?)`,
+    );
+    params.push(q, q, q, q, q, q, q);
+  }
+
+  const whereSql =
+    whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+
+  const { results } = await d1Query<ContentFormatDbRow>(
+    `SELECT cf.*
+     FROM content_formats cf
+     ${whereSql}
+     ORDER BY cf.name ASC, cf.slug ASC`,
+    params,
+  );
+  return results.map(mapContentFormatRow);
+}
+
+async function queryEntityByLookup<TRow>(
+  table: "content_formats" | "content_skills",
+  lookup: ContentEntityLookup,
+): Promise<TRow | null> {
+  const normalized = validateContentEntityLookup(lookup);
+  if (normalized.id && normalized.slug) {
+    const { results } = await d1Query<TRow>(
+      `SELECT * FROM ${table} WHERE id = ? AND slug = ? LIMIT 1`,
+      [normalized.id, normalized.slug],
+    );
+    return results[0] ?? null;
+  }
+  if (normalized.id) {
+    const { results } = await d1Query<TRow>(
+      `SELECT * FROM ${table} WHERE id = ? LIMIT 1`,
+      [normalized.id],
+    );
+    return results[0] ?? null;
+  }
+  const { results } = await d1Query<TRow>(
+    `SELECT * FROM ${table} WHERE slug = ? LIMIT 1`,
+    [normalized.slug!],
+  );
+  return results[0] ?? null;
+}
+
+export async function getContentFormat(
+  lookup: ContentEntityLookup,
+): Promise<ContentFormat | null> {
+  await ensureContentSchema();
+  const row = await queryEntityByLookup<ContentFormatDbRow>(
+    "content_formats",
+    lookup,
+  );
+  return row ? mapContentFormatRow(row) : null;
+}
+
+export async function listContentSkillsBySlugs(
+  slugs: string[],
+): Promise<ContentSkill[]> {
+  await ensureContentSchema();
+
+  const normalized = Array.from(
+    new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean)),
+  );
+  if (normalized.length === 0) return [];
+
+  const chunkSize = 50;
+  const rows: ContentSkillDbRow[] = [];
+
+  for (let i = 0; i < normalized.length; i += chunkSize) {
+    const chunk = normalized.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const { results } = await d1Query<ContentSkillDbRow>(
+      `SELECT * FROM content_skills
+       WHERE slug IN (${placeholders})
+       ORDER BY name ASC, slug ASC`,
+      chunk,
+    );
+    rows.push(...results);
+  }
+
+  return rows.map(mapContentSkillRow);
+}
+
+export async function upsertContentFormat(
+  input: UpsertContentFormatInput,
+  createdBy?: string | null,
+): Promise<{ format: ContentFormat; created: boolean }> {
+  await ensureContentSchema();
+
+  const parsed = validateUpsertContentFormatBody(input);
+  const byId = parsed.id ? await getContentFormat({ id: parsed.id }) : null;
+  const bySlug = await getContentFormat({ slug: parsed.slug });
+
+  if (byId && bySlug && byId.id !== bySlug.id) {
+    throw new ContentValidationError(
+      `Conflict: id '${parsed.id}' and slug '${parsed.slug}' match different content formats`,
+    );
+  }
+
+  const existing = byId ?? bySlug;
+  const now = Date.now();
+
+  if (existing) {
+    const orientations = parsed.orientations ?? existing.orientations;
+    const defaultOrientation =
+      parsed.defaultOrientation ?? existing.defaultOrientation;
+    const lengthRange = parsed.lengthRange ?? existing.lengthRange;
+    const skills = parsed.skills ?? existing.skills;
+    const outputCategory = parsed.outputCategory ?? existing.outputCategory;
+    const supportedNiches =
+      parsed.supportedNiches ?? existing.supportedNiches;
+    const sceneArchitecture =
+      parsed.sceneArchitecture ?? existing.sceneArchitecture;
+    const pacingMinSec = parsed.pacingMinSec ?? existing.pacingMinSec;
+    const pacingMaxSec = parsed.pacingMaxSec ?? existing.pacingMaxSec;
+    const animationNotes = parsed.animationNotes ?? existing.animationNotes;
+    const scriptTemplate = parsed.scriptTemplate ?? existing.scriptTemplate;
+    const isActive = parsed.isActive ?? existing.isActive;
+
+    if (pacingMinSec > pacingMaxSec) {
+      throw new ContentValidationError(
+        "pacingMinSec must be less than or equal to pacingMaxSec",
+      );
+    }
+
+    await d1Query(
+      `UPDATE content_formats
+       SET slug = ?,
+           name = ?,
+           orientations_json = ?,
+           default_orientation = ?,
+           length_range = ?,
+           engine = ?,
+           skills_json = ?,
+           output_category = ?,
+           supported_niches_json = ?,
+           scene_architecture = ?,
+           pacing_min_sec = ?,
+           pacing_max_sec = ?,
+           animation_notes = ?,
+           script_template = ?,
+           is_active = ?,
+           updated_at = ?
+       WHERE id = ?`,
+      [
+        parsed.slug,
+        parsed.name,
+        JSON.stringify(orientations),
+        defaultOrientation,
+        lengthRange,
+        parsed.engine,
+        JSON.stringify(skills),
+        outputCategory,
+        JSON.stringify(supportedNiches),
+        sceneArchitecture,
+        pacingMinSec,
+        pacingMaxSec,
+        animationNotes,
+        scriptTemplate,
+        isActive ? 1 : 0,
+        now,
+        existing.id,
+      ],
+    );
+
+    const updated = await getContentFormat({ id: existing.id });
+    if (!updated) {
+      throw new Error("Failed to load updated content format");
+    }
+    return { format: updated, created: false };
+  }
+
+  const id = parsed.id ?? `fmt_${crypto.randomUUID()}`;
+  const orientations = parsed.orientations ?? ["16:9"];
+  const defaultOrientation =
+    parsed.defaultOrientation ??
+    (orientations.includes("16:9") ? "16:9" : orientations[0]);
+  const lengthRange = parsed.lengthRange ?? "";
+  const skills = parsed.skills ?? [];
+  const outputCategory = parsed.outputCategory ?? "shorts";
+  const supportedNiches = parsed.supportedNiches ?? [];
+  const sceneArchitecture = parsed.sceneArchitecture ?? "single_hyperframes";
+  const pacingMinSec = parsed.pacingMinSec ?? 2.0;
+  const pacingMaxSec = parsed.pacingMaxSec ?? 4.0;
+  const animationNotes = parsed.animationNotes ?? "";
+  const scriptTemplate = parsed.scriptTemplate ?? "";
+  const isActive = parsed.isActive ?? true;
+
+  if (pacingMinSec > pacingMaxSec) {
+    throw new ContentValidationError(
+      "pacingMinSec must be less than or equal to pacingMaxSec",
+    );
+  }
+
+  await d1Query(
+    `INSERT INTO content_formats (
+      id, slug, name, orientations_json, default_orientation, length_range,
+      engine, skills_json, output_category, supported_niches_json,
+      scene_architecture, pacing_min_sec, pacing_max_sec,
+      animation_notes, script_template, is_active,
+      created_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      parsed.slug,
+      parsed.name,
+      JSON.stringify(orientations),
+      defaultOrientation,
+      lengthRange,
+      parsed.engine,
+      JSON.stringify(skills),
+      outputCategory,
+      JSON.stringify(supportedNiches),
+      sceneArchitecture,
+      pacingMinSec,
+      pacingMaxSec,
+      animationNotes,
+      scriptTemplate,
+      isActive ? 1 : 0,
+      createdBy ?? null,
+      now,
+      now,
+    ],
+  );
+
+  const created = await getContentFormat({ id });
+  if (!created) {
+    throw new Error("Failed to load newly created content format");
+  }
+  return { format: created, created: true };
+}
+
+export async function updateContentFormatById(
+  id: string,
+  patch: UpdateContentFormatInput,
+): Promise<ContentFormat> {
+  await ensureContentSchema();
+
+  const parsed = validateUpdateContentFormatBody(patch);
+  const existing = await getContentFormat({ id });
+  if (!existing) {
+    throw new Error("Content format not found");
+  }
+
+  const nextSlug = parsed.slug ?? existing.slug;
+  if (nextSlug !== existing.slug) {
+    const conflict = await getContentFormat({ slug: nextSlug });
+    if (conflict && conflict.id !== existing.id) {
+      throw new ContentValidationError(
+        `Content format slug '${nextSlug}' already exists`,
+      );
+    }
+  }
+
+  const nextPacingMinSec = parsed.pacingMinSec ?? existing.pacingMinSec;
+  const nextPacingMaxSec = parsed.pacingMaxSec ?? existing.pacingMaxSec;
+  if (nextPacingMinSec > nextPacingMaxSec) {
+    throw new ContentValidationError(
+      "pacingMinSec must be less than or equal to pacingMaxSec",
+    );
+  }
+
+  const now = Date.now();
+  await d1Query(
+    `UPDATE content_formats
+     SET slug = ?,
+         name = ?,
+         orientations_json = ?,
+         default_orientation = ?,
+         length_range = ?,
+         engine = ?,
+         skills_json = ?,
+         output_category = ?,
+         supported_niches_json = ?,
+         scene_architecture = ?,
+         pacing_min_sec = ?,
+         pacing_max_sec = ?,
+         animation_notes = ?,
+         script_template = ?,
+         is_active = ?,
+         updated_at = ?
+     WHERE id = ?`,
+    [
+      nextSlug,
+      parsed.name ?? existing.name,
+      JSON.stringify(parsed.orientations ?? existing.orientations),
+      parsed.defaultOrientation ?? existing.defaultOrientation,
+      parsed.lengthRange ?? existing.lengthRange,
+      parsed.engine ?? existing.engine,
+      JSON.stringify(parsed.skills ?? existing.skills),
+      parsed.outputCategory ?? existing.outputCategory,
+      JSON.stringify(parsed.supportedNiches ?? existing.supportedNiches),
+      parsed.sceneArchitecture ?? existing.sceneArchitecture,
+      nextPacingMinSec,
+      nextPacingMaxSec,
+      parsed.animationNotes ?? existing.animationNotes,
+      parsed.scriptTemplate ?? existing.scriptTemplate,
+      (parsed.isActive ?? existing.isActive) ? 1 : 0,
+      now,
+      existing.id,
+    ],
+  );
+
+  const updated = await getContentFormat({ id: existing.id });
+  if (!updated) {
+    throw new Error("Failed to load updated content format");
+  }
+  return updated;
+}
+
+export async function deleteContentFormat(
+  lookup: ContentEntityLookup,
+): Promise<{ id: string } | null> {
+  await ensureContentSchema();
+
+  const existing = await getContentFormat(lookup);
+  if (!existing) return null;
+
+  await d1Query(`DELETE FROM content_formats WHERE id = ?`, [existing.id]);
+  return { id: existing.id };
+}
+
+export async function listContentSkills(
+  filters?: ListContentSkillsFilters,
+): Promise<ContentSkill[]> {
+  await ensureContentSchema();
+
+  const includeInstructions = filters?.includeInstructions === true;
+  const whereClauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (!filters?.includeInactive) {
+    whereClauses.push("cs.is_active = 1");
+  }
+
+  if (filters?.scope && isValidSkillScope(filters.scope)) {
+    whereClauses.push("cs.scope = ?");
+    params.push(filters.scope);
+  }
+
+  if (filters?.search && filters.search.trim()) {
+    const q = `%${filters.search.trim().toLowerCase()}%`;
+    whereClauses.push(
+      `(LOWER(cs.slug) LIKE ? OR LOWER(cs.name) LIKE ? OR LOWER(cs.description) LIKE ? OR LOWER(cs.tags_json) LIKE ?)`,
+    );
+    params.push(q, q, q, q);
+  }
+
+  const whereSql =
+    whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+  const selectCols = includeInstructions
+    ? "cs.*"
+    : `cs.id, cs.slug, cs.name, cs.description, cs.scope, cs.source_path, '' AS instructions_markdown, cs.tags_json, cs.is_active, cs.created_by, cs.created_at, cs.updated_at`;
+
+  const { results } = await d1Query<ContentSkillDbRow>(
+    `SELECT ${selectCols}
+     FROM content_skills cs
+     ${whereSql}
+     ORDER BY cs.name ASC, cs.slug ASC`,
+    params,
+  );
+  return results.map(mapContentSkillRow);
+}
+
+export async function getContentSkill(
+  lookup: ContentEntityLookup,
+): Promise<ContentSkill | null> {
+  await ensureContentSchema();
+  const row = await queryEntityByLookup<ContentSkillDbRow>(
+    "content_skills",
+    lookup,
+  );
+  return row ? mapContentSkillRow(row) : null;
+}
+
+export async function upsertContentSkill(
+  input: UpsertContentSkillInput,
+  createdBy?: string | null,
+): Promise<{ skill: ContentSkill; created: boolean }> {
+  await ensureContentSchema();
+
+  const parsed = validateUpsertContentSkillBody(input);
+  const byId = parsed.id ? await getContentSkill({ id: parsed.id }) : null;
+  const bySlug = await getContentSkill({ slug: parsed.slug });
+
+  if (byId && bySlug && byId.id !== bySlug.id) {
+    throw new ContentValidationError(
+      `Conflict: id '${parsed.id}' and slug '${parsed.slug}' match different content skills`,
+    );
+  }
+
+  const existing = byId ?? bySlug;
+  const now = Date.now();
+
+  if (existing) {
+    const description = parsed.description ?? existing.description;
+    const scope = parsed.scope ?? existing.scope;
+    const sourcePath =
+      parsed.sourcePath !== undefined ? parsed.sourcePath : existing.sourcePath;
+    const instructionsMarkdown =
+      parsed.instructionsMarkdown ?? existing.instructionsMarkdown;
+    const tags = parsed.tags ?? existing.tags;
+    const isActive = parsed.isActive ?? existing.isActive;
+
+    await d1Query(
+      `UPDATE content_skills
+       SET slug = ?,
+           name = ?,
+           description = ?,
+           scope = ?,
+           source_path = ?,
+           instructions_markdown = ?,
+           tags_json = ?,
+           is_active = ?,
+           updated_at = ?
+       WHERE id = ?`,
+      [
+        parsed.slug,
+        parsed.name,
+        description,
+        scope,
+        sourcePath,
+        instructionsMarkdown,
+        JSON.stringify(tags),
+        isActive ? 1 : 0,
+        now,
+        existing.id,
+      ],
+    );
+
+    const updated = await getContentSkill({ id: existing.id });
+    if (!updated) {
+      throw new Error("Failed to load updated content skill");
+    }
+    return { skill: updated, created: false };
+  }
+
+  const id = parsed.id ?? `skl_${crypto.randomUUID()}`;
+  const description = parsed.description ?? "";
+  const scope = parsed.scope ?? "local";
+  const sourcePath = parsed.sourcePath ?? null;
+  const instructionsMarkdown = parsed.instructionsMarkdown ?? "";
+  const tags = parsed.tags ?? [];
+  const isActive = parsed.isActive ?? true;
+
+  await d1Query(
+    `INSERT INTO content_skills (
+      id, slug, name, description, scope, source_path,
+      instructions_markdown, tags_json, is_active,
+      created_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      parsed.slug,
+      parsed.name,
+      description,
+      scope,
+      sourcePath,
+      instructionsMarkdown,
+      JSON.stringify(tags),
+      isActive ? 1 : 0,
+      createdBy ?? null,
+      now,
+      now,
+    ],
+  );
+
+  const created = await getContentSkill({ id });
+  if (!created) {
+    throw new Error("Failed to load newly created content skill");
+  }
+  return { skill: created, created: true };
+}
+
+export async function updateContentSkillById(
+  id: string,
+  patch: UpdateContentSkillInput,
+): Promise<ContentSkill> {
+  await ensureContentSchema();
+
+  const parsed = validateUpdateContentSkillBody(patch);
+  const existing = await getContentSkill({ id });
+  if (!existing) {
+    throw new Error("Content skill not found");
+  }
+
+  const nextSlug = parsed.slug ?? existing.slug;
+  if (nextSlug !== existing.slug) {
+    const conflict = await getContentSkill({ slug: nextSlug });
+    if (conflict && conflict.id !== existing.id) {
+      throw new ContentValidationError(
+        `Content skill slug '${nextSlug}' already exists`,
+      );
+    }
+  }
+
+  const now = Date.now();
+  await d1Query(
+    `UPDATE content_skills
+     SET slug = ?,
+         name = ?,
+         description = ?,
+         scope = ?,
+         source_path = ?,
+         instructions_markdown = ?,
+         tags_json = ?,
+         is_active = ?,
+         updated_at = ?
+     WHERE id = ?`,
+    [
+      nextSlug,
+      parsed.name ?? existing.name,
+      parsed.description ?? existing.description,
+      parsed.scope ?? existing.scope,
+      parsed.sourcePath !== undefined ? parsed.sourcePath : existing.sourcePath,
+      parsed.instructionsMarkdown ?? existing.instructionsMarkdown,
+      JSON.stringify(parsed.tags ?? existing.tags),
+      (parsed.isActive ?? existing.isActive) ? 1 : 0,
+      now,
+      existing.id,
+    ],
+  );
+
+  const updated = await getContentSkill({ id: existing.id });
+  if (!updated) {
+    throw new Error("Failed to load updated content skill");
+  }
+  return updated;
+}
+
+export async function deleteContentSkill(
+  lookup: ContentEntityLookup,
+): Promise<{ id: string } | null> {
+  await ensureContentSchema();
+
+  const existing = await getContentSkill(lookup);
+  if (!existing) return null;
+
+  await d1Query(`DELETE FROM content_skills WHERE id = ?`, [existing.id]);
+  return { id: existing.id };
 }

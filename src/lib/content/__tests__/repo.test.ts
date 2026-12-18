@@ -71,6 +71,7 @@ function createSqliteTestDb(): SqliteDbInstance {
     ...readMigration("migrations/0001_init.sql"),
     ...readMigration("migrations/0012_ai_content_studio.sql"),
     ...readMigration("migrations/0013_content_attachments.sql"),
+    ...readMigration("migrations/0015_content_formats_and_skills.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
