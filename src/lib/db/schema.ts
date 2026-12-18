@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   sqliteTable,
@@ -790,4 +791,45 @@ export type ContentInsightRow = typeof contentInsights.$inferSelect;
 export type ContentAttachmentRow = typeof contentAttachments.$inferSelect;
 export type ContentFormatRow = typeof contentFormats.$inferSelect;
 export type ContentSkillRow = typeof contentSkills.$inferSelect;
+
+export const queueJobs = sqliteTable(
+  "queue_jobs",
+  {
+    id: text("id").primaryKey(),
+    queueName: text("queue_name").notNull().default("studio"),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("queued"),
+    priority: text("priority").notNull().default("medium"),
+    title: text("title").notNull(),
+    projectSlug: text("project_slug"),
+    source: text("source").notNull().default("vercel"),
+    payload: text("payload").notNull().default("{}"),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+    claimedAt: integer("claimed_at", { mode: "number" }),
+    claimedBy: text("claimed_by"),
+    completedAt: integer("completed_at", { mode: "number" }),
+    attempts: integer("attempts", { mode: "number" }).notNull().default(0),
+    resultSummary: text("result_summary"),
+    artifacts: text("artifacts"),
+    error: text("error"),
+  },
+  (t) => [
+    index("idx_queue_jobs_queue_status_created").on(
+      t.queueName,
+      t.status,
+      t.createdAt,
+    ),
+    index("idx_queue_jobs_queue_project_created").on(
+      t.queueName,
+      t.projectSlug,
+      t.createdAt,
+    ),
+    index("idx_queue_jobs_claim_next")
+      .on(t.queueName, t.priority, t.createdAt, t.id)
+      .where(sql`${t.status} = 'queued'`),
+  ],
+);
+
+export type QueueJobRow = typeof queueJobs.$inferSelect;
 
