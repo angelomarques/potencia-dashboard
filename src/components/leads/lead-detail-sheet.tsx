@@ -36,6 +36,7 @@ import {
   FolderGit2,
   Globe,
   Link2,
+  Loader2,
   Mail,
   MessageSquarePlus,
   Pencil,
@@ -62,6 +63,7 @@ interface LeadDetailSheetProps {
   lead: LeadWithStats | null;
   projectLabel: string;
   logs: LeadOutreachLog[];
+  loadingLogs?: boolean;
   nowMs: number;
   onStatusChange: (leadId: string, status: LeadStatus) => Promise<void>;
   onOpenLogDialog: (lead: LeadWithStats) => void;
@@ -76,6 +78,7 @@ export function LeadDetailSheet({
   lead,
   projectLabel,
   logs,
+  loadingLogs = false,
   nowMs,
   onStatusChange,
   onOpenLogDialog,
@@ -339,14 +342,26 @@ export function LeadDetailSheet({
         <div className="space-y-3 flex-1">
           <div className="flex items-center justify-between border-b border-border/60 pb-2">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Outreach & Approach Logs ({logs.length})
+              Outreach & Approach Logs (
+              {loadingLogs && logs.length === 0
+                ? lead.outreachCount
+                : logs.length}
+              )
             </h3>
             <span className="text-[11px] text-muted-foreground">
               Newest first
             </span>
           </div>
 
-          {logs.length === 0 ? (
+          {loadingLogs ? (
+            <div
+              className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border/80 px-4 py-8 text-xs text-muted-foreground"
+              data-testid="lead-logs-loading"
+            >
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading outreach logs...
+            </div>
+          ) : logs.length === 0 ? (
             <div
               className="rounded-lg border border-dashed border-border/80 px-4 py-8 text-center"
               data-testid="lead-logs-empty"
