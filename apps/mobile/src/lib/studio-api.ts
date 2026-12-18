@@ -1,0 +1,370 @@
+import { API_BASE_URL } from "./api";
+import type { ApiResult } from "./types";
+
+export type StudioFeedFilter = "review" | "all";
+export type VideoOrientation = "vertical" | "horizontal" | "square";
+export type StudioQueueJobStatus =
+  | "queued"
+  | "running"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+export type StudioFeedJobSummary = {
+  id: string;
+  kind: string;
+  status: StudioQueueJobStatus;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  resultSummary: string | null;
+  error: string | null;
+};
+
+export type StudioFeedItem = {
+  id: string;
+  projectSlug: string;
+  projectName: string;
+  title: string;
+  description: string | null;
+  caption: string | null;
+  sourcePrompt: string | null;
+  status: string;
+  mediaUrl: string | null;
+  thumbnailUrl: string | null;
+  durationSeconds: number | null;
+  scheduledFor: number | null;
+  targetPlatforms: string[];
+  tags: string[];
+  formatSlug: string | null;
+  orientation: VideoOrientation;
+  openFixCount: number;
+  attachmentCount: number;
+  pendingJobCount: number;
+  latestJob: StudioFeedJobSummary | null;
+  updatedAt: number;
+};
+
+export type StudioQueueStats = {
+  queueName: string;
+  counts: {
+    queued: number;
+    running: number;
+    done: number;
+    failed: number;
+    cancelled: number;
+    total: number;
+  };
+};
+
+export type StudioQueueJob = {
+  id: string;
+  queueName: string;
+  kind: string;
+  status: StudioQueueJobStatus;
+  priority: string;
+  title: string;
+  projectSlug: string | null;
+  source: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  claimedAt: string | null;
+  claimedBy: string | null;
+  completedAt: string | null;
+  attempts: number;
+  resultSummary: string | null;
+  artifacts: string[] | null;
+  error: string | null;
+};
+
+export type StudioAttachment = {
+  id: string;
+  kind: string;
+  role: string;
+  title: string;
+  notes: string | null;
+  textContent: string | null;
+  fileUrl: string | null;
+  r2Key: string | null;
+  fileName: string | null;
+  contentType: string | null;
+  sizeBytes: number | null;
+  createdAt: number;
+};
+
+export type StudioContentItemDetail = {
+  id: string;
+  projectSlug: string;
+  title: string;
+  description: string | null;
+  mediaType: string;
+  status: string;
+  generatorTool: string;
+  mediaUrl: string | null;
+  r2Key: string | null;
+  thumbnailUrl: string | null;
+  durationSeconds: number | null;
+  targetPlatforms: string[];
+  caption: string | null;
+  tags: string[];
+  scheduledFor: number | null;
+  publishedAt: number | null;
+  publishedUrl: string | null;
+  sourcePrompt: string | null;
+  formatSlug: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type StudioReviewMessage = {
+  id: string;
+  contentItemId: string;
+  authorType: string;
+  authorName: string;
+  kind: string;
+  body: string;
+  clipStartSec: number | null;
+  clipEndSec: number | null;
+  clipLabel: string | null;
+  status: string;
+  createdAt: number;
+};
+
+export type StudioContentDetail = {
+  item: StudioContentItemDetail;
+  messages: StudioReviewMessage[];
+  insights: unknown[];
+  attachments: StudioAttachment[];
+};
+
+export type StudioFeedResponse = {
+  items: StudioFeedItem[];
+  projects: { slug: string; name: string }[];
+  queueStats: StudioQueueStats | null;
+  storageConfigured: boolean;
+};
+
+export type StudioQueueJobsResponse = {
+  jobs: StudioQueueJob[];
+  totalMatched: number;
+  stats: StudioQueueStats | null;
+  storageConfigured: boolean;
+};
+
+export type StudioActionResponse = {
+  item: StudioContentItemDetail;
+  message: StudioReviewMessage;
+  job: StudioQueueJob;
+};
+
+export type StudioScreenMode =
+  | { kind: "feed" }
+  | { kind: "info"; itemId: string };
+
+const STATUS_LABELS: Record<string, string> = {
+  idea: "Idea",
+  generating: "Generating",
+  in_review: "In Review",
+  changes_requested: "Changes Requested",
+  ready: "Ready",
+  scheduled: "Scheduled",
+  posted: "Posted",
+  archived: "Archived",
+};
+
+export function formatStudioStatus(status: string): string {
+  const known = STATUS_LABELS[status];
+  if (known) return known;
+  return status
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+export function resolveStudioMediaUrl(
+  url: string | null | undefined,
+  r2Key?: string | null,
+): string | null {
+  const trimmedUrl = url?.trim();
+  if (trimmedUrl) {
+    if (trimmedUrl.startsWith("http://") || trimmedUrl.startsWith("https://")) {
+      return trimmedUrl;
+    }
+    if (trimmedUrl.startsWith("/")) {
+      return `${API_BASE_URL}${trimmedUrl}`;
+    }
+  }
+  const trimmedKey = r2Key?.trim();
+  if (trimmedKey) {
+    return `${API_BASE_URL}/api/content/media?key=${encodeURIComponent(trimmedKey)}`;
+  }
+  return null;
+}
+
+export function formatScheduledLabel(
+  scheduledFor: number | null | undefined,
+  status: string,
+): string {
+  if (typeof scheduledFor === "number" && Number.isFinite(scheduledFor)) {
+    const date = new Date(scheduledFor);
+    if (Number.isFinite(date.getTime())) {
+      return `Scheduled for ${date.getUTCMonth() + 1}/${date.getUTCDate()}`;
+    }
+  }
+  return formatStudioStatus(status);
+}
+
+export function formatClock(seconds: number): string {
+  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+export function formatClipRange(
+  start: number | null,
+  end: number | null,
+): string | null {
+  const validStart =
+    typeof start === "number" && Number.isFinite(start) && start >= 0
+      ? start
+      : null;
+  const validEnd =
+    typeof end === "number" && Number.isFinite(end) && end >= 0 ? end : null;
+
+  if (validStart === null && validEnd === null) return null;
+  if (validStart === null && validEnd !== null) return formatClock(validEnd);
+  if (validStart !== null && (validEnd === null || validEnd <= validStart)) {
+    return formatClock(validStart);
+  }
+  return `${formatClock(validStart!)} - ${formatClock(validEnd!)}`;
+}
+
+async function parseError(response: Response): Promise<string> {
+  try {
+    const body: unknown = await response.json();
+    if (
+      body &&
+      typeof body === "object" &&
+      "error" in body &&
+      typeof body.error === "string"
+    ) {
+      return body.error;
+    }
+    if (
+      body &&
+      typeof body === "object" &&
+      "message" in body &&
+      typeof body.message === "string"
+    ) {
+      return body.message;
+    }
+  } catch {
+    // ignore invalid JSON body
+  }
+  return `Request failed (${response.status})`;
+}
+
+async function studioRequest<T>(
+  path: string,
+  cookieHeader: string,
+  init: RequestInit = {},
+): Promise<ApiResult<T>> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  headers.set("Origin", API_BASE_URL);
+  if (cookieHeader) {
+    headers.set("Cookie", cookieHeader);
+  }
+
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers,
+      credentials: "include",
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: response.status,
+        error: await parseError(response),
+      };
+    }
+    const data = (await response.json()) as T;
+    return { ok: true, data };
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      status: 0,
+      error:
+        error instanceof Error
+          ? error.message
+          : `Could not reach ${API_BASE_URL}`,
+    };
+  }
+}
+
+export function fetchStudioFeed(
+  cookieHeader: string,
+  filter: StudioFeedFilter = "review",
+): Promise<ApiResult<StudioFeedResponse>> {
+  return studioRequest(
+    `/api/content/studio-feed?filter=${encodeURIComponent(filter)}`,
+    cookieHeader,
+  );
+}
+
+export function fetchStudioContentDetail(
+  cookieHeader: string,
+  id: string,
+): Promise<ApiResult<StudioContentDetail>> {
+  return studioRequest(`/api/content/${encodeURIComponent(id)}`, cookieHeader);
+}
+
+export function fetchStudioProjectJobs(
+  cookieHeader: string,
+  projectSlug: string,
+): Promise<ApiResult<StudioQueueJobsResponse>> {
+  return studioRequest(
+    `/api/queue/jobs?queueName=studio&projectSlug=${encodeURIComponent(projectSlug)}&limit=10`,
+    cookieHeader,
+  );
+}
+
+export function approveStudioVideo(
+  cookieHeader: string,
+  id: string,
+): Promise<ApiResult<StudioActionResponse>> {
+  return studioRequest(
+    `/api/content/${encodeURIComponent(id)}/approve`,
+    cookieHeader,
+    {
+      method: "POST",
+      body: JSON.stringify({}),
+    },
+  );
+}
+
+export function requestStudioChanges(
+  cookieHeader: string,
+  id: string,
+  input: {
+    changes: string;
+    clipStartSec: number | null;
+    clipEndSec: number | null;
+  },
+): Promise<ApiResult<StudioActionResponse>> {
+  return studioRequest(
+    `/api/content/${encodeURIComponent(id)}/request-changes`,
+    cookieHeader,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}

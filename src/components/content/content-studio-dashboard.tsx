@@ -37,6 +37,7 @@ import {
 import type { ContentProjectOption } from "@/lib/content/repo";
 import { ContentBoardView } from "./content-board-view";
 import { ContentCalendarView } from "./content-calendar-view";
+import { ContentFeedView } from "./content-feed-view";
 import { ContentInsightsView } from "./content-insights-view";
 import { ContentItemDialog } from "./content-item-dialog";
 import { ContentMcpDialog } from "./content-mcp-dialog";
@@ -53,6 +54,7 @@ import {
   FolderGit2,
   Kanban,
   Layers,
+  PlaySquare,
   Plus,
   RefreshCw,
   Search,
@@ -117,7 +119,7 @@ interface ContentStudioDashboardProps {
   initialItems: ContentItemWithStats[];
   initialInsights: ContentInsight[];
   initialProjectFilter?: string;
-  initialTab?: "board" | "calendar" | "insights";
+  initialTab?: "board" | "feed" | "calendar" | "insights";
 }
 
 export function ContentStudioDashboard({
@@ -144,9 +146,9 @@ export function ContentStudioDashboard({
     "all",
   );
   const [toolFilter, setToolFilter] = useState<GeneratorTool | "all">("all");
-  const [activeTab, setActiveTab] = useState<"board" | "calendar" | "insights">(
-    initialTab,
-  );
+  const [activeTab, setActiveTab] = useState<
+    "board" | "feed" | "calendar" | "insights"
+  >(initialTab);
   const [dailyTarget, setDailyTarget] = useState<number>(1);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -426,6 +428,30 @@ export function ContentStudioDashboard({
       }),
     );
   };
+
+  const handleItemUpdatedFromFeed = useCallback(
+    (updatedItem: ContentItem, message?: ContentReviewMessage) => {
+      setItems((prev) =>
+        prev.map((item) => {
+          if (item.id !== updatedItem.id) return item;
+          const messageCount = item.messageCount + (message ? 1 : 0);
+          const openFixCount =
+            item.openFixCount +
+            (message &&
+            message.kind === "change_request" &&
+            message.status === "open"
+              ? 1
+              : 0);
+          return mergeItemWithStats(item, {
+            ...updatedItem,
+            messageCount,
+            openFixCount,
+          });
+        }),
+      );
+    },
+    [],
+  );
 
   const handleCreateInsight = async (
     contentItemId: string,
@@ -861,6 +887,17 @@ export function ContentStudioDashboard({
             </Button>
             <Button
               type="button"
+              variant={activeTab === "feed" ? "default" : "ghost"}
+              size="sm"
+              className="h-7 px-2.5 text-xs gap-1.5"
+              onClick={() => setActiveTab("feed")}
+              data-testid="content-tab-feed"
+            >
+              <PlaySquare className="h-3.5 w-3.5" />
+              Feed
+            </Button>
+            <Button
+              type="button"
               variant={activeTab === "calendar" ? "default" : "ghost"}
               size="sm"
               className="h-7 px-2.5 text-xs gap-1.5"
@@ -893,6 +930,13 @@ export function ContentStudioDashboard({
             onSelectItem={(id) => setSelectedItemId(id)}
             onQuickStatusChange={handleQuickStatusChange}
             onNewContentForStatus={(status) => openNewContentDialog({ status })}
+          />
+        ) : activeTab === "feed" ? (
+          <ContentFeedView
+            storageConfigured={initialStorageConfigured}
+            projectFilter={projectFilter}
+            onOpenFullReview={(id) => setSelectedItemId(id)}
+            onItemUpdated={handleItemUpdatedFromFeed}
           />
         ) : activeTab === "calendar" ? (
           <ContentCalendarView

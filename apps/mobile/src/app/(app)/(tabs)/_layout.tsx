@@ -80,6 +80,24 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="studio"
+        options={{
+          title: "Studio",
+          headerShown: false,
+          tabBarIcon: ({ focused, color, size }) => (
+            <TabIcon
+              name={focused ? "play-circle" : "play-circle-outline"}
+              size={size}
+              color={color}
+              focused={focused}
+            />
+          ),
+          tabBarLabel: ({ focused }) => (
+            <TabLabel title="Studio" focused={focused} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="financas"
         options={{
           title: "Finance",
