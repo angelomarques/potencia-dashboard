@@ -325,6 +325,7 @@ export default function StudioFeedScreen() {
           <StudioVideoPlayer
             uri={videoUri}
             posterUri={posterUri}
+            cookieHeader={cookieHeader}
             orientation={effectiveOrientation}
             active={isActive && !infoItem && !menuOpen}
             fit="auto"
@@ -441,6 +442,7 @@ export default function StudioFeedScreen() {
     [
       activeIndex,
       approvingId,
+      cookieHeader,
       detectedOrientations,
       handleApprove,
       handleOpenInfo,

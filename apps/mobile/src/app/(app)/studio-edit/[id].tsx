@@ -226,6 +226,7 @@ export default function StudioEditScreen() {
                 ref={playerRef}
                 uri={resolveStudioMediaUrl(item.mediaUrl, item.r2Key)}
                 posterUri={resolveStudioMediaUrl(item.thumbnailUrl)}
+                cookieHeader={cookieHeader}
                 orientation={orientation}
                 fit="contain"
                 showFullscreenButton={true}
