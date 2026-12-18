@@ -240,6 +240,7 @@ export const leads = sqliteTable(
     source: text("source"),
     status: text("status").notNull().default("new"),
     notes: text("notes"),
+    message: text("message"),
     lastContactedAt: integer("last_contacted_at", { mode: "number" }),
     nextFollowUpAt: integer("next_follow_up_at", { mode: "number" }),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),

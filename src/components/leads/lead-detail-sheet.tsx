@@ -338,6 +338,18 @@ export function LeadDetailSheet({
           </div>
         )}
 
+        {/* Message */}
+        {lead.message && (
+          <div className="space-y-1.5" data-testid="lead-detail-message">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Message
+            </h3>
+            <div className="rounded-lg border border-border/60 bg-card p-3 text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+              {lead.message}
+            </div>
+          </div>
+        )}
+
         {/* Outreach Timeline */}
         <div className="space-y-3 flex-1">
           <div className="flex items-center justify-between border-b border-border/60 pb-2">

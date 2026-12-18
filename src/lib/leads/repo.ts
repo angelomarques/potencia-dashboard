@@ -58,6 +58,7 @@ type LeadDbRow = {
   source: string | null;
   status: string;
   notes: string | null;
+  message: string | null;
   last_contacted_at: number | null;
   next_follow_up_at: number | null;
   created_by: string | null;
@@ -188,6 +189,7 @@ export async function ensureLeadsSchema(): Promise<void> {
         source TEXT,
         status TEXT NOT NULL DEFAULT 'new',
         notes TEXT,
+        message TEXT,
         last_contacted_at INTEGER,
         next_follow_up_at INTEGER,
         created_by TEXT REFERENCES user(id) ON DELETE SET NULL,
@@ -268,6 +270,7 @@ export function mapLeadRow(row: LeadDbRow): LeadWithStats {
     source: row.source ?? null,
     status,
     notes: row.notes ?? null,
+    message: row.message ?? null,
     lastContactedAt:
       row.last_contacted_at != null ? Number(row.last_contacted_at) : null,
     nextFollowUpAt:
@@ -1182,8 +1185,8 @@ export async function createLead(
   await d1Query(
     `INSERT INTO leads (
       id, project_slug, name, role, email, phone, company, website, linkedin_url,
-      source, status, notes, last_contacted_at, next_follow_up_at, created_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      source, status, notes, message, last_contacted_at, next_follow_up_at, created_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       projectSlug,
@@ -1197,6 +1200,7 @@ export async function createLead(
       cleanOptionalText(input.source),
       status,
       cleanOptionalText(input.notes),
+      cleanOptionalText(input.message),
       lastContactedAt,
       input.nextFollowUpAt ?? null,
       input.createdBy ?? null,
@@ -1280,6 +1284,10 @@ export async function updateLead(
       : existing.source;
   const nextNotes =
     input.notes !== undefined ? cleanOptionalText(input.notes) : existing.notes;
+  const nextMessage =
+    input.message !== undefined
+      ? cleanOptionalText(input.message)
+      : existing.message;
   const nextLastContactedAt =
     input.lastContactedAt !== undefined
       ? input.lastContactedAt
@@ -1304,6 +1312,7 @@ export async function updateLead(
          source = ?,
          status = ?,
          notes = ?,
+         message = ?,
          last_contacted_at = ?,
          next_follow_up_at = ?,
          updated_at = ?
@@ -1320,6 +1329,7 @@ export async function updateLead(
       nextSource,
       nextStatus,
       nextNotes,
+      nextMessage,
       nextLastContactedAt,
       nextFollowUpAt,
       now,

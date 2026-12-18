@@ -75,6 +75,7 @@ function createSqliteTestDb(): SqliteDbInstance {
     ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
     ...readMigration("migrations/0006_leads_outbound.sql"),
     ...readMigration("migrations/0007_video_editor.sql"),
+    ...readMigration("migrations/0017_leads_message.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -478,6 +479,41 @@ describe("Leads MCP server (in-memory node:sqlite + InMemoryTransport)", () => {
     // Not found returns clear error
     const notFound = await call("update_lead", { leadId: "lead_does_not_exist" });
     expect(notFound.isError).toBe(true);
+  });
+
+  it("persists, returns, updates, and clears lead message across MCP tools", async () => {
+    const created = await call("create_lead", {
+      projectSlug: "lawa",
+      name: "Helena Pitch",
+      message: "Initial pitch message",
+    });
+    expect(created.isError).toBe(false);
+    const leadId = created.json.lead.id;
+    expect(created.json.lead.message).toBe("Initial pitch message");
+
+    const fetched = await call("get_lead", { leadId });
+    expect(fetched.isError).toBe(false);
+    expect(fetched.json.lead.message).toBe("Initial pitch message");
+
+    const listed = await call("list_leads", { projectSlug: "lawa" });
+    expect(listed.isError).toBe(false);
+    expect(
+      listed.json.leads.find((l: { id: string }) => l.id === leadId)?.message,
+    ).toBe("Initial pitch message");
+
+    const updated = await call("update_lead", {
+      leadId,
+      message: "Updated pitch message",
+    });
+    expect(updated.isError).toBe(false);
+    expect(updated.json.lead.message).toBe("Updated pitch message");
+
+    const cleared = await call("update_lead", {
+      leadId,
+      message: null,
+    });
+    expect(cleared.isError).toBe(false);
+    expect(cleared.json.lead.message).toBeNull();
   });
 
   it("log_approach derives status correctly, updates last_contacted_at, and defaults approachedAt to now", async () => {

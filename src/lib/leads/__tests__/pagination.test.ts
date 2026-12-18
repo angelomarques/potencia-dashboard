@@ -87,6 +87,7 @@ function createSqliteTestDb(): SqliteDbInstance {
     ...readMigration("migrations/0005_kanban_mcp_tokens.sql"),
     ...readMigration("migrations/0006_leads_outbound.sql"),
     ...readMigration("migrations/0007_video_editor.sql"),
+    ...readMigration("migrations/0017_leads_message.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -171,6 +172,7 @@ describe("Leads server pagination, SQL report parity, and API routes", () => {
       phone: "+55 11 91111-1111",
       source: "LinkedIn",
       status: "contacted",
+      message: "Pitch sent to Alice",
       nextFollowUpAt: now - 60_000, // overdue
     });
 
@@ -229,6 +231,7 @@ describe("Leads server pagination, SQL report parity, and API routes", () => {
     // Follow-up filters
     const overdue = await listLeadsPage({ followUp: "overdue", now });
     expect(overdue.leads.map((l) => l.id)).toEqual([a.lead.id]);
+    expect(overdue.leads[0]?.message).toBe("Pitch sent to Alice");
 
     const upcoming = await listLeadsPage({ followUp: "upcoming", now });
     expect(upcoming.total).toBe(2);

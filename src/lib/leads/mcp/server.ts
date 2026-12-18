@@ -98,6 +98,7 @@ function formatLead(lead: LeadWithStats | Lead) {
     source: lead.source,
     status: lead.status,
     notes: lead.notes,
+    message: lead.message,
     createdBy: lead.createdBy,
     lastContactedAt:
       lead.lastContactedAt != null
@@ -348,6 +349,7 @@ export function createLeadsMcpServer(actor: KanbanMcpActor): McpServer {
           .optional()
           .describe("Initial lead status. Defaults to 'new' (or derived if initialApproach provided)."),
         notes: z.string().max(5000).optional().describe("Freeform notes or summary."),
+        message: z.string().max(10000).optional().describe("Lead-level message or pitch text."),
         nextFollowUpAt: z
           .union([z.string(), z.number()])
           .optional()
@@ -440,6 +442,7 @@ export function createLeadsMcpServer(actor: KanbanMcpActor): McpServer {
           source: args.source,
           status: args.status,
           notes: args.notes,
+          message: args.message,
           nextFollowUpAt: parsedFollowUp.value ?? null,
           createdBy: actor.userId,
           initialApproach,
@@ -475,6 +478,7 @@ export function createLeadsMcpServer(actor: KanbanMcpActor): McpServer {
         source: z.string().max(100).nullable().optional(),
         status: z.enum(LEAD_STATUSES).optional(),
         notes: z.string().max(5000).nullable().optional(),
+        message: z.string().max(10000).nullable().optional().describe("Lead-level message or pitch text (null to clear)."),
         nextFollowUpAt: z
           .union([z.string(), z.number()])
           .nullable()
@@ -530,6 +534,7 @@ export function createLeadsMcpServer(actor: KanbanMcpActor): McpServer {
           source: args.source,
           status: args.status,
           notes: args.notes,
+          message: args.message,
           nextFollowUpAt: parsedFollowUp,
           lastContactedAt: parsedLastContacted,
         });

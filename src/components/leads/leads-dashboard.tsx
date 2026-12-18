@@ -1422,6 +1422,8 @@ export function LeadsDashboard({
                       </button>
                     </th>
 
+                    <th scope="col">Message</th>
+
                     <th
                       scope="col"
                       data-type="number"
@@ -1645,6 +1647,22 @@ export function LeadsDashboard({
                               ))}
                             </SelectContent>
                           </Select>
+                        </td>
+
+                        {/* Message */}
+                        <td data-testid="lead-message-cell">
+                          {lead.message ? (
+                            <p
+                              className="line-clamp-2 max-w-[240px] min-w-[160px] text-xs text-muted-foreground"
+                              title={lead.message}
+                            >
+                              {lead.message}
+                            </p>
+                          ) : (
+                            <span className="text-xs text-muted-foreground/60">
+                              —
+                            </span>
+                          )}
                         </td>
 
                         {/* Last Approached & Outreach Count */}

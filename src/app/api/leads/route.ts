@@ -195,6 +195,7 @@ export async function POST(request: NextRequest) {
       source: body?.source,
       status: isValidLeadStatus(body?.status) ? body.status : "new",
       notes: body?.notes,
+      message: body?.message,
       nextFollowUpAt:
         typeof body?.nextFollowUpAt === "number" ? body.nextFollowUpAt : null,
       createdBy: session.user.id,
