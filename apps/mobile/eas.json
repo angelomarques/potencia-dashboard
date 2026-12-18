@@ -4,7 +4,17 @@
     "appVersionSource": "local"
   },
   "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "pnpm": "12.6.0",
+      "android": {
+        "buildType": "apk"
+      }
+    },
     "preview": {
+      "distribution": "internal",
+      "pnpm": "12.6.0",
       "android": {
         "buildType": "apk"
       },
@@ -13,6 +23,7 @@
       }
     },
     "production": {
+      "pnpm": "12.6.0",
       "android": {
         "buildType": "app-bundle"
       },

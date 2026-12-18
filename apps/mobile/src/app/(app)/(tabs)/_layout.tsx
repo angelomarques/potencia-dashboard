@@ -97,23 +97,6 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="youtube"
-        options={{
-          title: "YouTube",
-          tabBarIcon: ({ focused, color, size }) => (
-            <TabIcon
-              name="logo-youtube"
-              size={size}
-              color={color}
-              focused={focused}
-            />
-          ),
-          tabBarLabel: ({ focused }) => (
-            <TabLabel title="YouTube" focused={focused} />
-          ),
-        }}
-      />
-      <Tabs.Screen
         name="account"
         options={{
           title: "Account",

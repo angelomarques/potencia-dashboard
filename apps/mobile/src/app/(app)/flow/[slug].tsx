@@ -1,4 +1,4 @@
-import { Link, router, useLocalSearchParams, useNavigation } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { use, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import {
@@ -22,7 +22,7 @@ import {
 } from "../../../lib/production-graph";
 import { resource } from "../../../lib/resource";
 import { useAuthenticatedSession } from "../../../lib/session-context";
-import { colors, space } from "../../../lib/theme";
+import { space } from "../../../lib/theme";
 import type { ProductionNode, ProductionNodeStatus } from "../../../lib/types";
 
 const STATUSES: ProductionNodeStatus[] = ["idle", "in_progress", "done"];
@@ -156,13 +156,6 @@ export default function ProductionFlowScreen() {
           </View>
         ))}
       </ScrollView>
-      <Link href="/youtube" asChild>
-        <Pressable>
-          <Text style={{ color: colors.primary, fontWeight: "700" }}>
-            YouTube queue
-          </Text>
-        </Pressable>
-      </Link>
     </Screen>
   );
 }

@@ -13,8 +13,6 @@ import type {
   ProductionNode,
   SessionUser,
   VideoComposition,
-  YoutubeChannel,
-  YoutubeVideo,
 } from "./types";
 
 function defaultApiBase(): string {
@@ -426,74 +424,5 @@ export function moveCard(
     method: "POST",
     cookieHeader,
     body: JSON.stringify(input),
-  });
-}
-
-export function fetchYoutubeChannels(
-  cookieHeader: string,
-): Promise<ApiResult<{ channels: YoutubeChannel[] }>> {
-  return request("/api/youtube/channels", { cookieHeader });
-}
-
-export function createYoutubeChannel(
-  cookieHeader: string,
-  input: { name: string; handle?: string; notes?: string },
-): Promise<ApiResult<{ channel: YoutubeChannel }>> {
-  return request("/api/youtube/channels", {
-    method: "POST",
-    cookieHeader,
-    body: JSON.stringify(input),
-  });
-}
-
-export function fetchYoutubeVideos(
-  cookieHeader: string,
-  channelId: string,
-): Promise<ApiResult<{ videos: YoutubeVideo[] }>> {
-  return request(
-    `/api/youtube/videos?channelId=${encodeURIComponent(channelId)}`,
-    { cookieHeader },
-  );
-}
-
-export function createYoutubeVideo(
-  cookieHeader: string,
-  input: { channelId: string; title: string; episode?: string },
-): Promise<ApiResult<{ video: YoutubeVideo }>> {
-  return request("/api/youtube/videos", {
-    method: "POST",
-    cookieHeader,
-    body: JSON.stringify(input),
-  });
-}
-
-export function fetchYoutubeVideo(
-  cookieHeader: string,
-  videoId: string,
-): Promise<ApiResult<{ video: YoutubeVideo }>> {
-  return request(`/api/youtube/videos/${encodeURIComponent(videoId)}`, {
-    cookieHeader,
-  });
-}
-
-export function publishYoutubeVideo(
-  cookieHeader: string,
-  videoId: string,
-  dryRun: boolean,
-): Promise<ApiResult<unknown>> {
-  return request(`/api/youtube/videos/${encodeURIComponent(videoId)}/publish`, {
-    method: "POST",
-    cookieHeader,
-    body: JSON.stringify({ dryRun }),
-  });
-}
-
-export function deleteYoutubeVideo(
-  cookieHeader: string,
-  videoId: string,
-): Promise<ApiResult<{ ok: boolean }>> {
-  return request(`/api/youtube/videos/${encodeURIComponent(videoId)}`, {
-    method: "DELETE",
-    cookieHeader,
   });
 }

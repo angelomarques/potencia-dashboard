@@ -18,14 +18,13 @@ import {
   BarChart3,
   Bot,
   Clapperboard,
+  FileText,
   FolderKanban,
   HelpCircle,
   Home,
   Landmark,
   LogOut,
-  Palette,
   Send,
-  Video,
 } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { cn } from "@/lib/utils";
@@ -58,10 +57,10 @@ const NAV_ITEMS = [
     iconClass: "text-violet-500",
   },
   {
-    href: "/youtube",
-    label: "YouTube",
-    icon: Video,
-    iconClass: "text-red-500",
+    href: "/cms",
+    label: "CMS",
+    icon: FileText,
+    iconClass: "text-sky-500",
   },
   {
     href: "/analytics",
@@ -74,12 +73,6 @@ const NAV_ITEMS = [
     label: "Help center",
     icon: HelpCircle,
     iconClass: "text-blue-500",
-  },
-  {
-    href: "/daisy",
-    label: "Daisy",
-    icon: Palette,
-    iconClass: "text-pink-500",
   },
   {
     href: "/mcps",

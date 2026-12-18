@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { useLocalSearchParams, useNavigation } from "expo-router";
 import { use, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import {
@@ -80,8 +80,7 @@ export default function VideoEditorScreen() {
     <Screen>
       <Heading testID="video-editor-heading">{session.node.title}</Heading>
       <Subcopy>
-        Draft {session.video.id}. Trim clips and captions here, then publish
-        from the YouTube queue after export.
+        Draft {session.video.id}. Trim clips and captions here before export.
       </Subcopy>
       <ErrorBanner message={error} />
       <ScrollView contentContainerStyle={{ gap: space.md, paddingBottom: 40 }}>
@@ -160,11 +159,6 @@ export default function VideoEditorScreen() {
             }}
           />
         </Card>
-        <Button
-          label="Open YouTube video"
-          variant="ghost"
-          onPress={() => router.push(`/video/${session.video.id}`)}
-        />
         <Subcopy>
           Device export (ffmpeg concat + captions) is Android-only and uploads
           onto this draft. Web Playwright covers the flow and captions, not
