@@ -72,6 +72,12 @@ const CONTENT_MCP_TOOLS: Array<{
       "Fetch full item details along with review messages, insights, and attached inputs.",
   },
   {
+    name: "create_content_upload_url",
+    highlighted: true,
+    description:
+      "Generate a presigned R2 PUT URL to upload rendered videos, thumbnails, or reference files (up to 100 MB).",
+  },
+  {
     name: "list_content_attachments",
     highlighted: true,
     description:
