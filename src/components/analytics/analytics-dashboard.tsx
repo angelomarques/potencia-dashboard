@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity,
@@ -30,6 +30,10 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  InfiniteScrollSentinel,
+  type PaginatedFeedStatus,
+} from "@/components/ui/infinite-scroll-sentinel";
 import { Input } from "@/components/ui/input";
 import {
   formatCompactNumber,
@@ -40,10 +44,12 @@ import {
   PLATFORM_META,
 } from "@/lib/analytics/platforms";
 import {
+  ANALYTICS_CONTENT_PAGE_SIZE,
   CONTENT_TYPES,
   DATE_RANGES,
   SOCIAL_PLATFORMS,
   type AccountSummaryRow,
+  type AnalyticsContentSortKey,
   type AnalyticsKpiCard,
   type AnalyticsProjectOption,
   type AnalyticsQuery,
@@ -67,13 +73,6 @@ interface AnalyticsDashboardProps {
 }
 
 type StudioTab = "overview" | "content" | "accounts";
-type ContentSortKey =
-  | "views"
-  | "likes"
-  | "comments"
-  | "shares"
-  | "watchTimeMinutes"
-  | "publishedOn";
 
 const RANGE_LABELS: Record<AnalyticsRange, string> = {
   "7d": "7D",
@@ -213,17 +212,45 @@ export function AnalyticsDashboard({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  // Content tab filter/sort states
+  // Content tab filter/sort & paginated feed states
   const [contentSearch, setContentSearch] = useState("");
+  const [debouncedContentSearch, setDebouncedContentSearch] = useState("");
   const [contentTypeFilter, setContentTypeFilter] = useState<ContentType | "all">("all");
-  const [contentSortKey, setContentSortKey] = useState<ContentSortKey>("views");
+  const [contentSortKey, setContentSortKey] = useState<AnalyticsContentSortKey>("views");
   const [contentSortDir, setContentSortDir] = useState<"asc" | "desc">("desc");
+  const [contentFeed, setContentFeed] = useState<{
+    baseScreen: AnalyticsScreen;
+    rows: TopContentRow[];
+    total: number;
+    hasMore: boolean;
+    status: PaginatedFeedStatus;
+  } | null>(null);
 
   const requestSeqRef = useRef(0);
+  const contentAbortRef = useRef<AbortController | null>(null);
+  const contentRequestSeqRef = useRef(0);
+  const failedContentFetchModeRef = useRef<"reload" | "load-more">("load-more");
 
   const screen = overrideState?.base === initial ? overrideState.current : initial;
   const { report, accounts, projects, storageConfigured } = screen;
   const { query, window: reportWindow, overview } = report;
+
+  const hasLocalContentFilters =
+    debouncedContentSearch.trim().length > 0 ||
+    contentTypeFilter !== "all" ||
+    contentSortKey !== "views" ||
+    contentSortDir !== "desc";
+
+  const activeFeed =
+    contentFeed && (contentFeed.baseScreen === screen || hasLocalContentFilters)
+      ? contentFeed
+      : null;
+  const contentRows = activeFeed ? activeFeed.rows : report.topContent;
+  const contentTotal = activeFeed ? activeFeed.total : screen.contentTotal;
+  const contentHasMore = activeFeed ? activeFeed.hasMore : screen.contentHasMore;
+  const contentStatus: PaginatedFeedStatus = activeFeed
+    ? activeFeed.status
+    : { kind: "idle" };
 
   const activeMetric = report.kpis.some((kpi) => kpi.key === selectedMetric)
     ? selectedMetric
@@ -308,6 +335,230 @@ export function AnalyticsDashboard({
     [hasExplicitAsOf],
   );
 
+  const beginContentFeedStatus = useCallback(
+    (
+      baseScreen: AnalyticsScreen,
+      mode: "reload" | "load-more",
+      preserveExistingRows = false,
+    ) => {
+      setContentFeed((prev) => {
+        const usePrev =
+          prev !== null && (prev.baseScreen === baseScreen || preserveExistingRows);
+        return {
+          baseScreen,
+          rows: usePrev ? prev.rows : baseScreen.report.topContent,
+          total: usePrev ? prev.total : baseScreen.contentTotal,
+          hasMore: usePrev ? prev.hasMore : baseScreen.contentHasMore,
+          status: { kind: mode === "reload" ? "reloading" : "loading-more" },
+        };
+      });
+    },
+    [],
+  );
+
+  const fetchContentPage = useCallback(
+    async ({
+      targetQuery,
+      baseScreen,
+      search,
+      contentType,
+      sortBy,
+      sortDir,
+      offset,
+      mode,
+    }: {
+      targetQuery: AnalyticsQuery;
+      baseScreen: AnalyticsScreen;
+      search: string;
+      contentType: ContentType | "all";
+      sortBy: AnalyticsContentSortKey;
+      sortDir: "asc" | "desc";
+      offset: number;
+      mode: "reload" | "load-more";
+    }) => {
+      if (!storageConfigured) return;
+      contentAbortRef.current?.abort();
+      const controller = new AbortController();
+      contentAbortRef.current = controller;
+      const seq = ++contentRequestSeqRef.current;
+
+      try {
+        const params = new URLSearchParams();
+        params.set("paginated", "1");
+        params.set("limit", String(ANALYTICS_CONTENT_PAGE_SIZE));
+        params.set("offset", String(offset));
+        if (targetQuery.platform !== "all") {
+          params.set("platform", targetQuery.platform);
+        }
+        if (targetQuery.projectSlug) {
+          params.set("projectSlug", targetQuery.projectSlug);
+        }
+        if (targetQuery.accountId) {
+          params.set("accountId", targetQuery.accountId);
+        }
+        params.set("asOf", targetQuery.asOf);
+        if (contentType !== "all") {
+          params.set("contentType", contentType);
+        }
+        const trimmedSearch = search.trim();
+        if (trimmedSearch) {
+          params.set("q", trimmedSearch);
+        }
+        params.set("sortBy", sortBy);
+        params.set("sortDir", sortDir);
+
+        const res = await fetch(`/api/analytics/content?${params.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || "Failed to load content items");
+        }
+        if (seq !== contentRequestSeqRef.current || controller.signal.aborted) {
+          return;
+        }
+
+        const fetchedRows = Array.isArray(data?.rows)
+          ? (data.rows as TopContentRow[])
+          : [];
+        const nextTotal =
+          typeof data?.total === "number" ? data.total : fetchedRows.length;
+        const nextHasMore = Boolean(data?.hasMore);
+
+        setContentFeed((prev) => {
+          const prevRows = prev ? prev.rows : baseScreen.report.topContent;
+          let nextRows: TopContentRow[];
+          if (mode === "reload") {
+            nextRows = fetchedRows;
+          } else {
+            const seen = new Set(prevRows.map((row) => row.id));
+            nextRows = [...prevRows];
+            for (const row of fetchedRows) {
+              if (!seen.has(row.id)) {
+                seen.add(row.id);
+                nextRows.push(row);
+              }
+            }
+          }
+          return {
+            baseScreen,
+            rows: nextRows,
+            total: nextTotal,
+            hasMore: nextHasMore,
+            status: { kind: "idle" },
+          };
+        });
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        if (seq === contentRequestSeqRef.current) {
+          failedContentFetchModeRef.current = mode;
+          setContentFeed((prev) => ({
+            baseScreen,
+            rows: prev ? prev.rows : baseScreen.report.topContent,
+            total: prev ? prev.total : baseScreen.contentTotal,
+            hasMore: prev ? prev.hasMore : baseScreen.contentHasMore,
+            status: {
+              kind: "error",
+              message:
+                err instanceof Error ? err.message : "Failed to load content items",
+            },
+          }));
+        }
+      }
+    },
+    [storageConfigured],
+  );
+
+  const latestContentParamsRef = useRef({
+    screen,
+    contentSearch,
+    debouncedContentSearch,
+    contentTypeFilter,
+    contentSortKey,
+    contentSortDir,
+  });
+
+  useEffect(() => {
+    latestContentParamsRef.current = {
+      screen,
+      contentSearch,
+      debouncedContentSearch,
+      contentTypeFilter,
+      contentSortKey,
+      contentSortDir,
+    };
+  }, [
+    screen,
+    contentSearch,
+    debouncedContentSearch,
+    contentTypeFilter,
+    contentSortKey,
+    contentSortDir,
+  ]);
+
+  useEffect(() => {
+    if (contentSearch === debouncedContentSearch) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedContentSearch(contentSearch);
+      const latest = latestContentParamsRef.current;
+      if (!storageConfigured) return;
+      beginContentFeedStatus(latest.screen, "reload");
+      void fetchContentPage({
+        targetQuery: latest.screen.report.query,
+        baseScreen: latest.screen,
+        search: contentSearch,
+        contentType: latest.contentTypeFilter,
+        sortBy: latest.contentSortKey,
+        sortDir: latest.contentSortDir,
+        offset: 0,
+        mode: "reload",
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [
+    contentSearch,
+    debouncedContentSearch,
+    storageConfigured,
+    beginContentFeedStatus,
+    fetchContentPage,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      contentAbortRef.current?.abort();
+    };
+  }, []);
+
+  const prevInitialRef = useRef(initial);
+  useEffect(() => {
+    if (prevInitialRef.current === initial) return;
+    prevInitialRef.current = initial;
+    if (!storageConfigured) return;
+    const latest = latestContentParamsRef.current;
+    const hasLocal =
+      latest.debouncedContentSearch.trim().length > 0 ||
+      latest.contentTypeFilter !== "all" ||
+      latest.contentSortKey !== "views" ||
+      latest.contentSortDir !== "desc";
+    if (!hasLocal) return;
+    void fetchContentPage({
+      targetQuery: initial.report.query,
+      baseScreen: initial,
+      search: latest.debouncedContentSearch,
+      contentType: latest.contentTypeFilter,
+      sortBy: latest.contentSortKey,
+      sortDir: latest.contentSortDir,
+      offset: 0,
+      mode: "reload",
+    });
+  }, [initial, storageConfigured, fetchContentPage]);
+
   const fetchOverview = useCallback(
     async (targetQuery: AnalyticsQuery) => {
       if (!storageConfigured) return;
@@ -323,7 +574,31 @@ export function AnalyticsDashboard({
           throw new Error(data?.error || "Failed to refresh analytics");
         }
         if (seq === requestSeqRef.current) {
-          setOverrideState({ base: initial, current: data as AnalyticsScreen });
+          const nextScreen = data as AnalyticsScreen;
+          setOverrideState({ base: initial, current: nextScreen });
+          const latest = latestContentParamsRef.current;
+          const hasLocal =
+            latest.debouncedContentSearch.trim().length > 0 ||
+            latest.contentTypeFilter !== "all" ||
+            latest.contentSortKey !== "views" ||
+            latest.contentSortDir !== "desc";
+          if (hasLocal) {
+            beginContentFeedStatus(nextScreen, "reload", true);
+            void fetchContentPage({
+              targetQuery: nextScreen.report.query,
+              baseScreen: nextScreen,
+              search: latest.debouncedContentSearch,
+              contentType: latest.contentTypeFilter,
+              sortBy: latest.contentSortKey,
+              sortDir: latest.contentSortDir,
+              offset: 0,
+              mode: "reload",
+            });
+          } else {
+            contentAbortRef.current?.abort();
+            contentRequestSeqRef.current += 1;
+            setContentFeed(null);
+          }
         }
       } catch (err) {
         if (seq === requestSeqRef.current) {
@@ -335,7 +610,7 @@ export function AnalyticsDashboard({
         }
       }
     },
-    [storageConfigured, buildSearchParams, initial],
+    [storageConfigured, buildSearchParams, initial, beginContentFeedStatus, fetchContentPage],
   );
 
   const applyFilters = useCallback(
@@ -430,48 +705,110 @@ export function AnalyticsDashboard({
     for (const item of report.topContent) {
       found.add(item.contentType);
     }
+    for (const item of contentRows) {
+      found.add(item.contentType);
+    }
+    if (contentTypeFilter !== "all") {
+      found.add(contentTypeFilter);
+    }
     if (query.platform !== "all") {
       for (const ct of PLATFORM_META[query.platform].defaultContentTypes) {
         found.add(ct);
       }
     }
     return CONTENT_TYPES.filter((ct) => found.has(ct));
-  }, [report.topContent, query.platform]);
+  }, [report.topContent, contentRows, contentTypeFilter, query.platform]);
 
-  const filteredContent = useMemo(() => {
-    const q = contentSearch.trim().toLowerCase();
-    const list = report.topContent.filter((item) => {
-      if (contentTypeFilter !== "all" && item.contentType !== contentTypeFilter) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.accountDisplayName.toLowerCase().includes(q) ||
-        item.accountHandle.toLowerCase().includes(q) ||
-        item.externalId.toLowerCase().includes(q)
-      );
-    });
-
-    const sorted = [...list].sort((a, b) => {
-      let cmp = 0;
-      if (contentSortKey === "publishedOn") {
-        cmp = a.publishedOn.localeCompare(b.publishedOn);
-      } else {
-        cmp = a[contentSortKey] - b[contentSortKey];
-      }
-      return contentSortDir === "asc" ? cmp : -cmp;
-    });
-    return sorted;
-  }, [report.topContent, contentSearch, contentTypeFilter, contentSortKey, contentSortDir]);
-
-  const toggleContentSort = (key: ContentSortKey) => {
-    if (contentSortKey === key) {
-      setContentSortDir((prev) => (prev === "desc" ? "asc" : "desc"));
-    } else {
-      setContentSortKey(key);
-      setContentSortDir("desc");
+  const handleContentTypeChange = (nextType: ContentType | "all") => {
+    if (nextType === contentTypeFilter) return;
+    setContentTypeFilter(nextType);
+    if (contentSearch !== debouncedContentSearch) {
+      setDebouncedContentSearch(contentSearch);
     }
+    if (!storageConfigured) return;
+    beginContentFeedStatus(screen, "reload");
+    void fetchContentPage({
+      targetQuery: query,
+      baseScreen: screen,
+      search: contentSearch,
+      contentType: nextType,
+      sortBy: contentSortKey,
+      sortDir: contentSortDir,
+      offset: 0,
+      mode: "reload",
+    });
+  };
+
+  const loadMoreContent = useCallback(() => {
+    if (!storageConfigured) return;
+    if (contentStatus.kind === "loading-more" || contentStatus.kind === "reloading") {
+      return;
+    }
+    if (
+      contentStatus.kind === "error" &&
+      failedContentFetchModeRef.current === "reload"
+    ) {
+      beginContentFeedStatus(screen, "reload");
+      void fetchContentPage({
+        targetQuery: query,
+        baseScreen: screen,
+        search: debouncedContentSearch,
+        contentType: contentTypeFilter,
+        sortBy: contentSortKey,
+        sortDir: contentSortDir,
+        offset: 0,
+        mode: "reload",
+      });
+      return;
+    }
+    if (!contentHasMore) return;
+    beginContentFeedStatus(screen, "load-more");
+    void fetchContentPage({
+      targetQuery: query,
+      baseScreen: screen,
+      search: debouncedContentSearch,
+      contentType: contentTypeFilter,
+      sortBy: contentSortKey,
+      sortDir: contentSortDir,
+      offset: contentRows.length,
+      mode: "load-more",
+    });
+  }, [
+    storageConfigured,
+    contentStatus.kind,
+    contentHasMore,
+    beginContentFeedStatus,
+    fetchContentPage,
+    screen,
+    query,
+    debouncedContentSearch,
+    contentTypeFilter,
+    contentSortKey,
+    contentSortDir,
+    contentRows.length,
+  ]);
+
+  const toggleContentSort = (key: AnalyticsContentSortKey) => {
+    const nextKey = key;
+    const nextDir: "asc" | "desc" =
+      contentSortKey === key ? (contentSortDir === "desc" ? "asc" : "desc") : "desc";
+    setContentSortKey(nextKey);
+    setContentSortDir(nextDir);
+    if (contentSearch !== debouncedContentSearch) {
+      setDebouncedContentSearch(contentSearch);
+    }
+    if (!storageConfigured) return;
+    beginContentFeedStatus(screen, "reload");
+    void fetchContentPage({
+      targetQuery: query,
+      baseScreen: screen,
+      search: contentSearch,
+      contentType: contentTypeFilter,
+      sortBy: nextKey,
+      sortDir: nextDir,
+      offset: 0,
+      mode: "reload",
+    });
   };
 
   const handleDeleteAccount = async (account: AccountSummaryRow) => {
@@ -726,7 +1063,7 @@ export function AnalyticsDashboard({
               { id: "overview", label: "Overview" },
               {
                 id: "content",
-                label: `Content (${report.topContent.length})`,
+                label: `Content (${contentTotal})`,
               },
               {
                 id: "accounts",
@@ -1132,7 +1469,12 @@ export function AnalyticsDashboard({
           <CardHeader className="gap-4 pb-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <CardTitle className="text-base font-semibold">Content Library</CardTitle>
+                <div className="flex items-center gap-2">
+                  <CardTitle className="text-base font-semibold">Content Library</CardTitle>
+                  {contentStatus.kind === "reloading" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+                  ) : null}
+                </div>
                 <CardDescription className="text-xs">
                   Compare views, engagement, watch time, and CTR across synced content items
                 </CardDescription>
@@ -1151,7 +1493,7 @@ export function AnalyticsDashboard({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setContentTypeFilter("all")}
+                onClick={() => handleContentTypeChange("all")}
                 className={cn(
                   "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
                   contentTypeFilter === "all"
@@ -1165,7 +1507,7 @@ export function AnalyticsDashboard({
                 <button
                   key={ct}
                   type="button"
-                  onClick={() => setContentTypeFilter(ct)}
+                  onClick={() => handleContentTypeChange(ct)}
                   className={cn(
                     "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
                     contentTypeFilter === ct
@@ -1179,9 +1521,11 @@ export function AnalyticsDashboard({
             </div>
           </CardHeader>
           <CardContent>
-            {filteredContent.length === 0 ? (
+            {contentRows.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-4 py-10 text-center text-sm text-muted-foreground">
-                No matching content items found.
+                {contentStatus.kind === "reloading"
+                  ? "Loading content items..."
+                  : "No matching content items found."}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -1242,7 +1586,7 @@ export function AnalyticsDashboard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
-                    {filteredContent.map((item: TopContentRow) => (
+                    {contentRows.map((item: TopContentRow) => (
                       <tr key={item.id} className="hover:bg-muted/35">
                         <td className="py-2.5 pr-3">
                           <div className="flex items-center gap-1.5 font-medium text-foreground">
@@ -1307,6 +1651,15 @@ export function AnalyticsDashboard({
                 </table>
               </div>
             )}
+            <InfiniteScrollSentinel
+              hasMore={contentHasMore}
+              status={contentStatus}
+              loadedCount={contentRows.length}
+              totalCount={contentTotal}
+              itemLabel="items"
+              onLoadMore={loadMoreContent}
+              testIdPrefix="analytics-content"
+            />
           </CardContent>
         </Card>
       ) : null}

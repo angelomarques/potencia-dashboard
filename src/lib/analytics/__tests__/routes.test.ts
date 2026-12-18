@@ -12,6 +12,7 @@ vi.mock("@/lib/analytics/repo", () => ({
   deleteDailySnapshot: vi.fn(),
   listAccounts: vi.fn(),
   listContentItems: vi.fn(),
+  listContentItemsPage: vi.fn(),
   listDailySnapshots: vi.fn(),
   loadAnalyticsScreen: vi.fn(),
   upsertAccount: vi.fn(),
@@ -27,6 +28,7 @@ import {
   deleteDailySnapshot,
   listAccounts,
   listContentItems,
+  listContentItemsPage,
   listDailySnapshots,
   loadAnalyticsScreen,
   upsertAccount,
@@ -47,6 +49,7 @@ describe("analytics API route", () => {
     vi.mocked(listAccounts).mockReset();
     vi.mocked(listDailySnapshots).mockReset();
     vi.mocked(listContentItems).mockReset();
+    vi.mocked(listContentItemsPage).mockReset();
     vi.mocked(upsertAccount).mockReset();
     vi.mocked(upsertDailySnapshot).mockReset();
     vi.mocked(upsertContentItem).mockReset();
@@ -92,7 +95,14 @@ describe("analytics API route", () => {
   });
 
   it("loads overview on GET /api/analytics and /api/analytics/overview with query params", async () => {
-    const mockScreen = { storageConfigured: true, accounts: [], projects: [], report: {} };
+    const mockScreen = {
+      storageConfigured: true,
+      accounts: [],
+      projects: [],
+      report: {},
+      contentTotal: 0,
+      contentHasMore: false,
+    };
     vi.mocked(loadAnalyticsScreen).mockResolvedValue(mockScreen as never);
 
     const resRoot = await GET(
@@ -172,6 +182,85 @@ describe("analytics API route", () => {
       contentType: "reel",
       limit: 10,
     });
+  });
+
+  it("returns paginated enriched content rows when paginated=1 or offset is provided", async () => {
+    vi.mocked(listContentItemsPage).mockResolvedValue({
+      items: [{ id: "cnt_2" }] as never,
+      rows: [{ id: "cnt_2", engagement: 25, engagementRatePct: 5 }] as never,
+      total: 80,
+      hasMore: true,
+      nextOffset: 75,
+    });
+
+    const res = await GET(
+      new NextRequest(
+        "http://localhost/api/analytics/content?paginated=1&limit=25&offset=50&asOf=2026-03-15&q=lawa&contentType=video&sortBy=watchTimeMinutes&sortDir=asc&platform=youtube&project=lawa&account=soc_1",
+      ),
+      { params: Promise.resolve({ segments: ["content"] }) },
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      contentItems: [{ id: "cnt_2" }],
+      rows: [{ id: "cnt_2", engagement: 25, engagementRatePct: 5 }],
+      total: 80,
+      hasMore: true,
+      nextOffset: 75,
+    });
+    expect(listContentItemsPage).toHaveBeenCalledWith("user_1", {
+      accountId: "soc_1",
+      platform: "youtube",
+      projectSlug: "lawa",
+      contentType: "video",
+      asOf: "2026-03-15",
+      search: "lawa",
+      sortBy: "watchTimeMinutes",
+      sortDir: "asc",
+      limit: 25,
+      offset: 50,
+    });
+
+    const offsetOnlyRes = await GET(
+      new NextRequest("http://localhost/api/analytics/content?offset=0"),
+      { params: Promise.resolve({ segments: ["content"] }) },
+    );
+    expect(offsetOnlyRes.status).toBe(200);
+    expect(listContentItemsPage).toHaveBeenLastCalledWith("user_1", {
+      accountId: undefined,
+      platform: undefined,
+      projectSlug: undefined,
+      contentType: undefined,
+      asOf: undefined,
+      search: undefined,
+      sortBy: undefined,
+      sortDir: undefined,
+      limit: undefined,
+      offset: 0,
+    });
+
+    const badOffset = await GET(
+      new NextRequest("http://localhost/api/analytics/content?paginated=1&offset=-1"),
+      { params: Promise.resolve({ segments: ["content"] }) },
+    );
+    expect(badOffset.status).toBe(400);
+
+    const badSortBy = await GET(
+      new NextRequest("http://localhost/api/analytics/content?paginated=1&sortBy=invalid"),
+      { params: Promise.resolve({ segments: ["content"] }) },
+    );
+    expect(badSortBy.status).toBe(400);
+
+    const badSortDir = await GET(
+      new NextRequest("http://localhost/api/analytics/content?paginated=1&sortDir=sideways"),
+      { params: Promise.resolve({ segments: ["content"] }) },
+    );
+    expect(badSortDir.status).toBe(400);
+
+    const badAsOf = await GET(
+      new NextRequest("http://localhost/api/analytics/content?paginated=1&asOf=not-a-date"),
+      { params: Promise.resolve({ segments: ["content"] }) },
+    );
+    expect(badAsOf.status).toBe(400);
   });
 
   it("upserts account, snapshot, and content item on POST with 201", async () => {

@@ -1,3 +1,22 @@
+export const LEADS_PAGE_SIZE = 50;
+export const LEAD_LOGS_PAGE_SIZE = 50;
+
+export const LEAD_FOLLOW_UP_FILTERS = ["all", "overdue", "upcoming"] as const;
+export type LeadFollowUpFilter = (typeof LEAD_FOLLOW_UP_FILTERS)[number];
+
+export const LEAD_SORT_COLUMNS = [
+  "default",
+  "name",
+  "project",
+  "company",
+  "status",
+  "lastContactedAt",
+  "nextFollowUpAt",
+] as const;
+export type LeadSortColumn = (typeof LEAD_SORT_COLUMNS)[number];
+
+export type SortDirection = "asc" | "desc";
+
 export const LEAD_STATUSES = [
   "new",
   "contacted",
@@ -217,6 +236,12 @@ export interface LeadOutreachLog {
   createdAt: number;
 }
 
+export interface LeadOutreachLogWithLead extends LeadOutreachLog {
+  leadName: string | null;
+  leadCompany: string | null;
+  leadProjectSlug: string | null;
+}
+
 export interface CreateLeadInput {
   projectSlug: string;
   name: string;
@@ -299,6 +324,43 @@ export function isValidOutreachOutcome(val: unknown): val is OutreachOutcome {
     typeof val === "string" &&
     (OUTREACH_OUTCOMES as readonly string[]).includes(val)
   );
+}
+
+export function isValidLeadFollowUpFilter(
+  val: unknown,
+): val is LeadFollowUpFilter {
+  return (
+    typeof val === "string" &&
+    (LEAD_FOLLOW_UP_FILTERS as readonly string[]).includes(val)
+  );
+}
+
+export function isValidLeadSortColumn(val: unknown): val is LeadSortColumn {
+  return (
+    typeof val === "string" &&
+    (LEAD_SORT_COLUMNS as readonly string[]).includes(val)
+  );
+}
+
+export function isValidSortDirection(val: unknown): val is SortDirection {
+  return val === "asc" || val === "desc";
+}
+
+export function parsePageLimit(
+  val: unknown,
+  fallback: number = LEADS_PAGE_SIZE,
+): number {
+  if (val === null || val === undefined || val === "") return fallback;
+  const parsed = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(200, Math.max(1, Math.floor(parsed)));
+}
+
+export function parsePageOffset(val: unknown): number {
+  if (val === null || val === undefined || val === "") return 0;
+  const parsed = typeof val === "number" ? val : Number(val);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.max(0, Math.floor(parsed));
 }
 
 const STATUS_PROGRESSION_RANK: Record<LeadStatus, number> = {

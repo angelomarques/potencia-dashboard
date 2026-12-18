@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -13,20 +19,30 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  InfiniteScrollSentinel,
+  type PaginatedFeedStatus,
+} from "@/components/ui/infinite-scroll-sentinel";
+import {
+  LEAD_LOGS_PAGE_SIZE,
+  LEADS_PAGE_SIZE,
   LEAD_STATUSES,
   LEAD_STATUS_META,
   OUTREACH_CHANNEL_META,
   OUTREACH_OUTCOME_META,
   type CreateLeadInput,
+  type LeadFollowUpFilter,
   type LeadOutreachLog,
+  type LeadOutreachLogWithLead,
+  type LeadSortColumn,
   type LeadStatus,
   type LeadWithStats,
   type OutreachChannel,
   type OutreachDirection,
   type OutreachOutcome,
+  type SortDirection,
   type UpdateLeadInput,
 } from "@/lib/leads/types";
-import { computeLeadsReport } from "@/lib/leads/report";
+import type { LeadsReportSummary } from "@/lib/leads/report";
 import type { LeadProjectOption } from "@/lib/leads/repo";
 import { KanbanMcpDialog } from "@/components/projects/kanban-mcp-dialog";
 import { LeadsReportCards } from "./leads-report-cards";
@@ -45,6 +61,7 @@ import {
   Globe,
   History,
   Link2,
+  Loader2,
   Mail,
   MessageSquarePlus,
   Phone,
@@ -54,11 +71,6 @@ import {
   UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
-
-const textCollator = new Intl.Collator(undefined, {
-  numeric: true,
-  sensitivity: "base",
-});
 
 function formatShortTimestamp(ms: number | null | undefined): string {
   if (!ms) return "Never";
@@ -74,11 +86,94 @@ function formatShortTimestamp(ms: number | null | undefined): string {
   }
 }
 
+function buildLeadsQueryKey(params: {
+  projectFilter: string;
+  statusFilter: LeadStatus | "all";
+  followUpFilter: LeadFollowUpFilter;
+  search: string;
+  sortBy: LeadSortColumn;
+  sortDir: SortDirection;
+}): string {
+  return JSON.stringify([
+    params.projectFilter,
+    params.statusFilter,
+    params.followUpFilter,
+    params.search,
+    params.sortBy,
+    params.sortDir,
+  ]);
+}
+
+function leadMatchesActiveFilters(
+  lead: LeadWithStats,
+  filters: {
+    projectFilter: string;
+    statusFilter: LeadStatus | "all";
+    followUpFilter: LeadFollowUpFilter;
+    search: string;
+    nowMs: number;
+  },
+): boolean {
+  if (
+    filters.projectFilter !== "all" &&
+    lead.projectSlug !== filters.projectFilter
+  ) {
+    return false;
+  }
+  if (
+    filters.statusFilter !== "all" &&
+    lead.status !== filters.statusFilter
+  ) {
+    return false;
+  }
+  if (filters.followUpFilter === "overdue") {
+    if (
+      !lead.nextFollowUpAt ||
+      lead.nextFollowUpAt >= filters.nowMs ||
+      lead.status === "won" ||
+      lead.status === "lost"
+    ) {
+      return false;
+    }
+  } else if (filters.followUpFilter === "upcoming") {
+    const soonHorizon = filters.nowMs + 3 * 24 * 60 * 60 * 1000;
+    if (
+      !lead.nextFollowUpAt ||
+      lead.nextFollowUpAt > soonHorizon ||
+      lead.status === "won" ||
+      lead.status === "lost"
+    ) {
+      return false;
+    }
+  }
+  if (filters.search) {
+    const q = filters.search.toLowerCase();
+    const haystack = [
+      lead.name,
+      lead.company,
+      lead.email,
+      lead.website,
+      lead.role,
+      lead.phone,
+      lead.source,
+      lead.projectSlug,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    if (!haystack.includes(q)) return false;
+  }
+  return true;
+}
+
 interface LeadsDashboardProps {
   initialStorageConfigured: boolean;
   initialProjects: LeadProjectOption[];
   initialLeads: LeadWithStats[];
-  initialLogs: LeadOutreachLog[];
+  initialTotalLeads: number;
+  initialHasMoreLeads: boolean;
+  initialReport: LeadsReportSummary;
+  initialNowMs: number;
   initialProjectFilter?: string;
 }
 
@@ -86,138 +181,142 @@ export function LeadsDashboard({
   initialStorageConfigured,
   initialProjects,
   initialLeads,
-  initialLogs,
+  initialTotalLeads,
+  initialHasMoreLeads,
+  initialReport,
+  initialNowMs,
   initialProjectFilter = "all",
 }: LeadsDashboardProps) {
-  const [leads, setLeads] = useState<LeadWithStats[]>(initialLeads);
-  const [logs, setLogs] = useState<LeadOutreachLog[]>(initialLogs);
-  const [projects] = useState<LeadProjectOption[]>(initialProjects);
-  const [nowMs] = useState<number>(() => Date.now());
+  const normalizedInitialProject = initialProjectFilter || "all";
 
-  // Filters
+  const [leads, setLeads] = useState<LeadWithStats[]>(initialLeads);
+  const [totalLeads, setTotalLeads] = useState<number>(initialTotalLeads);
+  const [hasMoreLeads, setHasMoreLeads] = useState<boolean>(
+    initialHasMoreLeads,
+  );
+  const [nextLeadsOffset, setNextLeadsOffset] = useState<number | null>(
+    initialHasMoreLeads ? initialLeads.length : null,
+  );
+  const [leadsStatus, setLeadsStatus] = useState<PaginatedFeedStatus>({
+    kind: "idle",
+  });
+
+  const [report, setReport] = useState<LeadsReportSummary>(initialReport);
+  const [projects] = useState<LeadProjectOption[]>(initialProjects);
+  const [nowMs] = useState<number>(initialNowMs);
+
+  // Filters & sorting
   const [projectFilter, setProjectFilter] = useState<string>(
-    initialProjectFilter || "all",
+    normalizedInitialProject,
   );
   const [statusFilter, setStatusFilter] = useState<LeadStatus | "all">("all");
-  const [followUpFilter, setFollowUpFilter] = useState<
-    "all" | "overdue" | "upcoming"
-  >("all");
+  const [followUpFilter, setFollowUpFilter] =
+    useState<LeadFollowUpFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [showDetailedReport, setShowDetailedReport] = useState(true);
   const [activeTab, setActiveTab] = useState<"leads" | "logs">("leads");
+  const [sortState, setSortState] = useState<{
+    sortBy: LeadSortColumn;
+    sortDir: SortDirection;
+  }>({ sortBy: "default", sortDir: "asc" });
 
-  // Modals & Drawer state
+  // Approach Logs tab state (lazy-loaded)
+  const [logs, setLogs] = useState<LeadOutreachLogWithLead[]>([]);
+  const [totalLogs, setTotalLogs] = useState<number>(0);
+  const [hasMoreLogs, setHasMoreLogs] = useState<boolean>(false);
+  const [nextLogsOffset, setNextLogsOffset] = useState<number | null>(null);
+  const [logsStatus, setLogsStatus] = useState<PaginatedFeedStatus>({
+    kind: "idle",
+  });
+  const [logsLoadedForProject, setLogsLoadedForProject] = useState<
+    string | null
+  >(null);
+
+  // Modals & Detail Sheet state
   const [leadDialogOpen, setLeadDialogOpen] = useState(false);
   const [editingLead, setEditingLead] = useState<LeadWithStats | null>(null);
   const [logDialogLead, setLogDialogLead] = useState<LeadWithStats | null>(
     null,
   );
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [leadCache, setLeadCache] = useState<Record<string, LeadWithStats>>({});
+  const [leadLogsByLeadId, setLeadLogsByLeadId] = useState<
+    Record<string, LeadOutreachLog[]>
+  >({});
+  const [loadingLogsForLeadId, setLoadingLogsForLeadId] = useState<
+    string | null
+  >(null);
 
-  // Table sort state (managed on header + DOM row reordering via moveBefore)
-  const tableRef = useRef<HTMLTableElement | null>(null);
-  const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  // Live-region ref for accessible sort announcements
   const statusAnnouncementRef = useRef<HTMLDivElement | null>(null);
-  const [sortState, setSortState] = useState<{
-    columnIndex: number | null;
-    direction: "ascending" | "descending";
-  }>({ columnIndex: null, direction: "ascending" });
+
+  // Async coordination refs
+  const leadsAbortRef = useRef<AbortController | null>(null);
+  const leadsRequestSeqRef = useRef(0);
+  const failedLeadsRequestRef = useRef<{
+    offset: number;
+    includeReport: boolean;
+  } | null>(null);
+  const lastAppliedQueryKeyRef = useRef<string>(
+    buildLeadsQueryKey({
+      projectFilter: normalizedInitialProject,
+      statusFilter: "all",
+      followUpFilter: "all",
+      search: "",
+      sortBy: "default",
+      sortDir: "asc",
+    }),
+  );
+  const prevProjectFilterRef = useRef<string>(normalizedInitialProject);
+  const projectFilterRef = useRef<string>(projectFilter);
+  useEffect(() => {
+    projectFilterRef.current = projectFilter;
+  }, [projectFilter]);
+
+  const logsAbortRef = useRef<AbortController | null>(null);
+  const logsRequestSeqRef = useRef(0);
+  const logsRequestedForProjectRef = useRef<string | null>(null);
+  const failedLogsOffsetRef = useRef<number | null>(null);
+
+  const reportAbortRef = useRef<AbortController | null>(null);
+  const reportRequestSeqRef = useRef(0);
+
+  const leadsRef = useRef(leads);
+  useEffect(() => {
+    leadsRef.current = leads;
+  }, [leads]);
+
+  const leadCacheRef = useRef(leadCache);
+  useEffect(() => {
+    leadCacheRef.current = leadCache;
+  }, [leadCache]);
+
+  const leadLogsByLeadIdRef = useRef(leadLogsByLeadId);
+  useEffect(() => {
+    leadLogsByLeadIdRef.current = leadLogsByLeadId;
+  }, [leadLogsByLeadId]);
+
+  // Abort any outstanding requests on unmount
+  useEffect(() => {
+    return () => {
+      leadsAbortRef.current?.abort();
+      logsAbortRef.current?.abort();
+      reportAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Debounce search input (250ms)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   const projectNameBySlug = useMemo(
     () => new Map(projects.map((p) => [p.slug, p.name])),
     [projects],
-  );
-
-  // Filtered leads for display & report
-  const filteredLeads = useMemo(() => {
-    const soonHorizon = nowMs + 3 * 24 * 60 * 60 * 1000;
-    const q = searchQuery.trim().toLowerCase();
-
-    return leads.filter((lead) => {
-      if (projectFilter !== "all" && lead.projectSlug !== projectFilter) {
-        return false;
-      }
-      if (statusFilter !== "all" && lead.status !== statusFilter) {
-        return false;
-      }
-      if (followUpFilter === "overdue") {
-        if (
-          !lead.nextFollowUpAt ||
-          lead.nextFollowUpAt >= nowMs ||
-          lead.status === "won" ||
-          lead.status === "lost"
-        ) {
-          return false;
-        }
-      } else if (followUpFilter === "upcoming") {
-        if (
-          !lead.nextFollowUpAt ||
-          lead.nextFollowUpAt > soonHorizon ||
-          lead.status === "won" ||
-          lead.status === "lost"
-        ) {
-          return false;
-        }
-      }
-      if (q) {
-        const haystack = [
-          lead.name,
-          lead.company,
-          lead.email,
-          lead.website,
-          lead.role,
-          lead.phone,
-          lead.source,
-          lead.projectSlug,
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [leads, projectFilter, statusFilter, followUpFilter, searchQuery, nowMs]);
-
-  // Filtered logs for the selected project
-  const filteredLogs = useMemo(() => {
-    const allowedLeadIds = new Set(
-      leads
-        .filter(
-          (l) => projectFilter === "all" || l.projectSlug === projectFilter,
-        )
-        .map((l) => l.id),
-    );
-    return logs.filter((lg) => allowedLeadIds.has(lg.leadId));
-  }, [leads, logs, projectFilter]);
-
-  // Report summary based on project filter
-  const reportLeads = useMemo(
-    () =>
-      leads.filter(
-        (l) => projectFilter === "all" || l.projectSlug === projectFilter,
-      ),
-    [leads, projectFilter],
-  );
-
-  const report = useMemo(
-    () => computeLeadsReport(reportLeads, filteredLogs, nowMs),
-    [reportLeads, filteredLogs, nowMs],
-  );
-
-  const selectedLead = useMemo(
-    () => leads.find((l) => l.id === selectedLeadId) ?? null,
-    [leads, selectedLeadId],
-  );
-
-  const selectedLeadLogs = useMemo(
-    () =>
-      selectedLeadId
-        ? logs
-            .filter((lg) => lg.leadId === selectedLeadId)
-            .sort((a, b) => b.approachedAt - a.approachedAt)
-        : [],
-    [logs, selectedLeadId],
   );
 
   const leadById = useMemo(
@@ -225,74 +324,429 @@ export function LeadsDashboard({
     [leads],
   );
 
-  // Sortable Table handler following modern-web-guidance `sortable-table`:
-  // - Reads raw data-value or textContent once per row
-  // - Compares numbers as numbers and text with Intl.Collator
-  // - Reorders existing <tr> elements in <tbody> using moveBefore (with appendChild fallback)
-  // - Updates a single visually-hidden role="status" live region
-  const handleSortColumn = (
-    columnIndex: number,
-    columnLabel: string,
-    dataType: "text" | "number",
-  ) => {
-    const tbody = tbodyRef.current;
-    if (!tbody) return;
+  const selectedLead = useMemo(() => {
+    if (!selectedLeadId) return null;
+    return leadById.get(selectedLeadId) ?? leadCache[selectedLeadId] ?? null;
+  }, [leadById, leadCache, selectedLeadId]);
 
-    const nextDirection: "ascending" | "descending" =
-      sortState.columnIndex === columnIndex &&
-      sortState.direction === "ascending"
-        ? "descending"
-        : "ascending";
+  const selectedLeadLogs = useMemo(() => {
+    if (!selectedLeadId) return [];
+    return leadLogsByLeadId[selectedLeadId] ?? [];
+  }, [leadLogsByLeadId, selectedLeadId]);
 
-    setSortState({ columnIndex, direction: nextDirection });
+  const refreshReport = useCallback(async () => {
+    if (!initialStorageConfigured) return;
 
-    const rows = Array.from(tbody.rows);
-    const factor = nextDirection === "ascending" ? 1 : -1;
+    const targetProject = projectFilterRef.current;
+    reportAbortRef.current?.abort();
+    const controller = new AbortController();
+    reportAbortRef.current = controller;
+    const reqSeq = ++reportRequestSeqRef.current;
 
-    const decorated = rows.map((row) => {
-      const cell = row.cells[columnIndex];
-      const raw = cell?.dataset.value ?? cell?.textContent?.trim() ?? "";
-      return {
-        row,
-        strVal: raw,
-        numVal: Number(raw) || 0,
-      };
-    });
-
-    decorated.sort((a, b) => {
-      if (dataType === "number") {
-        return factor * (a.numVal - b.numVal);
-      }
-      return factor * textCollator.compare(a.strVal, b.strVal);
-    });
-
-    const reorderDom = () => {
-      const container = tbody as HTMLElement & {
-        moveBefore?: (node: Node, child: Node | null) => void;
-      };
-      for (const item of decorated) {
-        if (typeof container.moveBefore === "function") {
-          container.moveBefore(item.row, null);
-        } else {
-          container.appendChild(item.row);
-        }
-      }
-    };
-
-    const tableEl = tableRef.current as
-      | (HTMLTableElement & {
-          startViewTransition?: (cb: () => void) => void;
-        })
-      | null;
-
-    if (tableEl && typeof tableEl.startViewTransition === "function") {
-      tableEl.startViewTransition(reorderDom);
-    } else {
-      reorderDom();
+    const params = new URLSearchParams();
+    params.set("paginated", "1");
+    params.set("limit", "1");
+    params.set("offset", "0");
+    params.set("includeReport", "1");
+    if (targetProject !== "all") {
+      params.set("project", targetProject);
     }
 
+    try {
+      const res = await fetch(`/api/leads?${params.toString()}`, {
+        signal: controller.signal,
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (
+        controller.signal.aborted ||
+        reqSeq !== reportRequestSeqRef.current ||
+        targetProject !== projectFilterRef.current
+      ) {
+        return;
+      }
+      if (data?.report) {
+        setReport(data.report as LeadsReportSummary);
+      }
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError")
+      ) {
+        return;
+      }
+      console.error("Failed to refresh leads report:", err);
+    }
+  }, [initialStorageConfigured]);
+
+  const fetchLeadsPage = useCallback(
+    async (opts: {
+      offset: number;
+      includeReport: boolean;
+      project: string;
+      status: LeadStatus | "all";
+      followUp: LeadFollowUpFilter;
+      search: string;
+      sortBy: LeadSortColumn;
+      sortDir: SortDirection;
+    }) => {
+      if (!initialStorageConfigured) return;
+
+      leadsAbortRef.current?.abort();
+      const controller = new AbortController();
+      leadsAbortRef.current = controller;
+      const reqSeq = ++leadsRequestSeqRef.current;
+      failedLeadsRequestRef.current = null;
+
+      setLeadsStatus({
+        kind: opts.offset === 0 ? "reloading" : "loading-more",
+      });
+
+      const params = new URLSearchParams();
+      params.set("paginated", "1");
+      params.set("limit", String(LEADS_PAGE_SIZE));
+      params.set("offset", String(opts.offset));
+      if (opts.project !== "all") params.set("project", opts.project);
+      if (opts.status !== "all") params.set("status", opts.status);
+      if (opts.followUp !== "all") params.set("followUp", opts.followUp);
+      if (opts.search) params.set("q", opts.search);
+      if (opts.sortBy !== "default") {
+        params.set("sortBy", opts.sortBy);
+        params.set("sortDir", opts.sortDir);
+      }
+      if (opts.includeReport) {
+        params.set("includeReport", "1");
+      }
+
+      try {
+        const res = await fetch(`/api/leads?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || "Failed to load leads");
+        }
+        if (
+          controller.signal.aborted ||
+          reqSeq !== leadsRequestSeqRef.current
+        ) {
+          return;
+        }
+
+        const incoming = (data.leads ?? []) as LeadWithStats[];
+        if (opts.offset === 0) {
+          setLeads(incoming);
+        } else {
+          setLeads((prev) => {
+            const seen = new Set(prev.map((l) => l.id));
+            const appended = incoming.filter((l) => !seen.has(l.id));
+            return [...prev, ...appended];
+          });
+        }
+        setTotalLeads(Number(data.total ?? 0));
+        setHasMoreLeads(Boolean(data.hasMore));
+        setNextLeadsOffset(
+          typeof data.nextOffset === "number" ? data.nextOffset : null,
+        );
+        if (data.report) {
+          setReport(data.report as LeadsReportSummary);
+        }
+        failedLeadsRequestRef.current = null;
+        setLeadsStatus({ kind: "idle" });
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof Error && err.name === "AbortError") ||
+          reqSeq !== leadsRequestSeqRef.current
+        ) {
+          return;
+        }
+        failedLeadsRequestRef.current = {
+          offset: opts.offset,
+          includeReport: opts.includeReport,
+        };
+        setLeadsStatus({
+          kind: "error",
+          message:
+            err instanceof Error ? err.message : "Failed to load leads",
+        });
+      }
+    },
+    [initialStorageConfigured],
+  );
+
+  // Reload offset 0 when filters, debounced search, or server sort change
+  useEffect(() => {
+    const nextKey = buildLeadsQueryKey({
+      projectFilter,
+      statusFilter,
+      followUpFilter,
+      search: debouncedSearch,
+      sortBy: sortState.sortBy,
+      sortDir: sortState.sortDir,
+    });
+    if (nextKey === lastAppliedQueryKeyRef.current) {
+      return;
+    }
+    lastAppliedQueryKeyRef.current = nextKey;
+
+    const projectChanged = projectFilter !== prevProjectFilterRef.current;
+    prevProjectFilterRef.current = projectFilter;
+
+    void fetchLeadsPage({
+      offset: 0,
+      includeReport: projectChanged,
+      project: projectFilter,
+      status: statusFilter,
+      followUp: followUpFilter,
+      search: debouncedSearch,
+      sortBy: sortState.sortBy,
+      sortDir: sortState.sortDir,
+    });
+  }, [
+    debouncedSearch,
+    fetchLeadsPage,
+    followUpFilter,
+    projectFilter,
+    sortState.sortBy,
+    sortState.sortDir,
+    statusFilter,
+  ]);
+
+  const handleLoadMoreLeads = useCallback(() => {
+    if (leadsStatus.kind === "error" && failedLeadsRequestRef.current) {
+      void fetchLeadsPage({
+        offset: failedLeadsRequestRef.current.offset,
+        includeReport: failedLeadsRequestRef.current.includeReport,
+        project: projectFilter,
+        status: statusFilter,
+        followUp: followUpFilter,
+        search: debouncedSearch,
+        sortBy: sortState.sortBy,
+        sortDir: sortState.sortDir,
+      });
+      return;
+    }
+    if (
+      leadsStatus.kind !== "idle" ||
+      !hasMoreLeads ||
+      nextLeadsOffset == null
+    ) {
+      return;
+    }
+    void fetchLeadsPage({
+      offset: nextLeadsOffset,
+      includeReport: false,
+      project: projectFilter,
+      status: statusFilter,
+      followUp: followUpFilter,
+      search: debouncedSearch,
+      sortBy: sortState.sortBy,
+      sortDir: sortState.sortDir,
+    });
+  }, [
+    debouncedSearch,
+    fetchLeadsPage,
+    followUpFilter,
+    hasMoreLeads,
+    leadsStatus.kind,
+    nextLeadsOffset,
+    projectFilter,
+    sortState.sortBy,
+    sortState.sortDir,
+    statusFilter,
+  ]);
+
+  const fetchLogsPage = useCallback(
+    async (opts: { offset: number; project: string }) => {
+      if (!initialStorageConfigured) return;
+
+      logsAbortRef.current?.abort();
+      const controller = new AbortController();
+      logsAbortRef.current = controller;
+      const reqSeq = ++logsRequestSeqRef.current;
+      failedLogsOffsetRef.current = null;
+
+      setLogsStatus({
+        kind: opts.offset === 0 ? "reloading" : "loading-more",
+      });
+
+      const params = new URLSearchParams();
+      params.set("limit", String(LEAD_LOGS_PAGE_SIZE));
+      params.set("offset", String(opts.offset));
+      if (opts.project !== "all") {
+        params.set("project", opts.project);
+      }
+
+      try {
+        const res = await fetch(`/api/leads/logs?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || "Failed to load outreach logs");
+        }
+        if (
+          controller.signal.aborted ||
+          reqSeq !== logsRequestSeqRef.current
+        ) {
+          return;
+        }
+
+        const incoming = (data.logs ?? []) as LeadOutreachLogWithLead[];
+        if (opts.offset === 0) {
+          setLogs(incoming);
+        } else {
+          setLogs((prev) => {
+            const seen = new Set(prev.map((lg) => lg.id));
+            const appended = incoming.filter((lg) => !seen.has(lg.id));
+            return [...prev, ...appended];
+          });
+        }
+        setTotalLogs(Number(data.total ?? 0));
+        setHasMoreLogs(Boolean(data.hasMore));
+        setNextLogsOffset(
+          typeof data.nextOffset === "number" ? data.nextOffset : null,
+        );
+        setLogsLoadedForProject(opts.project);
+        failedLogsOffsetRef.current = null;
+        setLogsStatus({ kind: "idle" });
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof Error && err.name === "AbortError") ||
+          reqSeq !== logsRequestSeqRef.current
+        ) {
+          return;
+        }
+        failedLogsOffsetRef.current = opts.offset;
+        setLogsStatus({
+          kind: "error",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Failed to load outreach logs",
+        });
+      }
+    },
+    [initialStorageConfigured],
+  );
+
+  // Lazy-load Approach Logs tab only when opened or when projectFilter changes while active
+  useEffect(() => {
+    if (!initialStorageConfigured || activeTab !== "logs") return;
+    if (logsRequestedForProjectRef.current === projectFilter) return;
+    logsRequestedForProjectRef.current = projectFilter;
+    setLogs([]);
+    setTotalLogs(0);
+    setHasMoreLogs(false);
+    setNextLogsOffset(null);
+    void fetchLogsPage({ offset: 0, project: projectFilter });
+  }, [activeTab, fetchLogsPage, initialStorageConfigured, projectFilter]);
+
+  const handleLoadMoreLogs = useCallback(() => {
+    if (logsStatus.kind === "error" && failedLogsOffsetRef.current != null) {
+      void fetchLogsPage({
+        offset: failedLogsOffsetRef.current,
+        project: projectFilter,
+      });
+      return;
+    }
+    if (
+      logsStatus.kind !== "idle" ||
+      !hasMoreLogs ||
+      nextLogsOffset == null
+    ) {
+      return;
+    }
+    void fetchLogsPage({
+      offset: nextLogsOffset,
+      project: projectFilter,
+    });
+  }, [
+    fetchLogsPage,
+    hasMoreLogs,
+    logsStatus.kind,
+    nextLogsOffset,
+    projectFilter,
+  ]);
+
+  // Lazy-load per-lead logs (and full lead info if opened from Approach Logs) when sheet opens
+  useEffect(() => {
+    if (!selectedLeadId || !initialStorageConfigured) return;
+
+    const targetId = selectedLeadId;
+    const hasLeadData =
+      leadsRef.current.some((l) => l.id === targetId) ||
+      Boolean(leadCacheRef.current[targetId]);
+    const hasCachedLogs = leadLogsByLeadIdRef.current[targetId] !== undefined;
+
+    if (hasLeadData && hasCachedLogs) {
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoadingLogsForLeadId(targetId);
+
+    const endpoint = hasLeadData
+      ? `/api/leads/${encodeURIComponent(targetId)}/logs`
+      : `/api/leads/${encodeURIComponent(targetId)}`;
+
+    fetch(endpoint, { signal: controller.signal })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || "Failed to load lead details");
+        }
+        if (controller.signal.aborted) return;
+
+        if (data.lead) {
+          setLeadCache((prev) => ({
+            ...prev,
+            [targetId]: data.lead as LeadWithStats,
+          }));
+        }
+        const fetchedLogs = (data.logs ?? []) as LeadOutreachLog[];
+        setLeadLogsByLeadId((prev) => ({
+          ...prev,
+          [targetId]: fetchedLogs,
+        }));
+      })
+      .catch((err) => {
+        if (
+          controller.signal.aborted ||
+          (err instanceof Error && err.name === "AbortError")
+        ) {
+          return;
+        }
+        toast.error(
+          err instanceof Error ? err.message : "Failed to load lead details",
+        );
+        if (!hasLeadData) {
+          setSelectedLeadId((curr) => (curr === targetId ? null : curr));
+        }
+      })
+      .finally(() => {
+        setLoadingLogsForLeadId((curr) => (curr === targetId ? null : curr));
+      });
+
+    return () => controller.abort();
+  }, [initialStorageConfigured, selectedLeadId]);
+
+  // Server-backed column sort handler with accessible live-region announcement
+  const handleSortColumn = (
+    column: Exclude<LeadSortColumn, "default">,
+    columnLabel: string,
+  ) => {
+    const nextDir: SortDirection =
+      sortState.sortBy === column && sortState.sortDir === "asc"
+        ? "desc"
+        : "asc";
+    setSortState({ sortBy: column, sortDir: nextDir });
+
     if (statusAnnouncementRef.current) {
-      statusAnnouncementRef.current.textContent = `Sorted by ${columnLabel}, ${nextDirection}, ${rows.length} rows`;
+      const dirLabel = nextDir === "asc" ? "ascending" : "descending";
+      statusAnnouncementRef.current.textContent = `Sorted by ${columnLabel}, ${dirLabel}`;
     }
   };
 
@@ -310,11 +764,48 @@ export function LeadsDashboard({
       throw new Error(msg);
     }
 
-    setLeads((prev) => [data.lead, ...prev]);
-    if (data.initialLog) {
-      setLogs((prev) => [data.initialLog, ...prev]);
+    const createdLead = data.lead as LeadWithStats;
+    const initialLog = (data.initialLog ?? null) as LeadOutreachLog | null;
+
+    if (
+      leadMatchesActiveFilters(createdLead, {
+        projectFilter,
+        statusFilter,
+        followUpFilter,
+        search: debouncedSearch,
+        nowMs,
+      })
+    ) {
+      setLeads((prev) => [createdLead, ...prev]);
+      setTotalLeads((prev) => prev + 1);
+      setNextLeadsOffset((prev) => (prev != null ? prev + 1 : null));
     }
-    toast.success(`Added lead "${data.lead.name}"`);
+
+    setLeadCache((prev) => ({ ...prev, [createdLead.id]: createdLead }));
+    setLeadLogsByLeadId((prev) => ({
+      ...prev,
+      [createdLead.id]: initialLog ? [initialLog] : [],
+    }));
+
+    if (
+      initialLog &&
+      logsLoadedForProject !== null &&
+      (logsLoadedForProject === "all" ||
+        createdLead.projectSlug === logsLoadedForProject)
+    ) {
+      const enrichedLog: LeadOutreachLogWithLead = {
+        ...initialLog,
+        leadName: createdLead.name,
+        leadCompany: createdLead.company,
+        leadProjectSlug: createdLead.projectSlug,
+      };
+      setLogs((prev) => [enrichedLog, ...prev]);
+      setTotalLogs((prev) => prev + 1);
+      setNextLogsOffset((prev) => (prev != null ? prev + 1 : null));
+    }
+
+    toast.success(`Added lead "${createdLead.name}"`);
+    void refreshReport();
   };
 
   const handleUpdateLead = async (id: string, input: UpdateLeadInput) => {
@@ -330,8 +821,25 @@ export function LeadsDashboard({
       throw new Error(msg);
     }
 
-    setLeads((prev) => prev.map((l) => (l.id === id ? data.lead : l)));
+    const updatedLead = data.lead as LeadWithStats;
+    setLeads((prev) => prev.map((l) => (l.id === id ? updatedLead : l)));
+    setLeadCache((prev) =>
+      id in prev ? { ...prev, [id]: updatedLead } : prev,
+    );
+    setLogs((prev) =>
+      prev.map((lg) =>
+        lg.leadId === id
+          ? {
+              ...lg,
+              leadName: updatedLead.name,
+              leadCompany: updatedLead.company,
+              leadProjectSlug: updatedLead.projectSlug,
+            }
+          : lg,
+      ),
+    );
     toast.success("Lead updated");
+    void refreshReport();
   };
 
   const handleQuickStatusChange = async (
@@ -339,8 +847,15 @@ export function LeadsDashboard({
     nextStatus: LeadStatus,
   ) => {
     const prevLeads = leads;
+    const prevLeadCache = leadCache;
+
     setLeads((curr) =>
       curr.map((l) => (l.id === leadId ? { ...l, status: nextStatus } : l)),
+    );
+    setLeadCache((curr) =>
+      leadId in curr
+        ? { ...curr, [leadId]: { ...curr[leadId], status: nextStatus } }
+        : curr,
     );
 
     try {
@@ -353,12 +868,20 @@ export function LeadsDashboard({
       if (!res.ok) {
         throw new Error(data?.error || "Failed to update status");
       }
-      setLeads((curr) => curr.map((l) => (l.id === leadId ? data.lead : l)));
+      const updatedLead = data.lead as LeadWithStats;
+      setLeads((curr) =>
+        curr.map((l) => (l.id === leadId ? updatedLead : l)),
+      );
+      setLeadCache((curr) =>
+        leadId in curr ? { ...curr, [leadId]: updatedLead } : curr,
+      );
       toast.success(
         `Status updated to ${LEAD_STATUS_META[nextStatus].label}`,
       );
+      void refreshReport();
     } catch (err) {
       setLeads(prevLeads);
+      setLeadCache(prevLeadCache);
       toast.error(
         err instanceof Error ? err.message : "Failed to update status",
       );
@@ -366,6 +889,9 @@ export function LeadsDashboard({
   };
 
   const handleDeleteLead = async (leadId: string) => {
+    const deletedLead =
+      leads.find((l) => l.id === leadId) ?? leadCache[leadId] ?? null;
+
     const res = await fetch(`/api/leads/${leadId}`, {
       method: "DELETE",
     });
@@ -376,9 +902,51 @@ export function LeadsDashboard({
       throw new Error(msg);
     }
 
+    const wasInLeads = leads.some((l) => l.id === leadId);
     setLeads((prev) => prev.filter((l) => l.id !== leadId));
-    setLogs((prev) => prev.filter((lg) => lg.leadId !== leadId));
+    if (wasInLeads) {
+      setTotalLeads((prev) => Math.max(0, prev - 1));
+      setNextLeadsOffset((prev) =>
+        prev != null ? Math.max(0, prev - 1) : null,
+      );
+    }
+
+    setLeadCache((prev) => {
+      if (!(leadId in prev)) return prev;
+      const next = { ...prev };
+      delete next[leadId];
+      return next;
+    });
+    setLeadLogsByLeadId((prev) => {
+      if (!(leadId in prev)) return prev;
+      const next = { ...prev };
+      delete next[leadId];
+      return next;
+    });
+
+    if (logsLoadedForProject !== null) {
+      const removedFromLoaded = logs.filter((lg) => lg.leadId === leadId).length;
+      const totalRemoved = Math.max(
+        removedFromLoaded,
+        deletedLead &&
+          (logsLoadedForProject === "all" ||
+            deletedLead.projectSlug === logsLoadedForProject)
+          ? deletedLead.outreachCount
+          : 0,
+      );
+      setLogs((prev) => prev.filter((lg) => lg.leadId !== leadId));
+      if (totalRemoved > 0) {
+        setTotalLogs((prev) => Math.max(0, prev - totalRemoved));
+      }
+      if (removedFromLoaded > 0) {
+        setNextLogsOffset((prev) =>
+          prev != null ? Math.max(0, prev - removedFromLoaded) : null,
+        );
+      }
+    }
+
     toast.success("Lead deleted");
+    void refreshReport();
   };
 
   const handleSubmitApproachLog = async (
@@ -407,9 +975,50 @@ export function LeadsDashboard({
       throw new Error(msg);
     }
 
-    setLogs((prev) => [data.log, ...prev]);
-    setLeads((prev) => prev.map((l) => (l.id === leadId ? data.lead : l)));
+    const createdLog = data.log as LeadOutreachLog;
+    const updatedLead = data.lead as LeadWithStats;
+
+    setLeads((prev) =>
+      prev.map((l) => (l.id === leadId ? updatedLead : l)),
+    );
+    setLeadCache((prev) =>
+      leadId in prev ? { ...prev, [leadId]: updatedLead } : prev,
+    );
+
+    // Only append into per-lead cache if logs for this lead were already fetched
+    setLeadLogsByLeadId((prev) => {
+      const existing = prev[leadId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [leadId]: [createdLog, ...existing].sort(
+          (a, b) => b.approachedAt - a.approachedAt,
+        ),
+      };
+    });
+
+    if (
+      logsLoadedForProject !== null &&
+      (logsLoadedForProject === "all" ||
+        updatedLead.projectSlug === logsLoadedForProject)
+    ) {
+      const enrichedLog: LeadOutreachLogWithLead = {
+        ...createdLog,
+        leadName: updatedLead.name,
+        leadCompany: updatedLead.company,
+        leadProjectSlug: updatedLead.projectSlug,
+      };
+      setLogs((prev) =>
+        [enrichedLog, ...prev].sort(
+          (a, b) => b.approachedAt - a.approachedAt,
+        ),
+      );
+      setTotalLogs((prev) => prev + 1);
+      setNextLogsOffset((prev) => (prev != null ? prev + 1 : null));
+    }
+
     toast.success("Approach logged");
+    void refreshReport();
   };
 
   const handleDeleteLog = async (leadId: string, logId: string) => {
@@ -422,12 +1031,55 @@ export function LeadsDashboard({
       return;
     }
 
-    setLogs((prev) => prev.filter((lg) => lg.id !== logId));
-    if (data.lead) {
-      setLeads((prev) => prev.map((l) => (l.id === leadId ? data.lead : l)));
+    setLeadLogsByLeadId((prev) => {
+      const existing = prev[leadId];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [leadId]: existing.filter((lg) => lg.id !== logId),
+      };
+    });
+
+    const targetLead = leads.find((l) => l.id === leadId) ?? leadCache[leadId];
+    if (
+      logsLoadedForProject !== null &&
+      (logsLoadedForProject === "all" ||
+        (targetLead && targetLead.projectSlug === logsLoadedForProject))
+    ) {
+      const wasInLoaded = logs.some((lg) => lg.id === logId);
+      setLogs((prev) => prev.filter((lg) => lg.id !== logId));
+      setTotalLogs((prev) => Math.max(0, prev - 1));
+      if (wasInLoaded) {
+        setNextLogsOffset((prev) =>
+          prev != null ? Math.max(0, prev - 1) : null,
+        );
+      }
     }
+
+    if (data.lead) {
+      const updatedLead = data.lead as LeadWithStats;
+      setLeads((prev) =>
+        prev.map((l) => (l.id === leadId ? updatedLead : l)),
+      );
+      setLeadCache((prev) =>
+        leadId in prev ? { ...prev, [leadId]: updatedLead } : prev,
+      );
+    }
+
     toast.success("Outreach log entry removed");
+    void refreshReport();
   };
+
+  const hasActiveFilters =
+    projectFilter !== "all" ||
+    statusFilter !== "all" ||
+    followUpFilter !== "all" ||
+    debouncedSearch !== "";
+
+  const displayedLogsCount =
+    logsLoadedForProject === projectFilter
+      ? totalLogs
+      : report.totalOutreachLogs;
 
   return (
     <div
@@ -575,7 +1227,7 @@ export function LeadsDashboard({
             <Select
               value={followUpFilter}
               onValueChange={(v) =>
-                setFollowUpFilter(v as "all" | "overdue" | "upcoming")
+                setFollowUpFilter(v as LeadFollowUpFilter)
               }
             >
               <SelectTrigger
@@ -603,7 +1255,7 @@ export function LeadsDashboard({
               data-testid="tab-leads-table"
             >
               <UserPlus className="h-3.5 w-3.5" />
-              Leads ({filteredLeads.length})
+              Leads ({totalLeads})
             </Button>
             <Button
               type="button"
@@ -614,14 +1266,23 @@ export function LeadsDashboard({
               data-testid="tab-outreach-logs"
             >
               <History className="h-3.5 w-3.5" />
-              Approach Logs ({filteredLogs.length})
+              Approach Logs ({displayedLogsCount})
             </Button>
           </div>
         </div>
 
         {/* Main Content Area */}
         {activeTab === "leads" ? (
-          filteredLeads.length === 0 ? (
+          leads.length === 0 && leadsStatus.kind === "reloading" ? (
+            <Card className="border-border/70" data-testid="leads-loading-state">
+              <CardContent className="flex flex-col items-center justify-center py-14 text-center">
+                <Loader2 className="h-6 w-6 animate-spin text-primary mb-2" />
+                <p className="text-xs text-muted-foreground">
+                  Loading leads...
+                </p>
+              </CardContent>
+            </Card>
+          ) : leads.length === 0 && leadsStatus.kind !== "error" ? (
             <Card className="border-dashed" data-testid="leads-empty-state">
               <CardContent className="flex flex-col items-center justify-center py-14 text-center">
                 <div className="flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary mb-3">
@@ -629,24 +1290,26 @@ export function LeadsDashboard({
                 </div>
                 <h2 className="text-sm font-semibold">No leads found</h2>
                 <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                  {leads.length === 0
+                  {!hasActiveFilters && totalLeads === 0
                     ? "Start building your outbound pipeline by adding your first lead and linking it to a project."
                     : "No leads match your active project, status, or search filters."}
                 </p>
-                {initialStorageConfigured && leads.length === 0 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="mt-4 h-8 text-xs gap-1.5"
-                    onClick={() => {
-                      setEditingLead(null);
-                      setLeadDialogOpen(true);
-                    }}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add First Lead
-                  </Button>
-                )}
+                {initialStorageConfigured &&
+                  !hasActiveFilters &&
+                  totalLeads === 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="mt-4 h-8 text-xs gap-1.5"
+                      onClick={() => {
+                        setEditingLead(null);
+                        setLeadDialogOpen(true);
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add First Lead
+                    </Button>
+                  )}
               </CardContent>
             </Card>
           ) : (
@@ -657,11 +1320,7 @@ export function LeadsDashboard({
               className="leads-table-wrapper rounded-lg border border-border/70 bg-card shadow-2xs"
               data-testid="leads-table-region"
             >
-              <table
-                id="leads-table"
-                ref={tableRef}
-                className="leads-data-table"
-              >
+              <table id="leads-table" className="leads-data-table">
                 <caption id="leads-table-caption" className="sr-only">
                   Lead outbound tracker and outreach history
                 </caption>
@@ -671,14 +1330,16 @@ export function LeadsDashboard({
                       scope="col"
                       data-type="text"
                       aria-sort={
-                        sortState.columnIndex === 0
-                          ? sortState.direction
+                        sortState.sortBy === "name"
+                          ? sortState.sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
                           : undefined
                       }
                     >
                       <button
                         type="button"
-                        onClick={() => handleSortColumn(0, "Lead", "text")}
+                        onClick={() => handleSortColumn("name", "Lead")}
                       >
                         <span>Lead</span>
                         <ArrowUp
@@ -692,14 +1353,16 @@ export function LeadsDashboard({
                       scope="col"
                       data-type="text"
                       aria-sort={
-                        sortState.columnIndex === 1
-                          ? sortState.direction
+                        sortState.sortBy === "project"
+                          ? sortState.sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
                           : undefined
                       }
                     >
                       <button
                         type="button"
-                        onClick={() => handleSortColumn(1, "Project", "text")}
+                        onClick={() => handleSortColumn("project", "Project")}
                       >
                         <span>Project</span>
                         <ArrowUp
@@ -713,15 +1376,17 @@ export function LeadsDashboard({
                       scope="col"
                       data-type="text"
                       aria-sort={
-                        sortState.columnIndex === 2
-                          ? sortState.direction
+                        sortState.sortBy === "company"
+                          ? sortState.sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
                           : undefined
                       }
                     >
                       <button
                         type="button"
                         onClick={() =>
-                          handleSortColumn(2, "Company & Web", "text")
+                          handleSortColumn("company", "Company & Web")
                         }
                       >
                         <span>Company & Web</span>
@@ -738,14 +1403,16 @@ export function LeadsDashboard({
                       scope="col"
                       data-type="text"
                       aria-sort={
-                        sortState.columnIndex === 4
-                          ? sortState.direction
+                        sortState.sortBy === "status"
+                          ? sortState.sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
                           : undefined
                       }
                     >
                       <button
                         type="button"
-                        onClick={() => handleSortColumn(4, "Status", "text")}
+                        onClick={() => handleSortColumn("status", "Status")}
                       >
                         <span>Status</span>
                         <ArrowUp
@@ -759,15 +1426,20 @@ export function LeadsDashboard({
                       scope="col"
                       data-type="number"
                       aria-sort={
-                        sortState.columnIndex === 5
-                          ? sortState.direction
+                        sortState.sortBy === "lastContactedAt"
+                          ? sortState.sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
                           : undefined
                       }
                     >
                       <button
                         type="button"
                         onClick={() =>
-                          handleSortColumn(5, "Last Approached", "number")
+                          handleSortColumn(
+                            "lastContactedAt",
+                            "Last Approached",
+                          )
                         }
                       >
                         <span>Last Approached</span>
@@ -782,15 +1454,17 @@ export function LeadsDashboard({
                       scope="col"
                       data-type="number"
                       aria-sort={
-                        sortState.columnIndex === 6
-                          ? sortState.direction
+                        sortState.sortBy === "nextFollowUpAt"
+                          ? sortState.sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
                           : undefined
                       }
                     >
                       <button
                         type="button"
                         onClick={() =>
-                          handleSortColumn(6, "Next Follow-up", "number")
+                          handleSortColumn("nextFollowUpAt", "Next Follow-up")
                         }
                       >
                         <span>Next Follow-up</span>
@@ -805,8 +1479,14 @@ export function LeadsDashboard({
                   </tr>
                 </thead>
 
-                <tbody ref={tbodyRef}>
-                  {filteredLeads.map((lead) => {
+                <tbody
+                  className={
+                    leadsStatus.kind === "reloading"
+                      ? "opacity-60 transition-opacity"
+                      : undefined
+                  }
+                >
+                  {leads.map((lead) => {
                     const projectLabel =
                       projectNameBySlug.get(lead.projectSlug) ||
                       lead.projectSlug;
@@ -1060,15 +1740,28 @@ export function LeadsDashboard({
                   })}
                 </tbody>
               </table>
+
+              <InfiniteScrollSentinel
+                hasMore={hasMoreLeads}
+                status={leadsStatus}
+                loadedCount={leads.length}
+                totalCount={totalLeads}
+                itemLabel="leads"
+                onLoadMore={handleLoadMoreLeads}
+                testIdPrefix="leads"
+              />
             </div>
           )
         ) : (
           /* Chronological Outreach Activity Log Feed */
-          <Card className="border-border/70" data-testid="outreach-activity-feed">
+          <Card
+            className="border-border/70"
+            data-testid="outreach-activity-feed"
+          >
             <CardContent className="p-4 space-y-3">
               <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
                 <h2 className="text-sm font-semibold">
-                  Chronological Approach Logs ({filteredLogs.length})
+                  Chronological Approach Logs ({displayedLogsCount})
                 </h2>
                 <span className="text-xs text-muted-foreground">
                   All logged approaches across{" "}
@@ -1078,91 +1771,123 @@ export function LeadsDashboard({
                 </span>
               </div>
 
-              {filteredLogs.length === 0 ? (
+              {logsStatus.kind === "reloading" && logs.length === 0 ? (
+                <div
+                  className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground"
+                  data-testid="lead-logs-tab-loading"
+                >
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading outreach logs...
+                </div>
+              ) : logs.length === 0 && logsStatus.kind !== "error" ? (
                 <div className="py-12 text-center text-xs text-muted-foreground">
                   No outreach logs recorded yet. Click &ldquo;Log&rdquo; on any
                   lead row to record an approach.
                 </div>
               ) : (
-                <ol className="space-y-2.5 list-none p-0 m-0">
-                  {filteredLogs.map((log) => {
-                    const lead = leadById.get(log.leadId);
-                    const chMeta =
-                      OUTREACH_CHANNEL_META[log.channel] ??
-                      OUTREACH_CHANNEL_META.other;
-                    const outMeta =
-                      OUTREACH_OUTCOME_META[log.outcome] ??
-                      OUTREACH_OUTCOME_META.sent;
-                    const projLabel = lead
-                      ? projectNameBySlug.get(lead.projectSlug) ||
-                        lead.projectSlug
-                      : "unknown";
+                <>
+                  {logs.length > 0 && (
+                    <ol className="space-y-2.5 list-none p-0 m-0">
+                      {logs.map((log) => {
+                        const lead = leadById.get(log.leadId);
+                        const chMeta =
+                          OUTREACH_CHANNEL_META[log.channel] ??
+                          OUTREACH_CHANNEL_META.other;
+                        const outMeta =
+                          OUTREACH_OUTCOME_META[log.outcome] ??
+                          OUTREACH_OUTCOME_META.sent;
+                        const leadName =
+                          log.leadName ?? lead?.name ?? "Deleted Lead";
+                        const leadCompany =
+                          log.leadCompany ?? lead?.company ?? null;
+                        const leadProjectSlug =
+                          log.leadProjectSlug ?? lead?.projectSlug ?? null;
+                        const projLabel = leadProjectSlug
+                          ? projectNameBySlug.get(leadProjectSlug) ||
+                            leadProjectSlug
+                          : "unknown";
+                        const canOpenLead = Boolean(log.leadName || lead);
 
-                    return (
-                      <li
-                        key={log.id}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/15 p-3 text-xs"
-                      >
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                lead && setSelectedLeadId(lead.id)
-                              }
-                              className="font-semibold text-foreground hover:text-primary cursor-pointer"
-                            >
-                              {lead?.name || "Deleted Lead"}
-                            </button>
-                            {lead?.company && (
-                              <span className="text-muted-foreground">
-                                ({lead.company})
-                              </span>
-                            )}
-                            <Badge
-                              variant="secondary"
-                              className="font-mono text-[10px] uppercase"
-                            >
-                              {projLabel}
-                            </Badge>
-                            <Badge
-                              variant="outline"
-                              className={`text-[10px] ${chMeta.badgeClass}`}
-                            >
-                              {chMeta.label}
-                            </Badge>
-                            <Badge
-                              variant="outline"
-                              className={`text-[10px] ${outMeta.badgeClass}`}
-                            >
-                              {outMeta.label}
-                            </Badge>
-                          </div>
-
-                          {(log.subject || log.message) && (
-                            <p className="text-muted-foreground truncate max-w-2xl">
-                              {log.subject ? (
-                                <strong className="text-foreground mr-1.5">
-                                  {log.subject}:
-                                </strong>
-                              ) : null}
-                              {log.message}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0 text-[11px] text-muted-foreground">
-                          <Clock className="h-3 w-3" />
-                          <time
-                            dateTime={new Date(log.approachedAt).toISOString()}
+                        return (
+                          <li
+                            key={log.id}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/15 p-3 text-xs"
                           >
-                            {formatShortTimestamp(log.approachedAt)}
-                          </time>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={!canOpenLead}
+                                  onClick={() =>
+                                    canOpenLead && setSelectedLeadId(log.leadId)
+                                  }
+                                  className="font-semibold text-foreground hover:text-primary cursor-pointer disabled:cursor-default disabled:hover:text-foreground"
+                                >
+                                  {leadName}
+                                </button>
+                                {leadCompany && (
+                                  <span className="text-muted-foreground">
+                                    ({leadCompany})
+                                  </span>
+                                )}
+                                <Badge
+                                  variant="secondary"
+                                  className="font-mono text-[10px] uppercase"
+                                >
+                                  {projLabel}
+                                </Badge>
+                                <Badge
+                                  variant="outline"
+                                  className={`text-[10px] ${chMeta.badgeClass}`}
+                                >
+                                  {chMeta.label}
+                                </Badge>
+                                <Badge
+                                  variant="outline"
+                                  className={`text-[10px] ${outMeta.badgeClass}`}
+                                >
+                                  {outMeta.label}
+                                </Badge>
+                              </div>
+
+                              {(log.subject || log.message) && (
+                                <p className="text-muted-foreground truncate max-w-2xl">
+                                  {log.subject ? (
+                                    <strong className="text-foreground mr-1.5">
+                                      {log.subject}:
+                                    </strong>
+                                  ) : null}
+                                  {log.message}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0 text-[11px] text-muted-foreground">
+                              <Clock className="h-3 w-3" />
+                              <time
+                                dateTime={new Date(
+                                  log.approachedAt,
+                                ).toISOString()}
+                              >
+                                {formatShortTimestamp(log.approachedAt)}
+                              </time>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  )}
+
+                  <InfiniteScrollSentinel
+                    hasMore={hasMoreLogs}
+                    status={logsStatus}
+                    loadedCount={logs.length}
+                    totalCount={totalLogs}
+                    itemLabel="logs"
+                    onLoadMore={handleLoadMoreLogs}
+                    testIdPrefix="lead-logs"
+                  />
+                </>
               )}
             </CardContent>
           </Card>
@@ -1207,6 +1932,9 @@ export function LeadsDashboard({
             : ""
         }
         logs={selectedLeadLogs}
+        loadingLogs={
+          selectedLeadId !== null && loadingLogsForLeadId === selectedLeadId
+        }
         nowMs={nowMs}
         onStatusChange={handleQuickStatusChange}
         onOpenLogDialog={(lead) => setLogDialogLead(lead)}

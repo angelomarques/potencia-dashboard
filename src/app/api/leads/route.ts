@@ -6,13 +6,21 @@ import {
   listAllOutreachLogs,
   listAvailableLeadProjects,
   listLeads,
+  listLeadsPage,
+  loadLeadsReport,
 } from "@/lib/leads/repo";
 import { computeLeadsReport } from "@/lib/leads/report";
 import {
+  LEADS_PAGE_SIZE,
+  isValidLeadFollowUpFilter,
+  isValidLeadSortColumn,
   isValidLeadStatus,
   isValidOutreachChannel,
   isValidOutreachDirection,
   isValidOutreachOutcome,
+  isValidSortDirection,
+  parsePageLimit,
+  parsePageOffset,
 } from "@/lib/leads/types";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +30,74 @@ export async function GET(request: NextRequest) {
     const session = await getSession();
     if (!session?.user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { searchParams } = request.nextUrl;
+    const isPaginated =
+      searchParams.has("limit") ||
+      searchParams.has("offset") ||
+      searchParams.get("paginated") === "1";
+
+    if (isPaginated) {
+      const rawProject = searchParams.get("project") ?? undefined;
+      const projectSlug =
+        rawProject && rawProject !== "all" ? rawProject : undefined;
+      const statusParam = searchParams.get("status") ?? undefined;
+      const status = isValidLeadStatus(statusParam) ? statusParam : undefined;
+      const followUpParam = searchParams.get("followUp") ?? undefined;
+      const followUp = isValidLeadFollowUpFilter(followUpParam)
+        ? followUpParam
+        : undefined;
+      const sortByParam = searchParams.get("sortBy") ?? undefined;
+      const sortBy = isValidLeadSortColumn(sortByParam)
+        ? sortByParam
+        : undefined;
+      const sortDirParam = searchParams.get("sortDir") ?? undefined;
+      const sortDir = isValidSortDirection(sortDirParam)
+        ? sortDirParam
+        : undefined;
+      const search = searchParams.get("q") ?? undefined;
+      const limit = parsePageLimit(searchParams.get("limit"), LEADS_PAGE_SIZE);
+      const offset = parsePageOffset(searchParams.get("offset"));
+      const includeReport = searchParams.get("includeReport") === "1";
+      const now = Date.now();
+
+      if (!leadsStorageConfigured()) {
+        return NextResponse.json({
+          storageConfigured: false,
+          leads: [],
+          total: 0,
+          hasMore: false,
+          nextOffset: null,
+          ...(includeReport ? { report: computeLeadsReport([], [], now) } : {}),
+        });
+      }
+
+      const [page, report] = await Promise.all([
+        listLeadsPage({
+          projectSlug,
+          status,
+          followUp,
+          search,
+          sortBy,
+          sortDir,
+          limit,
+          offset,
+          now,
+        }),
+        includeReport
+          ? loadLeadsReport(projectSlug, now)
+          : Promise.resolve(null),
+      ]);
+
+      return NextResponse.json({
+        storageConfigured: true,
+        leads: page.leads,
+        total: page.total,
+        hasMore: page.hasMore,
+        nextOffset: page.nextOffset,
+        ...(report ? { report } : {}),
+      });
     }
 
     const projects = await listAvailableLeadProjects();
@@ -35,7 +111,6 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const { searchParams } = request.nextUrl;
     const projectSlug = searchParams.get("project") ?? undefined;
     const statusParam = searchParams.get("status") ?? undefined;
     const search = searchParams.get("q") ?? undefined;

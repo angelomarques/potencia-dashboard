@@ -1,13 +1,15 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { d1Batch, d1Query } from "@/lib/db/d1-http";
+import { d1Batch, d1BatchQuery, d1Query } from "@/lib/db/d1-http";
 import { listDashboardProjects } from "@/lib/projects/registry";
 import { normalizeHandle } from "./parse";
-import { buildAnalyticsReport } from "./summary";
+import { buildAnalyticsReport, enrichTopContentRow } from "./summary";
 import {
+  ANALYTICS_CONTENT_PAGE_SIZE,
   AnalyticsError,
   CONTENT_TYPES,
   SOCIAL_PLATFORMS,
+  type AnalyticsContentSortKey,
   type AnalyticsProjectOption,
   type AnalyticsQuery,
   type AnalyticsScreen,
@@ -19,6 +21,7 @@ import {
   type SocialDailySnapshot,
   type SocialDailySnapshotDraft,
   type SocialPlatform,
+  type TopContentRow,
 } from "./types";
 
 type AccountRow = {
@@ -86,6 +89,26 @@ type ContentItemRow = {
   last_synced_at: number;
   created_at: number;
   updated_at: number;
+};
+
+type ContentItemJoinedRow = ContentItemRow & {
+  account_platform: string;
+  account_handle: string;
+  account_display_name: string;
+  account_project_slug: string | null;
+};
+
+const CONTENT_SORT_SQL: Record<
+  AnalyticsContentSortKey,
+  (dir: "ASC" | "DESC") => string
+> = {
+  views: (dir) =>
+    `c.views ${dir}, (c.likes + c.comments + c.shares + c.saves) ${dir}, c.published_on DESC, c.id ${dir}`,
+  likes: (dir) => `c.likes ${dir}, c.views DESC, c.id ${dir}`,
+  comments: (dir) => `c.comments ${dir}, c.views DESC, c.id ${dir}`,
+  shares: (dir) => `c.shares ${dir}, c.views DESC, c.id ${dir}`,
+  watchTimeMinutes: (dir) => `c.watch_time_minutes ${dir}, c.views DESC, c.id ${dir}`,
+  publishedOn: (dir) => `c.published_on ${dir}, c.views DESC, c.id ${dir}`,
 };
 
 const ACCOUNT_COLUMNS = `
@@ -725,6 +748,138 @@ export async function listContentItems(
   return results.map(mapContentItem);
 }
 
+export async function listContentItemsPage(
+  userId: string,
+  filters: {
+    accountId?: string;
+    platform?: SocialPlatform;
+    projectSlug?: string;
+    contentType?: ContentType;
+    asOf?: string;
+    search?: string;
+    sortBy?: AnalyticsContentSortKey;
+    sortDir?: "asc" | "desc";
+    limit?: number;
+    offset?: number;
+  } = {},
+): Promise<{
+  items: SocialContentItem[];
+  rows: TopContentRow[];
+  total: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+}> {
+  const where: string[] = ["c.user_id = ?"];
+  const params: unknown[] = [userId];
+
+  const accountId = filters.accountId?.trim();
+  if (accountId) {
+    where.push("c.account_id = ?");
+    params.push(accountId);
+  }
+  if (filters.platform) {
+    where.push("a.platform = ?");
+    params.push(filters.platform);
+  }
+  const projectSlug = filters.projectSlug?.trim().toLowerCase();
+  if (projectSlug) {
+    where.push("a.project_slug = ?");
+    params.push(projectSlug);
+  }
+  if (filters.contentType) {
+    where.push("c.content_type = ?");
+    params.push(filters.contentType);
+  }
+  const asOf = filters.asOf?.trim();
+  if (asOf) {
+    where.push("c.published_on <= ?");
+    params.push(asOf);
+  }
+  const search = filters.search?.trim();
+  if (search) {
+    const escaped = search.toLowerCase().replace(/[\\%_]/g, "\\$&");
+    const pattern = `%${escaped}%`;
+    where.push(
+      `(lower(c.title) LIKE ? ESCAPE '\\' OR lower(a.display_name) LIKE ? ESCAPE '\\' OR lower(a.handle) LIKE ? ESCAPE '\\' OR lower(c.external_id) LIKE ? ESCAPE '\\')`,
+    );
+    params.push(pattern, pattern, pattern, pattern);
+  }
+
+  const rawLimit =
+    typeof filters.limit === "number" && Number.isFinite(filters.limit)
+      ? Math.trunc(filters.limit)
+      : ANALYTICS_CONTENT_PAGE_SIZE;
+  const limit = Math.min(200, Math.max(1, rawLimit));
+
+  const rawOffset =
+    typeof filters.offset === "number" && Number.isFinite(filters.offset)
+      ? Math.trunc(filters.offset)
+      : 0;
+  const offset = Math.max(0, rawOffset);
+
+  const sortKey: AnalyticsContentSortKey =
+    filters.sortBy && Object.hasOwn(CONTENT_SORT_SQL, filters.sortBy)
+      ? filters.sortBy
+      : "views";
+  const sortDirection: "ASC" | "DESC" = filters.sortDir === "asc" ? "ASC" : "DESC";
+  const orderBySql = CONTENT_SORT_SQL[sortKey](sortDirection);
+  const whereSql = where.join(" AND ");
+
+  const [countRes, rowsRes] = await d1BatchQuery([
+    {
+      sql: `SELECT COUNT(*) AS total
+       FROM social_content_items c
+       JOIN social_accounts a ON c.account_id = a.id
+       WHERE ${whereSql}`,
+      params,
+    },
+    {
+      sql: `SELECT ${CONTENT_COLUMNS},
+         a.platform AS account_platform,
+         a.handle AS account_handle,
+         a.display_name AS account_display_name,
+         a.project_slug AS account_project_slug
+       FROM social_content_items c
+       JOIN social_accounts a ON c.account_id = a.id
+       WHERE ${whereSql}
+       ORDER BY ${orderBySql}
+       LIMIT ? OFFSET ?`,
+      params: [...params, limit + 1, offset],
+    },
+  ]);
+
+  const total = Number(
+    (countRes?.results[0] as { total?: number } | undefined)?.total ?? 0,
+  );
+  const rawRows = (rowsRes?.results ?? []) as ContentItemJoinedRow[];
+  const hasMore = rawRows.length > limit;
+  const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+  const nextOffset = hasMore ? offset + pageRows.length : null;
+
+  const items: SocialContentItem[] = [];
+  const rows: TopContentRow[] = [];
+  for (const raw of pageRows) {
+    const item = mapContentItem(raw);
+    items.push(item);
+    rows.push(
+      enrichTopContentRow(item, {
+        platform: asEnum(raw.account_platform, SOCIAL_PLATFORMS, "platform"),
+        handle: raw.account_handle,
+        displayName: raw.account_display_name,
+        projectSlug: raw.account_project_slug ?? null,
+      }),
+    );
+  }
+
+  return {
+    items,
+    rows,
+    total,
+    hasMore,
+    nextOffset,
+  };
+}
+
 export async function deleteContentItem(userId: string, id: string): Promise<void> {
   const { results } = await d1Query<{ id: string }>(
     `SELECT id FROM social_content_items WHERE id = ? AND user_id = ? LIMIT 1`,
@@ -766,14 +921,23 @@ export async function loadAnalyticsScreen(
         contentItems: [],
         query,
       }),
+      contentTotal: 0,
+      contentHasMore: false,
     };
   }
 
-  const [accounts, projects, snapshots, contentItems] = await Promise.all([
+  const [accounts, projects, snapshots, contentPage] = await Promise.all([
     listAccounts(userId),
     listProjectOptionsSafe(),
     listDailySnapshots(userId, { endDate: query.asOf }),
-    listContentItems(userId),
+    listContentItemsPage(userId, {
+      platform: query.platform === "all" ? undefined : query.platform,
+      projectSlug: query.projectSlug ?? undefined,
+      accountId: query.accountId ?? undefined,
+      asOf: query.asOf,
+      limit: ANALYTICS_CONTENT_PAGE_SIZE,
+      offset: 0,
+    }),
   ]);
 
   return {
@@ -783,8 +947,10 @@ export async function loadAnalyticsScreen(
     report: buildAnalyticsReport({
       accounts,
       snapshots,
-      contentItems,
+      contentItems: contentPage.items,
       query,
     }),
+    contentTotal: contentPage.total,
+    contentHasMore: contentPage.hasMore,
   };
 }

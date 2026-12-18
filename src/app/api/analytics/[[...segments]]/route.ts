@@ -15,6 +15,7 @@ import {
   deleteDailySnapshot,
   listAccounts,
   listContentItems,
+  listContentItemsPage,
   listDailySnapshots,
   loadAnalyticsScreen,
   upsertAccount,
@@ -22,8 +23,10 @@ import {
   upsertDailySnapshot,
 } from "@/lib/analytics/repo";
 import {
+  ANALYTICS_CONTENT_SORT_KEYS,
   AnalyticsError,
   CONTENT_TYPES,
+  type AnalyticsContentSortKey,
   type ContentType,
   type SocialPlatform,
 } from "@/lib/analytics/types";
@@ -97,6 +100,36 @@ function optionalPositiveLimit(searchParams: URLSearchParams): number | undefine
   return parsed;
 }
 
+function optionalNonNegativeOffset(searchParams: URLSearchParams): number | undefined {
+  const raw = searchParams.get("offset")?.trim();
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new AnalyticsError("Invalid offset: expected a non-negative integer", 400);
+  }
+  return parsed;
+}
+
+function optionalContentSortKey(
+  searchParams: URLSearchParams,
+): AnalyticsContentSortKey | undefined {
+  const raw = searchParams.get("sortBy")?.trim();
+  if (!raw) return undefined;
+  if (!(ANALYTICS_CONTENT_SORT_KEYS as readonly string[]).includes(raw)) {
+    throw new AnalyticsError(`Invalid sortBy: ${raw}`, 400);
+  }
+  return raw as AnalyticsContentSortKey;
+}
+
+function optionalSortDir(searchParams: URLSearchParams): "asc" | "desc" | undefined {
+  const raw = searchParams.get("sortDir")?.trim().toLowerCase();
+  if (!raw) return undefined;
+  if (raw !== "asc" && raw !== "desc") {
+    throw new AnalyticsError(`Invalid sortDir: ${raw}`, 400);
+  }
+  return raw;
+}
+
 async function readJson(request: NextRequest): Promise<unknown> {
   const raw = await request.text();
   if (!raw.trim()) {
@@ -150,6 +183,29 @@ export async function GET(
     }
 
     if (segments.length === 1 && segments[0] === "content") {
+      if (searchParams.get("paginated") === "1" || searchParams.has("offset")) {
+        const asOfRaw = searchParams.get("asOf")?.trim();
+        const page = await listContentItemsPage(auth.userId, {
+          accountId: optionalAccountId(searchParams),
+          platform: optionalPlatform(searchParams),
+          projectSlug: optionalProjectSlug(searchParams),
+          contentType: optionalContentType(searchParams),
+          asOf: asOfRaw ? parseIsoDate(asOfRaw, "asOf date") : undefined,
+          search: searchParams.get("q")?.trim() || undefined,
+          sortBy: optionalContentSortKey(searchParams),
+          sortDir: optionalSortDir(searchParams),
+          limit: optionalPositiveLimit(searchParams),
+          offset: optionalNonNegativeOffset(searchParams),
+        });
+        return NextResponse.json({
+          contentItems: page.items,
+          rows: page.rows,
+          total: page.total,
+          hasMore: page.hasMore,
+          nextOffset: page.nextOffset,
+        });
+      }
+
       const contentItems = await listContentItems(auth.userId, {
         accountId: optionalAccountId(searchParams),
         platform: optionalPlatform(searchParams),

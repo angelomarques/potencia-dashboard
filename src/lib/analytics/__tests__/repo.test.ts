@@ -12,6 +12,7 @@ import {
   getAccount,
   listAccounts,
   listContentItems,
+  listContentItemsPage,
   listDailySnapshots,
   loadAnalyticsScreen,
   upsertAccount,
@@ -21,7 +22,7 @@ import {
   upsertDailySnapshotsBatch,
 } from "../repo";
 import { parseAnalyticsQuery } from "../parse";
-import { AnalyticsError } from "../types";
+import { ANALYTICS_CONTENT_PAGE_SIZE, AnalyticsError } from "../types";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 
@@ -54,6 +55,15 @@ vi.mock("@/lib/db/d1-http", () => ({
     const inst = getTestDb();
     if (!inst) throw new Error("Test DB not initialized");
     return inst.batch(statements);
+  },
+  d1BatchQuery: async (statements: { sql: string; params?: unknown[] }[]) => {
+    const inst = getTestDb();
+    if (!inst) throw new Error("Test DB not initialized");
+    const out = [];
+    for (const statement of statements) {
+      out.push(await inst.query(statement.sql, statement.params ?? []));
+    }
+    return out;
   },
 }));
 
@@ -332,6 +342,8 @@ describe("analytics D1 repository and 0012 migration", () => {
     expect(screen.report.overview.views).toBe(1_000);
     expect(screen.report.overview.followersTotal).toBe(1_220);
     expect(screen.report.topContent[0]?.engagementRatePct).toBe(10);
+    expect(screen.contentTotal).toBe(1);
+    expect(screen.contentHasMore).toBe(false);
 
     await deleteDailySnapshot("user_alice", batchSnapshots[0]!.id);
     await expect(deleteDailySnapshot("user_alice", batchSnapshots[0]!.id)).rejects.toThrow(
@@ -372,5 +384,324 @@ describe("analytics D1 repository and 0012 migration", () => {
     expect(screen.accounts).toEqual([]);
     expect(screen.projects).toEqual([]);
     expect(screen.report.overview.views).toBe(0);
+    expect(screen.contentTotal).toBe(0);
+    expect(screen.contentHasMore).toBe(false);
+  });
+
+  it("paginates, filters, searches, sorts, and enriches content rows in listContentItemsPage", async () => {
+    const yt = await upsertAccount("user_alice", {
+      platform: "youtube",
+      handle: "@LawaChannel",
+      displayName: "Lawa Official",
+      projectSlug: "lawa",
+      profileUrl: null,
+      avatarUrl: null,
+      notes: null,
+      isActive: true,
+    });
+    const ig = await upsertAccount("user_alice", {
+      platform: "instagram",
+      handle: "@potencia.ig",
+      displayName: "Potencia 100% IG",
+      projectSlug: "potencia",
+      profileUrl: null,
+      avatarUrl: null,
+      notes: null,
+      isActive: true,
+    });
+
+    await upsertContentItemsBatch("user_alice", [
+      {
+        accountId: yt.id,
+        externalId: "yt_1",
+        title: "Deep Dive Video",
+        contentType: "video",
+        publishedOn: "2026-03-20",
+        url: null,
+        thumbnailUrl: null,
+        views: 1_000,
+        likes: 80,
+        comments: 15,
+        shares: 5,
+        saves: 0,
+        watchTimeMinutes: 500,
+        avgViewDurationSec: 120,
+        impressions: 2_000,
+        ctrBps: 500,
+        reach: 900,
+        clicks: 40,
+        followersGained: 10,
+        extraMetricsJson: null,
+        lastSyncedAt: 1000,
+      },
+      {
+        accountId: yt.id,
+        externalId: "yt_2",
+        title: "Quick Tip Short",
+        contentType: "short",
+        publishedOn: "2026-03-25",
+        url: null,
+        thumbnailUrl: null,
+        views: 2_500,
+        likes: 40,
+        comments: 30,
+        shares: 20,
+        saves: 10,
+        watchTimeMinutes: 90,
+        avgViewDurationSec: 25,
+        impressions: 4_000,
+        ctrBps: 600,
+        reach: 2_200,
+        clicks: 20,
+        followersGained: 15,
+        extraMetricsJson: null,
+        lastSyncedAt: 1000,
+      },
+      {
+        accountId: ig.id,
+        externalId: "ig_special_9",
+        title: "Zero Views Reach Fallback",
+        contentType: "reel",
+        publishedOn: "2026-03-22",
+        url: null,
+        thumbnailUrl: null,
+        views: 0,
+        likes: 30,
+        comments: 10,
+        shares: 5,
+        saves: 5,
+        watchTimeMinutes: 0,
+        avgViewDurationSec: 0,
+        impressions: 800,
+        ctrBps: 0,
+        reach: 500,
+        clicks: 12,
+        followersGained: 4,
+        extraMetricsJson: null,
+        lastSyncedAt: 1000,
+      },
+      {
+        accountId: yt.id,
+        externalId: "yt_future",
+        title: "Scheduled Future Upload",
+        contentType: "video",
+        publishedOn: "2026-04-05",
+        url: null,
+        thumbnailUrl: null,
+        views: 9_999,
+        likes: 999,
+        comments: 99,
+        shares: 99,
+        saves: 99,
+        watchTimeMinutes: 999,
+        avgViewDurationSec: 180,
+        impressions: 12_000,
+        ctrBps: 700,
+        reach: 8_000,
+        clicks: 100,
+        followersGained: 50,
+        extraMetricsJson: null,
+        lastSyncedAt: 1000,
+      },
+    ]);
+
+    // Default page sorted by views DESC, respecting asOf
+    const page1 = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      limit: 2,
+      offset: 0,
+    });
+    expect(page1.total).toBe(3);
+    expect(page1.hasMore).toBe(true);
+    expect(page1.nextOffset).toBe(2);
+    expect(page1.rows.map((r) => r.externalId)).toEqual(["yt_2", "yt_1"]);
+    expect(page1.rows[0]).toMatchObject({
+      platform: "youtube",
+      accountHandle: "@lawachannel",
+      accountDisplayName: "Lawa Official",
+      projectSlug: "lawa",
+      engagement: 100,
+      engagementRatePct: 4,
+    });
+
+    const page2 = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      limit: 2,
+      offset: 2,
+    });
+    expect(page2.total).toBe(3);
+    expect(page2.hasMore).toBe(false);
+    expect(page2.nextOffset).toBeNull();
+    expect(page2.rows.map((r) => r.externalId)).toEqual(["ig_special_9"]);
+    // Uses reach as denominator when views === 0 (50 / 500 = 10%)
+    expect(page2.rows[0]?.engagement).toBe(50);
+    expect(page2.rows[0]?.engagementRatePct).toBe(10);
+
+    // Search across title, displayName (escaping %), handle, externalId
+    const byHandle = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      search: "LAWACHANNEL",
+    });
+    expect(byHandle.total).toBe(2);
+
+    const byPercentLiteral = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      search: "100%",
+    });
+    expect(byPercentLiteral.rows.map((r) => r.externalId)).toEqual(["ig_special_9"]);
+
+    const byExternalId = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      search: "ig_special_9",
+    });
+    expect(byExternalId.rows.map((r) => r.externalId)).toEqual(["ig_special_9"]);
+
+    // ContentType filter
+    const shorts = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      contentType: "short",
+    });
+    expect(shorts.total).toBe(1);
+    expect(shorts.rows[0]?.externalId).toBe("yt_2");
+
+    // Sort variations
+    const byLikesDesc = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      sortBy: "likes",
+      sortDir: "desc",
+    });
+    expect(byLikesDesc.rows.map((r) => r.externalId)).toEqual([
+      "yt_1",
+      "yt_2",
+      "ig_special_9",
+    ]);
+
+    const byCommentsAsc = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      sortBy: "comments",
+      sortDir: "asc",
+    });
+    expect(byCommentsAsc.rows.map((r) => r.externalId)).toEqual([
+      "ig_special_9",
+      "yt_1",
+      "yt_2",
+    ]);
+
+    const bySharesDesc = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      sortBy: "shares",
+      sortDir: "desc",
+    });
+    expect(bySharesDesc.rows[0]?.externalId).toBe("yt_2");
+
+    const byWatchTimeDesc = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      sortBy: "watchTimeMinutes",
+      sortDir: "desc",
+    });
+    expect(byWatchTimeDesc.rows[0]?.externalId).toBe("yt_1");
+
+    const byPublishedAsc = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      sortBy: "publishedOn",
+      sortDir: "asc",
+    });
+    expect(byPublishedAsc.rows.map((r) => r.externalId)).toEqual([
+      "yt_1",
+      "ig_special_9",
+      "yt_2",
+    ]);
+
+    // Clamping limit (<=0 -> 1) and negative offset (<0 -> 0)
+    const clamped = await listContentItemsPage("user_alice", {
+      asOf: "2026-03-28",
+      limit: 0,
+      offset: -5,
+    });
+    expect(clamped.rows).toHaveLength(1);
+    expect(clamped.hasMore).toBe(true);
+    expect(clamped.nextOffset).toBe(1);
+  });
+
+  it("bounds loadAnalyticsScreen initial content load to ANALYTICS_CONTENT_PAGE_SIZE", async () => {
+    const yt = await upsertAccount("user_alice", {
+      platform: "youtube",
+      handle: "@bulkchannel",
+      displayName: "Bulk Channel",
+      projectSlug: "lawa",
+      profileUrl: null,
+      avatarUrl: null,
+      notes: null,
+      isActive: true,
+    });
+    const ig = await upsertAccount("user_alice", {
+      platform: "instagram",
+      handle: "@otherchannel",
+      displayName: "Other Channel",
+      projectSlug: "potencia",
+      profileUrl: null,
+      avatarUrl: null,
+      notes: null,
+      isActive: true,
+    });
+
+    const bulkCount = ANALYTICS_CONTENT_PAGE_SIZE + 5;
+    await upsertContentItemsBatch("user_alice", [
+      ...Array.from({ length: bulkCount }, (_, idx) => ({
+        accountId: yt.id,
+        externalId: `bulk_${idx}`,
+        title: `Bulk Video ${idx}`,
+        contentType: "video" as const,
+        publishedOn: "2026-03-25",
+        url: null,
+        thumbnailUrl: null,
+        views: 100 + idx,
+        likes: 10,
+        comments: 1,
+        shares: 0,
+        saves: 0,
+        watchTimeMinutes: 20,
+        avgViewDurationSec: 30,
+        impressions: 500,
+        ctrBps: 400,
+        reach: 90,
+        clicks: 5,
+        followersGained: 1,
+        extraMetricsJson: null,
+        lastSyncedAt: 1000,
+      })),
+      {
+        accountId: ig.id,
+        externalId: "ig_excluded_by_project",
+        title: "Potencia Reel",
+        contentType: "reel",
+        publishedOn: "2026-03-25",
+        url: null,
+        thumbnailUrl: null,
+        views: 50_000,
+        likes: 500,
+        comments: 20,
+        shares: 10,
+        saves: 5,
+        watchTimeMinutes: 100,
+        avgViewDurationSec: 20,
+        impressions: 70_000,
+        ctrBps: 500,
+        reach: 45_000,
+        clicks: 100,
+        followersGained: 20,
+        extraMetricsJson: null,
+        lastSyncedAt: 1000,
+      },
+    ]);
+
+    const screen = await loadAnalyticsScreen(
+      "user_alice",
+      parseAnalyticsQuery({ projectSlug: "lawa", asOf: "2026-03-28" }),
+    );
+    expect(screen.contentTotal).toBe(bulkCount);
+    expect(screen.contentHasMore).toBe(true);
+    expect(screen.report.topContent).toHaveLength(ANALYTICS_CONTENT_PAGE_SIZE);
+    expect(screen.report.topContent[0]?.externalId).toBe(`bulk_${bulkCount - 1}`);
   });
 });

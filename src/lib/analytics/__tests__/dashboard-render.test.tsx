@@ -219,7 +219,12 @@ const CONTENT: SocialContentItem[] = [
 
 function makeScreen(
   overrides: Partial<AnalyticsQuery> = {},
-  options: { storageConfigured?: boolean; empty?: boolean } = {},
+  options: {
+    storageConfigured?: boolean;
+    empty?: boolean;
+    contentTotal?: number;
+    contentHasMore?: boolean;
+  } = {},
 ): AnalyticsScreen {
   const query: AnalyticsQuery = {
     platform: "all",
@@ -230,6 +235,12 @@ function makeScreen(
     ...overrides,
   };
   const empty = options.empty ?? false;
+  const report = buildAnalyticsReport({
+    accounts: empty ? [] : ACCOUNTS,
+    snapshots: empty ? [] : SNAPSHOTS,
+    contentItems: empty ? [] : CONTENT,
+    query,
+  });
   return {
     storageConfigured: options.storageConfigured ?? true,
     accounts: empty ? [] : ACCOUNTS,
@@ -237,12 +248,9 @@ function makeScreen(
       { slug: "lawa", name: "Lawa" },
       { slug: "potencia", name: "Potencia" },
     ],
-    report: buildAnalyticsReport({
-      accounts: empty ? [] : ACCOUNTS,
-      snapshots: empty ? [] : SNAPSHOTS,
-      contentItems: empty ? [] : CONTENT,
-      query,
-    }),
+    report,
+    contentTotal: options.contentTotal ?? report.topContent.length,
+    contentHasMore: options.contentHasMore ?? false,
   };
 }
 
@@ -281,6 +289,16 @@ describe("AnalyticsDashboard rendering", () => {
     expect(html).toContain("Top Content in This Period");
     expect(html).toContain("3 AI Workflows in 30 Seconds");
     expect(html).toContain("How Lawa Automates Legal Ops");
+    expect(html).toContain("Content (2)");
+  });
+
+  it("displays total content count in the Content tab badge when paginated", () => {
+    const html = renderToStaticMarkup(
+      <AnalyticsDashboard
+        initial={makeScreen({}, { contentTotal: 128, contentHasMore: true })}
+      />,
+    );
+    expect(html).toContain("Content (128)");
   });
 
   it("renders platform-specific KPI ordering and engagement breakdown for YouTube and WhatsApp", () => {

@@ -23,6 +23,19 @@ export type ContentType = (typeof CONTENT_TYPES)[number];
 export const DATE_RANGES = ["7d", "28d", "90d", "365d", "all"] as const;
 export type AnalyticsRange = (typeof DATE_RANGES)[number];
 
+export const ANALYTICS_CONTENT_PAGE_SIZE = 50;
+
+export const ANALYTICS_CONTENT_SORT_KEYS = [
+  "views",
+  "likes",
+  "comments",
+  "shares",
+  "watchTimeMinutes",
+  "publishedOn",
+] as const;
+export type AnalyticsContentSortKey =
+  (typeof ANALYTICS_CONTENT_SORT_KEYS)[number];
+
 export const KPI_METRIC_KEYS = [
   "views",
   "watchTimeMinutes",
@@ -321,4 +334,6 @@ export type AnalyticsScreen = {
   accounts: SocialAccount[];
   projects: AnalyticsProjectOption[];
   report: AnalyticsReport;
+  contentTotal: number;
+  contentHasMore: boolean;
 };

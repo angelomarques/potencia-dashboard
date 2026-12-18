@@ -9,21 +9,28 @@ interface LeadsPageProps {
 }
 
 export default async function LeadsPage({ searchParams }: LeadsPageProps) {
-  const [{ project }, { projects, leads, logs }] = await Promise.all([
-    searchParams,
-    loadLeadsScreen(),
-  ]);
+  const { project } = await searchParams;
   const storageConfigured = leadsStorageConfigured();
 
+  let screen = await loadLeadsScreen({ projectSlug: project });
   const initialProjectFilter =
-    project && projects.some((p) => p.slug === project) ? project : "all";
+    project && screen.projects.some((p) => p.slug === project)
+      ? project
+      : "all";
+
+  if (project && initialProjectFilter === "all") {
+    screen = await loadLeadsScreen();
+  }
 
   return (
     <LeadsDashboard
       initialStorageConfigured={storageConfigured}
-      initialProjects={projects}
-      initialLeads={leads}
-      initialLogs={logs}
+      initialProjects={screen.projects}
+      initialLeads={screen.leads}
+      initialTotalLeads={screen.totalLeads}
+      initialHasMoreLeads={screen.hasMoreLeads}
+      initialReport={screen.report}
+      initialNowMs={screen.nowMs}
       initialProjectFilter={initialProjectFilter}
     />
   );
