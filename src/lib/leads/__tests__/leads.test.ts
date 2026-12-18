@@ -70,6 +70,7 @@ describe("Lead Outbound Tracker - Row Mapping", () => {
       source: "LinkedIn",
       status: "contacted",
       notes: "Focuses on corporate litigation",
+      message: "Hi Carlos, quick note on intake automation",
       last_contacted_at: 1700005000000,
       next_follow_up_at: 1700100000000,
       created_by: "user_1",
@@ -85,6 +86,7 @@ describe("Lead Outbound Tracker - Row Mapping", () => {
     expect(lead.outreachCount).toBe(2);
     expect(lead.lastChannel).toBe("linkedin");
     expect(lead.status).toBe("contacted");
+    expect(lead.message).toBe("Hi Carlos, quick note on intake automation");
 
     const log = mapLogRow({
       id: "log_1",
@@ -122,6 +124,7 @@ describe("Lead Outbound Tracker - Report Aggregation", () => {
       source: "LinkedIn",
       status: "replied",
       notes: null,
+      message: null,
       lastContactedAt: now - 10_000,
       nextFollowUpAt: now - 5_000, // Overdue
       createdBy: null,
@@ -145,6 +148,7 @@ describe("Lead Outbound Tracker - Report Aggregation", () => {
       source: "Google",
       status: "won",
       notes: null,
+      message: null,
       lastContactedAt: now - 20_000,
       nextFollowUpAt: now - 5_000, // Ignored for overdue because status is won
       createdBy: null,
@@ -168,6 +172,7 @@ describe("Lead Outbound Tracker - Report Aggregation", () => {
       source: "Referral",
       status: "new",
       notes: null,
+      message: null,
       lastContactedAt: null,
       nextFollowUpAt: now + 3600_000, // Upcoming within 72h
       createdBy: null,
@@ -459,5 +464,16 @@ describe("Migration 0006_leads_outbound.sql", () => {
     expect(statements[1]).toMatch(
       /CREATE TABLE IF NOT EXISTS lead_outreach_logs/i,
     );
+  });
+});
+
+describe("Migration 0017_leads_message.sql", () => {
+  it("adds nullable message column to leads", async () => {
+    const raw = await readFile(
+      resolve(process.cwd(), "migrations/0017_leads_message.sql"),
+      "utf8",
+    );
+    const statements = splitSql(raw);
+    expect(statements).toEqual(["ALTER TABLE leads ADD COLUMN message TEXT"]);
   });
 });

@@ -209,6 +209,7 @@ export interface Lead {
   source: string | null;
   status: LeadStatus;
   notes: string | null;
+  message: string | null;
   lastContactedAt: number | null;
   nextFollowUpAt: number | null;
   createdBy: string | null;
@@ -254,6 +255,7 @@ export interface CreateLeadInput {
   source?: string | null;
   status?: LeadStatus;
   notes?: string | null;
+  message?: string | null;
   nextFollowUpAt?: number | null;
   createdBy?: string | null;
   initialApproach?: {
@@ -278,6 +280,7 @@ export interface UpdateLeadInput {
   source?: string | null;
   status?: LeadStatus;
   notes?: string | null;
+  message?: string | null;
   lastContactedAt?: number | null;
   nextFollowUpAt?: number | null;
 }

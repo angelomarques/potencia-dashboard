@@ -15,8 +15,8 @@ Users can connect their AI agents (Antigravity, Cursor, Claude Code, …) to the
 | `list_leads` | Retrieves outbound leads with optional filtering by `projectSlug`, `status` (`new`, `contacted`, `replied`, `meeting_booked`, `won`, `lost`), substring `search`, and `limit` (1..500, default 100). |
 | `get_lead` | Retrieves a single lead by `leadId` along with its complete chronological outreach interaction logs. |
 | `find_lead_by_email` | Searches leads matching `email` (case-insensitive, trimmed). With `projectSlug`: scoped to that project; without: across all projects. Returns `{ found, leads }`. |
-| `create_lead` | Creates a new lead in `projectSlug` (required, must exist in registry). Supports email deduplication via `onDuplicate` (`return_existing` or `error`), initial status, notes, follow-up date, and an optional `initialApproach` logged immediately. Attributed to the token owner (`createdBy = actor.userId`). |
-| `update_lead` | Updates any lead metadata, status, `nextFollowUpAt`, or `lastContactedAt`. Unspecified fields remain unchanged. |
+| `create_lead` | Creates a new lead in `projectSlug` (required, must exist in registry). Supports email deduplication via `onDuplicate` (`return_existing` or `error`), initial status, notes, message, follow-up date, and an optional `initialApproach` logged immediately. Attributed to the token owner (`createdBy = actor.userId`). |
+| `update_lead` | Updates any lead metadata, status, `message`, `nextFollowUpAt`, or `lastContactedAt`. Unspecified fields remain unchanged. |
 | `delete_lead` | Deletes a lead by `leadId` and cascades to delete all its outreach logs. |
 | `log_approach` | Logs an outreach touch (`channel`, `direction`, `outcome`, `subject?`, `message?`, `approachedAt?`, `nextFollowUpAt?`, `autoUpdateStatus?`, `explicitStatus?`) with same semantics as `POST /api/leads/[id]/logs`. Updates `last_contacted_at` and automatically advances status based on outcome progression. Returns `{ log, lead, previousStatus }`. |
 | `list_lead_logs` | Retrieves all outreach interaction logs for a specific `leadId` in reverse chronological order. |
@@ -81,7 +81,7 @@ Runs entirely locally (never against production D1):
 ```bash
 S=.cursor/skills/prove-daisy-studio/scripts
 DB_PATH=/tmp/leads-mcp.db node $S/d1-mock.mjs &
-node $S/apply.mjs migrations/0001_init.sql migrations/0002_add_todo_column.sql migrations/0005_kanban_mcp_tokens.sql migrations/0006_leads_outbound.sql
+node $S/apply.mjs migrations/0001_init.sql migrations/0002_add_todo_column.sql migrations/0005_kanban_mcp_tokens.sql migrations/0006_leads_outbound.sql migrations/0017_leads_message.sql
 # env: D1_HTTP_BASE_URL=http://127.0.0.1:8788 CLOUDFLARE_ACCOUNT_ID/D1_DATABASE_ID/CLOUDFLARE_API_TOKEN=local,
 #      BETTER_AUTH_SECRET=<random>, BETTER_AUTH_URL=http://localhost:43213
 pnpm exec next dev --port 43213 &

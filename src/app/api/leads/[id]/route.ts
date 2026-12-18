@@ -85,6 +85,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       source: body?.source !== undefined ? body.source : undefined,
       status: isValidLeadStatus(body?.status) ? body.status : undefined,
       notes: body?.notes !== undefined ? body.notes : undefined,
+      message: body?.message !== undefined ? body.message : undefined,
       lastContactedAt:
         body?.lastContactedAt !== undefined ? body.lastContactedAt : undefined,
       nextFollowUpAt:
