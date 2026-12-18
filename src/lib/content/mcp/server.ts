@@ -51,11 +51,17 @@ import {
   type ContentSkill,
 } from "@/lib/content/types";
 import {
+  buildContentR2Key,
   ContentValidationError,
+  MAX_CONTENT_UPLOAD_BYTES,
   parseClipSeconds,
   parseCreateAttachmentBody,
   parseOptionalString,
+  parseRequiredString,
   parseTimestampMs,
+  parseUploadPurpose,
+  resolveAndValidateAttachmentContentType,
+  resolveAndValidateMediaContentType,
   validateCalendarQuery,
   validateContentEntityLookup,
   validateContentUrl,
@@ -64,7 +70,7 @@ import {
   validateUpsertContentSkillBody,
 } from "@/lib/content/validation";
 import type { KanbanMcpActor } from "@/lib/kanban/mcp/tokens";
-import { presignR2GetUrl } from "@/lib/r2/client";
+import { presignR2GetUrl, presignR2PutUrl } from "@/lib/r2/client";
 import { r2Configured } from "@/lib/r2/config";
 
 type ToolResult = {
@@ -291,6 +297,7 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
         "Potencia AI Content Studio MCP. Coordinate video/image/3D deliverables (Blender, Three.js, Veo, Runway, Sora, Midjourney, HyperFrames) with human reviewers. " +
         "Call list_content_projects and list_content_items to inspect existing content. " +
         "Call get_pending_fixes to see clip-timestamped change requests (start/end seconds, clipLabel, parent sourcePrompt, mediaUrl, and attachment summaries) so you know exactly which clips to re-render. " +
+        "Use create_content_upload_url to generate a short-lived presigned R2 PUT URL for uploading rendered videos, thumbnails, or reference files (up to 100 MB), then pass the returned r2Key and mediaUrl/fileUrl to upsert_content_item or add_content_attachment. " +
         "Use list_content_attachments, add_content_attachment, and delete_content_attachment to read reference files (with short-lived presigned downloadUrl links), inline prompts/scripts, or attach generated assets. " +
         "Use list_content_formats, get_content_format, upsert_content_format, delete_content_format, list_content_skills, upsert_content_skill, and delete_content_skill to manage shared video formats and production skills. " +
         "Use upsert_content_item to submit new assets or updated renders, post_review_message / resolve_review_comment to communicate in the review thread and move items back to in_review, log_content_insight to record metrics, and get_schedule_gaps to find missing calendar days.",
@@ -1130,6 +1137,119 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
           missingDates,
           partialDates,
           readyUnscheduledItems,
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_content_upload_url",
+    {
+      description:
+        "Generate a short-lived presigned R2 PUT URL for uploading a rendered video, thumbnail (purpose='media', default), or reference attachment (purpose='attachment') up to 100 MB. Upload bytes directly via HTTP PUT with the returned headers, then pass r2Key and mediaUrl/thumbnailUrl to upsert_content_item (or r2Key and fileUrl to add_content_attachment).",
+      inputSchema: {
+        projectSlug: z
+          .string()
+          .min(1)
+          .max(64)
+          .describe("Target project slug (e.g. 'fashion-kingdom')."),
+        filename: z
+          .string()
+          .min(1)
+          .max(180)
+          .describe(
+            "Filename with extension (e.g. 'reel.mp4', 'thumbnail.jpg', 'script.md').",
+          ),
+        contentType: z
+          .string()
+          .min(1)
+          .max(120)
+          .optional()
+          .describe("Optional MIME type (inferred from filename if omitted)."),
+        purpose: z
+          .enum(["media", "attachment"])
+          .optional()
+          .describe(
+            "Upload purpose: 'media' (default, video/image deliverables & thumbnails) or 'attachment' (reference files, audio, scripts, 3D models, JSON, PDF, ZIP).",
+          ),
+        contentLength: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe(
+            "Optional expected file size in bytes (validated against the 100 MB limit).",
+          ),
+        expiresInSeconds: z
+          .number()
+          .int()
+          .min(60)
+          .max(3600)
+          .optional()
+          .describe("Presigned URL TTL in seconds (60..3600, default 900)."),
+      },
+    },
+    async ({
+      projectSlug,
+      filename,
+      contentType,
+      purpose,
+      contentLength,
+      expiresInSeconds,
+    }) => {
+      if (!r2Configured()) {
+        return fail("R2 is not configured (CLOUDFLARE_R2_* / R2_* env)");
+      }
+      try {
+        const safeProjectSlug = parseRequiredString(
+          projectSlug,
+          "projectSlug",
+          64,
+        );
+        const safeFilename = parseRequiredString(filename, "filename", 180);
+        const resolvedPurpose = parseUploadPurpose(purpose);
+
+        if (
+          contentLength !== undefined &&
+          contentLength > MAX_CONTENT_UPLOAD_BYTES
+        ) {
+          throw new ContentValidationError(
+            `File size exceeds maximum allowed size of ${MAX_CONTENT_UPLOAD_BYTES} bytes (100 MB)`,
+            413,
+          );
+        }
+
+        const resolvedContentType =
+          resolvedPurpose === "attachment"
+            ? resolveAndValidateAttachmentContentType(contentType, safeFilename)
+            : resolveAndValidateMediaContentType(contentType, safeFilename);
+
+        const r2Key = buildContentR2Key(safeProjectSlug, safeFilename, {
+          purpose: resolvedPurpose,
+        });
+        const signed = await presignR2PutUrl({
+          key: r2Key,
+          contentType: resolvedContentType,
+          expiresInSeconds: expiresInSeconds ?? 900,
+        });
+        const mediaUrl = `/api/content/media?key=${encodeURIComponent(r2Key)}`;
+
+        return ok({
+          r2Key: signed.key,
+          bucket: signed.bucket,
+          uploadUrl: signed.url,
+          method: "PUT",
+          headers: {
+            "Content-Type": resolvedContentType,
+          },
+          contentType: resolvedContentType,
+          purpose: resolvedPurpose,
+          expiresInSeconds: signed.expiresIn,
+          maxBytes: MAX_CONTENT_UPLOAD_BYTES,
+          mediaUrl,
+          fileUrl: mediaUrl,
         });
       } catch (err) {
         return formatError(err);

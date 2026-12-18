@@ -161,11 +161,12 @@ describe("AI Content Studio MCP server (node:sqlite + InMemoryTransport)", () =>
     testDb.db.close();
   });
 
-  it("tools/list registers all 19 content studio tools", async () => {
+  it("tools/list registers all 20 content studio tools", async () => {
     const { tools } = await client.listTools();
     const toolNames = tools.map((t) => t.name).sort();
     expect(toolNames).toEqual([
       "add_content_attachment",
+      "create_content_upload_url",
       "delete_content_attachment",
       "delete_content_format",
       "delete_content_skill",
@@ -651,6 +652,120 @@ describe("AI Content Studio MCP server (node:sqlite + InMemoryTransport)", () =>
         "X-Amz-Signature=",
       );
       expect(listed.json.attachments[0].downloadUrlExpiresInSeconds).toBe(900);
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) {
+          delete process.env[k];
+        } else {
+          process.env[k] = v;
+        }
+      }
+    }
+  });
+
+  it("create_content_upload_url validates inputs, respects R2 config, and presigns PUT URLs for media and attachments", async () => {
+    const prev = {
+      CLOUDFLARE_R2_ACCESS_KEY_ID: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
+      CLOUDFLARE_R2_SECRET_ACCESS_KEY:
+        process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
+      CLOUDFLARE_R2_BUCKET: process.env.CLOUDFLARE_R2_BUCKET,
+      CLOUDFLARE_R2_ENDPOINT: process.env.CLOUDFLARE_R2_ENDPOINT,
+      R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
+      R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
+      R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
+      R2_ENDPOINT: process.env.R2_ENDPOINT,
+    };
+
+    try {
+      for (const k of Object.keys(prev)) {
+        delete process.env[k];
+      }
+
+      const unconfigured = await call("create_content_upload_url", {
+        projectSlug: "fashion-kingdom",
+        filename: "reel.mp4",
+      });
+      expect(unconfigured.isError).toBe(true);
+      expect(unconfigured.text).toContain("R2 is not configured");
+
+      process.env.CLOUDFLARE_R2_ACCESS_KEY_ID = "test-access-key";
+      process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY = "test-secret-key";
+      process.env.CLOUDFLARE_R2_BUCKET = "potencia-test";
+      process.env.CLOUDFLARE_R2_ENDPOINT =
+        "https://test-account.r2.cloudflarestorage.com";
+
+      // Default purpose='media', infers video/mp4 from filename
+      const videoRes = await call("create_content_upload_url", {
+        projectSlug: "fashion-kingdom",
+        filename: "rule-of-thirds.mp4",
+        contentLength: 11_880_474,
+      });
+      expect(videoRes.isError).toBe(false);
+      expect(videoRes.json.method).toBe("PUT");
+      expect(videoRes.json.purpose).toBe("media");
+      expect(videoRes.json.contentType).toBe("video/mp4");
+      expect(videoRes.json.headers).toEqual({ "Content-Type": "video/mp4" });
+      expect(videoRes.json.expiresInSeconds).toBe(900);
+      expect(videoRes.json.r2Key).toMatch(
+        /^potencia-dashboard\/content\/fashion-kingdom\/[0-9a-f-]+_rule-of-thirds\.mp4$/,
+      );
+      expect(videoRes.json.mediaUrl).toBe(
+        `/api/content/media?key=${encodeURIComponent(videoRes.json.r2Key)}`,
+      );
+      expect(videoRes.json.fileUrl).toBe(videoRes.json.mediaUrl);
+      expect(videoRes.json.uploadUrl).toContain("X-Amz-Signature=");
+
+      // Chaining returned r2Key + mediaUrl into upsert_content_item works
+      const created = await call("upsert_content_item", {
+        projectSlug: "fashion-kingdom",
+        title: "Rule of Thirds",
+        mediaType: "video",
+        r2Key: videoRes.json.r2Key,
+        mediaUrl: videoRes.json.mediaUrl,
+        status: "in_review",
+      });
+      expect(created.isError).toBe(false);
+      expect(created.json.item.r2Key).toBe(videoRes.json.r2Key);
+      expect(created.json.item.mediaUrl).toBe(videoRes.json.mediaUrl);
+
+      // Attachment purpose allows non-media files like markdown/json/audio
+      const attRes = await call("create_content_upload_url", {
+        projectSlug: "fashion-kingdom",
+        filename: "narration-words.json",
+        purpose: "attachment",
+        expiresInSeconds: 300,
+      });
+      expect(attRes.isError).toBe(false);
+      expect(attRes.json.purpose).toBe("attachment");
+      expect(attRes.json.contentType).toBe("application/json");
+      expect(attRes.json.expiresInSeconds).toBe(300);
+      expect(attRes.json.r2Key).toMatch(
+        /^potencia-dashboard\/content\/fashion-kingdom\/attachments\/[0-9a-f-]+_narration-words\.json$/,
+      );
+
+      // Rejects non-media extension for purpose='media'
+      const badMedia = await call("create_content_upload_url", {
+        projectSlug: "fashion-kingdom",
+        filename: "notes.txt",
+        purpose: "media",
+      });
+      expect(badMedia.isError).toBe(true);
+
+      // Rejects oversized contentLength (> 100 MB)
+      const tooBig = await call("create_content_upload_url", {
+        projectSlug: "fashion-kingdom",
+        filename: "huge.mp4",
+        contentLength: 100 * 1024 * 1024 + 1,
+      });
+      expect(tooBig.isError).toBe(true);
+      expect(tooBig.text).toContain("100 MB");
+
+      // Rejects invalid projectSlug
+      const badSlug = await call("create_content_upload_url", {
+        projectSlug: "...",
+        filename: "reel.mp4",
+      });
+      expect(badSlug.isError).toBe(true);
     } finally {
       for (const [k, v] of Object.entries(prev)) {
         if (v === undefined) {

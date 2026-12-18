@@ -377,6 +377,19 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
         keyArgs: ["projectSlug?", "startDate?", "endDate?", "dailyTarget?"],
       },
       {
+        name: "create_content_upload_url",
+        summary:
+          "Generate a short-lived presigned R2 PUT URL for uploading rendered videos, thumbnails, or reference attachments (up to 100 MB) before calling upsert_content_item or add_content_attachment.",
+        keyArgs: [
+          "projectSlug",
+          "filename",
+          "contentType?",
+          "purpose?",
+          "contentLength?",
+          "expiresInSeconds?",
+        ],
+      },
+      {
         name: "list_content_attachments",
         summary:
           "List attached reference files, 3D models, audio, and inline text snippets (prompts, scripts, notes) with short-lived presigned R2 downloadUrl links.",
