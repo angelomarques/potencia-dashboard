@@ -14,6 +14,7 @@ import {
   Kanban,
   KeyRound,
   Landmark,
+  ListOrdered,
   Palette,
   Search,
   Send,
@@ -63,6 +64,11 @@ const SERVER_META: Record<
     icon: Landmark,
     accentClass: "text-emerald-700 dark:text-emerald-300",
     iconBgClass: "bg-emerald-600/10 text-emerald-700 border-emerald-600/20",
+  },
+  queue: {
+    icon: ListOrdered,
+    accentClass: "text-amber-600 dark:text-amber-400",
+    iconBgClass: "bg-amber-500/10 text-amber-600 border-amber-500/20",
   },
   analytics: {
     icon: BarChart3,

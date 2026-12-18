@@ -20,6 +20,7 @@ export interface McpServerDoc {
     | "leads"
     | "content"
     | "finance"
+    | "queue"
     | "analytics"
     | "daisy"
     | "downloads";
@@ -567,6 +568,88 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
         summary:
           "Delete a project recurring income schedule and cancel its remaining pending monthly transactions (received rows are preserved).",
         keyArgs: ["id"],
+      },
+    ],
+  },
+  {
+    id: "queue",
+    serverKey: "potencia-queue",
+    name: "Queue MCP",
+    tagline: "Persistent cross-environment job queue with atomic claims",
+    description:
+      "Enqueue, inspect, claim, complete, fail, retry, and cancel asynchronous jobs stored in D1. Supports priority ordering, stale-claim takeover, idempotent state transitions, and opaque JSON payloads.",
+    category: "Operations",
+    endpointPath: "/api/queue/mcp",
+    transport: "Streamable HTTP (stateless JSON)",
+    authKind: "personal-token",
+    authLabel: "Personal Bearer Token (kbn_)",
+    authDetails:
+      "Uses the same shared personal kbn_ bearer token as all other Potencia MCPs. Mint or revoke tokens anytime from /projects → MCP Access.",
+    tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
+    highlights: [
+      "Single-statement atomic claim_job & claim_next_job with stale takeover",
+      "Idempotent state transitions and opaque JSON payloads without truncation",
+      "Priority ordering (urgent > high > medium > low) with FIFO tie-breaking",
+    ],
+    tools: [
+      {
+        name: "enqueue_job",
+        summary:
+          "Create a new job in 'queued' status with an opaque JSON object payload.",
+        keyArgs: ["kind", "title", "payload", "queueName?", "priority?", "projectSlug?", "source?"],
+      },
+      {
+        name: "list_jobs",
+        summary:
+          "List jobs filtered by queueName, status, kind, or projectSlug, with totalMatched before limit.",
+        keyArgs: ["queueName?", "status?", "kind?", "projectSlug?", "limit?", "order?"],
+      },
+      {
+        name: "get_job",
+        summary: "Fetch a single queue job by ID.",
+        keyArgs: ["id"],
+      },
+      {
+        name: "claim_job",
+        summary:
+          "Atomically claim a queued job or take over a stale running job held by another worker (idempotent for same workerId).",
+        keyArgs: ["id", "workerId", "staleAfterMs?"],
+      },
+      {
+        name: "claim_next_job",
+        summary:
+          "Atomically claim the highest-priority queued (or stale running) job, optionally filtered by kinds.",
+        keyArgs: ["workerId", "queueName?", "kinds?", "staleAfterMs?"],
+      },
+      {
+        name: "complete_job",
+        summary:
+          "Mark a queued, running, or failed job as done with a summary and optional artifacts list.",
+        keyArgs: ["id", "summary", "artifacts?"],
+      },
+      {
+        name: "fail_job",
+        summary:
+          "Mark a queued or running job as failed with an error message (idempotent with identical error).",
+        keyArgs: ["id", "error"],
+      },
+      {
+        name: "retry_job",
+        summary:
+          "Return a failed, cancelled, or stale running job back to queued status, clearing claim and completion metadata.",
+        keyArgs: ["id", "staleAfterMs?"],
+      },
+      {
+        name: "cancel_job",
+        summary:
+          "Cancel a queued, running, or failed job (idempotent when already cancelled).",
+        keyArgs: ["id"],
+      },
+      {
+        name: "get_queue_stats",
+        summary:
+          "Return job counts grouped by status plus total for a queue.",
+        keyArgs: ["queueName?"],
       },
     ],
   },
