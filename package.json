@@ -28,6 +28,7 @@
     "db:migrate:cms": "node scripts/apply-cms-migration.mjs",
     "db:migrate:content-formats": "node scripts/apply-content-formats-migration.mjs",
     "db:migrate:queue": "node scripts/apply-queue-migration.mjs",
+    "test:ai": "vitest run src/lib/ai",
     "test:analytics": "vitest run src/lib/analytics",
     "test:analytics-mcp": "vitest run src/lib/analytics/__tests__/mcp.test.ts",
     "test:cms": "vitest run src/lib/cms",

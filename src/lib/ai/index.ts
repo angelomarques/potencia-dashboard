@@ -1,0 +1,31 @@
+export { ai, createAiClient, extractCompletionText } from "./client";
+export {
+  DEFAULT_POTENCIA_AI_BASE_URL,
+  aiConfigured,
+  readAiBaseUrl,
+  readAiConfig,
+} from "./config";
+export {
+  PotenciaAiError,
+  type AiChatCompletion,
+  type AiChatCompletionChoice,
+  type AiChatCompletionUsage,
+  type AiClient,
+  type AiClientOptions,
+  type AiCompletionBaseInput,
+  type AiConfig,
+  type AiErrorCode,
+  type AiExtensions,
+  type AiHealthResponse,
+  type AiInstantCompletionInput,
+  type AiInstantProvider,
+  type AiJob,
+  type AiJobStatus,
+  type AiMessage,
+  type AiMessageRole,
+  type AiMode,
+  type AiProvider,
+  type AiQueuedCompletionInput,
+  type AiRequestOptions,
+  type AiWaitForJobOptions,
+} from "./types";
