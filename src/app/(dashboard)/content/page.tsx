@@ -27,7 +27,10 @@ export default async function ContentPage({ searchParams }: ContentPageProps) {
   const initialProjectFilter =
     project && projects.some((p) => p.slug === project) ? project : "all";
   const initialTab =
-    tab === "calendar" || tab === "insights" || tab === "board"
+    tab === "calendar" ||
+    tab === "insights" ||
+    tab === "board" ||
+    tab === "feed"
       ? tab
       : "board";
 
