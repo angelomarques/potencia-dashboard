@@ -20,6 +20,8 @@ export const env = createEnv({
     DOWNLOADS_PUBLIC_BASE_URL: z.string().url().optional(),
     DOWNLOADS_ADMIN_EMAILS: z.string().optional(),
     DOWNLOADS_MAX_BYTES: z.coerce.number().int().positive().optional(),
+    POTENCIA_AI_KEY: z.string().min(1).optional(),
+    POTENCIA_AI_BASE_URL: z.string().url().optional(),
   },
   runtimeEnv: {
     UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
@@ -39,6 +41,8 @@ export const env = createEnv({
     DOWNLOADS_PUBLIC_BASE_URL: process.env.DOWNLOADS_PUBLIC_BASE_URL,
     DOWNLOADS_ADMIN_EMAILS: process.env.DOWNLOADS_ADMIN_EMAILS,
     DOWNLOADS_MAX_BYTES: process.env.DOWNLOADS_MAX_BYTES,
+    POTENCIA_AI_KEY: process.env.POTENCIA_AI_KEY,
+    POTENCIA_AI_BASE_URL: process.env.POTENCIA_AI_BASE_URL,
   },
   emptyStringAsUndefined: true,
   skipValidation: Boolean(process.env.SKIP_ENV_VALIDATION),
