@@ -80,6 +80,32 @@ const CMS_MCP_TOOLS: Array<{
     description:
       "Delete an article by id or (projectSlug, slug) and cascade its links.",
   },
+  {
+    name: "list_looks",
+    description:
+      "List looks and nested pieces by project, status, or search text.",
+  },
+  {
+    name: "get_look",
+    highlighted: true,
+    description: "Fetch a look and its pieces by id or projectSlug + slug.",
+  },
+  {
+    name: "upsert_look",
+    highlighted: true,
+    description:
+      "Create or update a look. Omit pieces to leave children. Pass pieces to replace by slug.",
+  },
+  {
+    name: "publish_look",
+    highlighted: true,
+    description:
+      "Transition a look to published, scheduled, draft, or archived.",
+  },
+  {
+    name: "delete_look",
+    description: "Delete a look by id or (projectSlug, slug) and its pieces.",
+  },
 ];
 
 function formatDate(ts: number | null): string {

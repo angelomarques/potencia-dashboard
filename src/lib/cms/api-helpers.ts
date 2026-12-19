@@ -73,6 +73,7 @@ export function cmsErrorResponse(
     error instanceof Error ? error.message : "Internal server error";
   if (
     message === "Article not found" ||
+    message === "Look not found" ||
     message === "Content item not found" ||
     message === "Content link not found"
   ) {

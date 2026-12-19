@@ -16,7 +16,7 @@ function requireEnv(name, ...alts) {
 }
 
 async function main() {
-  const rel = "migrations/0014_cms_articles.sql";
+  const rel = process.argv[2] || "migrations/0014_cms_articles.sql";
   const conn = {
     accountId: requireEnv("CLOUDFLARE_ACCOUNT_ID"),
     dbId: requireEnv("D1_DATABASE_ID", "CLOUDFLARE_D1_DATABASE_ID"),

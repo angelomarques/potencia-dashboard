@@ -1,4 +1,5 @@
 import React from "react";
+import { listLooks } from "@/lib/cms/looks-repo";
 import {
   cmsStorageConfigured,
   listArticles,
@@ -20,11 +21,12 @@ interface CmsPageProps {
 
 export default async function CmsPage({ searchParams }: CmsPageProps) {
   const storageConfigured = cmsStorageConfigured();
-  const [{ project, status, article }, projects, articles, contentItems] =
+  const [{ project, status, article }, projects, articles, looks, contentItems] =
     await Promise.all([
       searchParams,
       listAvailableCmsProjects(),
       storageConfigured ? listArticles() : Promise.resolve([]),
+      storageConfigured ? listLooks() : Promise.resolve([]),
       storageConfigured ? listContentItems() : Promise.resolve([]),
     ]);
 
@@ -40,6 +42,7 @@ export default async function CmsPage({ searchParams }: CmsPageProps) {
       initialStorageConfigured={storageConfigured}
       initialProjects={projects}
       initialArticles={articles}
+      initialLooks={looks}
       initialContentItems={contentItems}
       initialProjectFilter={initialProjectFilter}
       initialStatusFilter={initialStatusFilter}
