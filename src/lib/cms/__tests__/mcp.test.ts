@@ -11,6 +11,7 @@ import {
   authenticateKanbanMcpRequest,
   createUserMcpToken,
 } from "@/lib/kanban/mcp/tokens";
+import { seedFashionKingdomLooks } from "../fashion-kingdom-seed";
 import { createCmsMcpServer } from "../mcp/server";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
@@ -67,6 +68,8 @@ function createSqliteTestDb(): SqliteDbInstance {
     ...readMigration("migrations/0012_ai_content_studio.sql"),
     ...readMigration("migrations/0013_content_attachments.sql"),
     ...readMigration("migrations/0014_cms_articles.sql"),
+    ...readMigration("migrations/0015_content_formats_and_skills.sql"),
+    ...readMigration("migrations/0017_cms_looks.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -161,7 +164,7 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     testDb.db.close();
   });
 
-  it("tools/list registers all 9 CMS tools in exact order", async () => {
+  it("tools/list registers all 14 CMS tools in exact order", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual([
       "list_cms_projects",
@@ -173,6 +176,11 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
       "link_content_item",
       "unlink_content_item",
       "create_studio_item_from_article",
+      "list_looks",
+      "get_look",
+      "upsert_look",
+      "publish_look",
+      "delete_look",
     ]);
   });
 
@@ -185,6 +193,26 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     );
     expect(lawa).toBeDefined();
     expect(lawa.name).toBe("Lawa");
+  });
+
+  it("list_looks returns seeded Fashion Kingdom looks", async () => {
+    await seedFashionKingdomLooks();
+    const res = await call("list_looks", {
+      projectSlug: "fashion-kingdom",
+    });
+    expect(res.isError).toBe(false);
+    expect(res.json.totalMatched).toBe(4);
+    expect(res.json.looks.map((look: { slug: string }) => look.slug)).toEqual([
+      "hermione",
+      "luna",
+      "draco",
+      "harry",
+    ]);
+    const pieceCount = res.json.looks.reduce(
+      (sum: number, look: { pieces: unknown[] }) => sum + look.pieces.length,
+      0,
+    );
+    expect(pieceCount).toBe(12);
   });
 
   it("upsert_article creates, upserts idempotently by (projectSlug, slug), and updates by id", async () => {
@@ -207,7 +235,6 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     );
     expect(created.json.article.authorName).toBe("Angelo");
 
-    // Upsert by (projectSlug, slug) without id updates in place
     const upsertedBySlug = await call("upsert_article", {
       projectSlug: "lawa",
       slug: "inteligencia-artificial-na-advocacia",
@@ -219,7 +246,6 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     expect(upsertedBySlug.json.article.id).toBe(articleId);
     expect(upsertedBySlug.json.article.subtitle).toBe("Atualizado via slug");
 
-    // Update by id
     const updatedById = await call("upsert_article", {
       id: articleId,
       seoTitle: "IA na Advocacia | Lawa",
@@ -229,7 +255,6 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     expect(updatedById.json.created).toBe(false);
     expect(updatedById.json.article.seoTitle).toBe("IA na Advocacia | Lawa");
 
-    // Rejects unsafe URLs
     const badUrl = await call("upsert_article", {
       projectSlug: "lawa",
       title: "Invalid Cover",
@@ -250,7 +275,6 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     });
     const articleId = created.json.article.id;
 
-    // Scheduled without scheduledFor fails cleanly
     const missingSchedule = await call("publish_article", {
       id: articleId,
       status: "scheduled",
@@ -474,6 +498,11 @@ describe("Website CMS MCP authentication & HTTP route handler", () => {
       "link_content_item",
       "unlink_content_item",
       "create_studio_item_from_article",
+      "list_looks",
+      "get_look",
+      "upsert_look",
+      "publish_look",
+      "delete_look",
     ]);
   });
 });

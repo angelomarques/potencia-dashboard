@@ -295,3 +295,86 @@ export interface UpdateCmsArticleInput {
   scheduledFor?: number | null;
   publishedAt?: number | null;
 }
+
+export type CmsLookStatus = CmsArticleStatus;
+
+export interface CmsLookPiece {
+  id: string;
+  lookId: string;
+  slug: string;
+  name: string;
+  photoUrl: string;
+  affiliateUrl: string;
+  sortOrder: number;
+}
+
+export interface CmsLook {
+  id: string;
+  projectSlug: string;
+  slug: string;
+  lookNumber: number;
+  character: string;
+  title: string;
+  status: CmsLookStatus;
+  locale: string;
+  coverImageUrl: string | null;
+  scheduledFor: number | null;
+  publishedAt: number | null;
+  createdBy: string | null;
+  createdAt: number;
+  updatedAt: number;
+  pieces: CmsLookPiece[];
+}
+
+export type PublicCmsLookPiece = Pick<
+  CmsLookPiece,
+  "slug" | "name" | "photoUrl" | "affiliateUrl" | "sortOrder"
+>;
+
+export interface PublicCmsLook {
+  projectSlug: string;
+  slug: string;
+  lookNumber: number;
+  character: string;
+  title: string;
+  coverImageUrl: string | null;
+  publishedAt: string;
+  updatedAt: string;
+  pieces: PublicCmsLookPiece[];
+}
+
+export interface CreateCmsLookPieceInput {
+  slug?: string;
+  name: string;
+  photoUrl: string;
+  affiliateUrl: string;
+  sortOrder?: number;
+}
+
+export interface CreateCmsLookInput {
+  projectSlug: string;
+  slug?: string;
+  lookNumber: number;
+  character: string;
+  title?: string;
+  status?: CmsLookStatus;
+  locale?: string;
+  coverImageUrl?: string | null;
+  scheduledFor?: number | null;
+  publishedAt?: number | null;
+  pieces?: CreateCmsLookPieceInput[];
+}
+
+export interface UpdateCmsLookInput {
+  projectSlug?: string;
+  slug?: string;
+  lookNumber?: number;
+  character?: string;
+  title?: string;
+  status?: CmsLookStatus;
+  locale?: string;
+  coverImageUrl?: string | null;
+  scheduledFor?: number | null;
+  publishedAt?: number | null;
+  pieces?: CreateCmsLookPieceInput[];
+}

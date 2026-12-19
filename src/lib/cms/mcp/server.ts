@@ -8,6 +8,14 @@ import {
 } from "@/lib/content/types";
 import type { KanbanMcpActor } from "@/lib/kanban/mcp/tokens";
 import {
+  createLook,
+  deleteLook,
+  getLookById,
+  getLookBySlug,
+  listLooks,
+  updateLook,
+} from "@/lib/cms/looks-repo";
+import {
   cmsStorageConfigured,
   createArticle,
   createStudioItemFromArticle,
@@ -27,16 +35,21 @@ import {
   type CmsArticle,
   type CmsArticleSummary,
   type CmsLinkedContentItem,
+  slugifyCmsTitle,
+  type CmsLook,
 } from "@/lib/cms/types";
 import {
   CmsValidationError,
   normalizeCmsSlug,
   parseCmsBodyMarkdown,
+  parseCmsBoundedInt,
   parseCmsLocale,
+  parseCmsLookPieces,
   parseCmsOptionalString,
   parseCmsReadingTime,
   parseCmsTags,
   parseCmsTimestampMs,
+  parseRequiredHttpsUrl,
   resolveArticleSlug,
   validateCmsUrl,
 } from "@/lib/cms/validation";
@@ -203,8 +216,10 @@ export function createCmsMcpServer(actor: KanbanMcpActor): McpServer {
     { name: "potencia-cms", version: "1.0.0" },
     {
       instructions:
-        "Potencia Website Articles CMS MCP. Create, edit, and publish Markdown website articles across Potencia projects, expose published entries via /api/cms/public, and link or spawn promotional assets in Content Studio (/content). " +
-        "Call list_cms_projects and list_articles to inspect existing articles, get_article (by id or projectSlug+slug) for full Markdown and linked Content Studio items, upsert_article to create or update articles, publish_article to publish/schedule/draft/archive with automatic timestamps, and link_content_item / create_studio_item_from_article to connect articles to Content Studio.",
+        "Potencia Website CMS MCP. Create, edit, and publish Markdown website articles across Potencia projects, expose published entries via /api/cms/public, and link or spawn promotional assets in Content Studio (/content). " +
+        "Fashion Kingdom looks are a typed catalog (looks + nested pieces) at /api/cms/public/looks. " +
+        "Call list_cms_projects and list_articles to inspect existing articles, get_article (by id or projectSlug+slug) for full Markdown and linked Content Studio items, upsert_article to create or update articles, publish_article to publish/schedule/draft/archive with automatic timestamps, and link_content_item / create_studio_item_from_article to connect articles to Content Studio. " +
+        "Call list_looks, get_look, upsert_look, publish_look, and delete_look for Fashion Kingdom (and later) look catalogs.",
     },
   );
 
@@ -786,5 +801,450 @@ export function createCmsMcpServer(actor: KanbanMcpActor): McpServer {
     },
   );
 
+  server.registerTool(
+    "list_looks",
+    {
+      description:
+        "List CMS looks with nested pieces, filtered by projectSlug, status, search text, limit, and offset.",
+      inputSchema: {
+        projectSlug: z
+          .string()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe("Filter by project slug (e.g. 'fashion-kingdom')."),
+        status: z.enum(CMS_ARTICLE_STATUSES).optional(),
+        search: z.string().max(200).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+        offset: z.number().int().min(0).optional(),
+      },
+    },
+    async (args) => {
+      if (!cmsStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const looks = await listLooks({
+          projectSlug: args.projectSlug,
+          status: args.status,
+          search: args.search,
+          limit: args.limit,
+          offset: args.offset,
+        });
+        return ok({
+          totalMatched: looks.length,
+          looks: looks.map(formatLook),
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "get_look",
+    {
+      description:
+        "Retrieve a look and its nested pieces by id OR by projectSlug + slug.",
+      inputSchema: {
+        id: z.string().min(1).max(128).optional(),
+        projectSlug: z.string().min(1).max(64).optional(),
+        slug: z.string().min(1).max(120).optional(),
+      },
+    },
+    async (args) => {
+      if (!cmsStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const look = await resolveLookTarget(args);
+        return ok({ look: formatLook(look) });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "upsert_look",
+    {
+      description:
+        "Create a look (when id is omitted and (projectSlug, slug) is unmatched) or update an existing look by id or (projectSlug, slug). Omit pieces to leave children. Pass pieces to replace by slug.",
+      inputSchema: {
+        id: z.string().min(1).max(128).optional(),
+        projectSlug: z.string().min(1).max(64).optional(),
+        slug: z.string().max(120).optional(),
+        lookNumber: z.number().int().min(1).max(9999).optional(),
+        character: z.string().min(1).max(120).optional(),
+        title: z.string().min(1).max(300).optional(),
+        status: z.enum(CMS_ARTICLE_STATUSES).optional(),
+        locale: z.string().min(2).max(16).optional(),
+        coverImageUrl: z.string().max(2048).nullable().optional(),
+        scheduledFor: z.union([z.string(), z.number()]).nullable().optional(),
+        publishedAt: z.union([z.string(), z.number()]).nullable().optional(),
+        pieces: z
+          .array(
+            z.object({
+              slug: z.string().max(120).optional(),
+              name: z.string().min(1).max(200),
+              photoUrl: z.string().min(1).max(2048),
+              affiliateUrl: z.string().min(1).max(2048),
+              sortOrder: z.number().int().min(0).max(999).optional(),
+            }),
+          )
+          .optional(),
+      },
+    },
+    async (args) => {
+      if (!cmsStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const coverImageUrl =
+          args.coverImageUrl !== undefined
+            ? args.coverImageUrl === null || args.coverImageUrl === ""
+              ? null
+              : parseRequiredHttpsUrl(args.coverImageUrl, "coverImageUrl")
+            : undefined;
+        const locale =
+          args.locale !== undefined
+            ? parseCmsLocale(args.locale, "locale")
+            : undefined;
+        const scheduledFor =
+          args.scheduledFor !== undefined
+            ? parseCmsTimestampMs(args.scheduledFor, "scheduledFor")
+            : undefined;
+        const publishedAt =
+          args.publishedAt !== undefined
+            ? parseCmsTimestampMs(args.publishedAt, "publishedAt")
+            : undefined;
+        const pieces =
+          args.pieces !== undefined
+            ? parseCmsLookPieces(args.pieces)
+            : undefined;
+        const lookNumber =
+          args.lookNumber !== undefined
+            ? parseCmsBoundedInt(args.lookNumber, "lookNumber", {
+                min: 1,
+                max: 9999,
+              })
+            : undefined;
+
+        const patchFields = {
+          character: args.character?.trim() || undefined,
+          title: args.title?.trim() || undefined,
+          status: args.status,
+          locale,
+          coverImageUrl,
+          scheduledFor,
+          publishedAt,
+          lookNumber,
+          pieces,
+        };
+
+        if (args.id?.trim()) {
+          const existing = await getLookById(args.id.trim());
+          if (!existing) {
+            return fail(`Look '${args.id.trim()}' not found`);
+          }
+          const updated = await updateLook(existing.id, {
+            projectSlug: args.projectSlug?.trim() || undefined,
+            slug:
+              args.slug !== undefined && args.slug.trim() !== ""
+                ? normalizeCmsSlug(args.slug, "slug")
+                : undefined,
+            ...patchFields,
+          });
+          return ok({ created: false, look: formatLook(updated) });
+        }
+
+        const projectSlug = args.projectSlug?.trim();
+        if (!projectSlug) {
+          return fail(
+            "projectSlug is required when creating or matching a look by slug",
+          );
+        }
+
+        let targetSlug: string | null = null;
+        if (args.slug !== undefined && args.slug.trim() !== "") {
+          targetSlug = normalizeCmsSlug(args.slug, "slug");
+        } else if (args.character?.trim()) {
+          const derived = slugifyCmsTitle(args.character.trim());
+          if (!derived) {
+            return fail(
+              "Could not derive a valid slug from character; provide an explicit slug",
+            );
+          }
+          targetSlug = derived;
+        }
+
+        if (!targetSlug) {
+          return fail("character or slug is required when id is omitted");
+        }
+
+        const matchedBySlug = await getLookBySlug(projectSlug, targetSlug);
+        if (matchedBySlug) {
+          const updated = await updateLook(matchedBySlug.id, patchFields);
+          return ok({ created: false, look: formatLook(updated) });
+        }
+
+        const character = args.character?.trim();
+        if (!character) {
+          return fail(
+            `Look '${projectSlug}/${targetSlug}' not found; character is required to create a new look`,
+          );
+        }
+        if (lookNumber == null) {
+          return fail("lookNumber is required when creating a look");
+        }
+
+        const created = await createLook(
+          {
+            projectSlug,
+            slug: targetSlug,
+            lookNumber,
+            character,
+            title: args.title?.trim() || character,
+            ...patchFields,
+          },
+          actor.userId,
+        );
+
+        return ok({ created: true, look: formatLook(created) });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "publish_look",
+    {
+      description:
+        "Transition a look to published, scheduled, draft, or archived with automatic publishedAt and scheduledFor handling.",
+      inputSchema: {
+        id: z.string().min(1).max(128).optional(),
+        projectSlug: z.string().min(1).max(64).optional(),
+        slug: z.string().min(1).max(120).optional(),
+        status: z
+          .enum(PUBLISHABLE_STATUSES)
+          .default("published")
+          .optional()
+          .describe("Target status (defaults to 'published')."),
+        publishedAt: z
+          .union([z.string(), z.number()])
+          .nullable()
+          .optional(),
+        scheduledFor: z
+          .union([z.string(), z.number()])
+          .nullable()
+          .optional(),
+      },
+    },
+    async (args) => {
+      if (!cmsStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const existing = await resolveLookTarget(args);
+        const nextStatus = args.status ?? "published";
+
+        const parsedPublishedAt =
+          args.publishedAt !== undefined
+            ? parseCmsTimestampMs(args.publishedAt, "publishedAt")
+            : undefined;
+        const parsedScheduledFor =
+          args.scheduledFor !== undefined
+            ? parseCmsTimestampMs(args.scheduledFor, "scheduledFor")
+            : undefined;
+
+        const { nextPublishedAt, nextScheduledFor, error } =
+          resolveLookPublishTimestamps(
+            nextStatus,
+            existing.publishedAt,
+            existing.scheduledFor,
+            parsedPublishedAt,
+            parsedScheduledFor,
+          );
+        if (error) {
+          return fail(error);
+        }
+
+        const updated = await updateLook(existing.id, {
+          status: nextStatus,
+          publishedAt: nextPublishedAt,
+          scheduledFor: nextScheduledFor,
+        });
+
+        return ok({ look: formatLook(updated) });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "delete_look",
+    {
+      description:
+        "Delete a CMS look (by id or projectSlug + slug) and cascade-delete its pieces.",
+      inputSchema: {
+        id: z.string().min(1).max(128).optional(),
+        projectSlug: z.string().min(1).max(64).optional(),
+        slug: z.string().min(1).max(120).optional(),
+      },
+    },
+    async (args) => {
+      if (!cmsStorageConfigured()) {
+        return fail("Database storage is not configured");
+      }
+      try {
+        const target = await resolveLookTarget(args);
+        const deleted = await deleteLook(target.id);
+        return ok({
+          deleted,
+          id: target.id,
+          projectSlug: target.projectSlug,
+          slug: target.slug,
+        });
+      } catch (err) {
+        return formatError(err);
+      }
+    },
+  );
+
   return server;
+}
+
+function formatLook(look: CmsLook) {
+  return {
+    id: look.id,
+    projectSlug: look.projectSlug,
+    slug: look.slug,
+    lookNumber: look.lookNumber,
+    character: look.character,
+    title: look.title,
+    status: look.status,
+    locale: look.locale,
+    coverImageUrl: look.coverImageUrl,
+    scheduledFor:
+      look.scheduledFor != null
+        ? new Date(look.scheduledFor).toISOString()
+        : null,
+    scheduledForMs: look.scheduledFor,
+    publishedAt:
+      look.publishedAt != null
+        ? new Date(look.publishedAt).toISOString()
+        : null,
+    publishedAtMs: look.publishedAt,
+    createdBy: look.createdBy,
+    createdAt: new Date(look.createdAt).toISOString(),
+    createdAtMs: look.createdAt,
+    updatedAt: new Date(look.updatedAt).toISOString(),
+    updatedAtMs: look.updatedAt,
+    pieces: look.pieces.map((piece) => ({
+      id: piece.id,
+      slug: piece.slug,
+      name: piece.name,
+      photoUrl: piece.photoUrl,
+      affiliateUrl: piece.affiliateUrl,
+      sortOrder: piece.sortOrder,
+    })),
+  };
+}
+
+async function resolveLookTarget(args: {
+  id?: string;
+  projectSlug?: string;
+  slug?: string;
+}): Promise<CmsLook> {
+  if (args.id?.trim()) {
+    const found = await getLookById(args.id.trim());
+    if (!found) {
+      throw new CmsValidationError(`Look '${args.id.trim()}' not found`, 404);
+    }
+    return found;
+  }
+  if (args.projectSlug?.trim() && args.slug?.trim()) {
+    const normalizedSlug = normalizeCmsSlug(args.slug, "slug");
+    const found = await getLookBySlug(args.projectSlug.trim(), normalizedSlug);
+    if (!found) {
+      throw new CmsValidationError(
+        `Look '${args.projectSlug.trim()}/${normalizedSlug}' not found`,
+        404,
+      );
+    }
+    return found;
+  }
+  throw new CmsValidationError(
+    "Provide either id, or both projectSlug and slug",
+  );
+}
+
+function resolveLookPublishTimestamps(
+  nextStatus: (typeof PUBLISHABLE_STATUSES)[number],
+  existingPublishedAt: number | null,
+  existingScheduledFor: number | null,
+  parsedPublishedAt: number | null | undefined,
+  parsedScheduledFor: number | null | undefined,
+): {
+  nextPublishedAt: number | null;
+  nextScheduledFor: number | null;
+  error?: string;
+} {
+  let nextPublishedAt = existingPublishedAt;
+  let nextScheduledFor = existingScheduledFor;
+
+  switch (nextStatus) {
+    case "published":
+      nextPublishedAt =
+        parsedPublishedAt !== undefined
+          ? (parsedPublishedAt ?? Date.now())
+          : (existingPublishedAt ?? Date.now());
+      if (parsedScheduledFor !== undefined) {
+        nextScheduledFor = parsedScheduledFor;
+      }
+      break;
+    case "scheduled":
+      nextScheduledFor =
+        parsedScheduledFor !== undefined
+          ? parsedScheduledFor
+          : existingScheduledFor;
+      if (nextScheduledFor == null) {
+        return {
+          nextPublishedAt,
+          nextScheduledFor,
+          error:
+            "scheduledFor is required when transitioning a look to 'scheduled'",
+        };
+      }
+      if (parsedPublishedAt !== undefined) {
+        nextPublishedAt = parsedPublishedAt;
+      }
+      break;
+    case "draft":
+      nextPublishedAt =
+        parsedPublishedAt !== undefined ? parsedPublishedAt : null;
+      nextScheduledFor =
+        parsedScheduledFor !== undefined ? parsedScheduledFor : null;
+      break;
+    case "archived":
+      if (parsedPublishedAt !== undefined) {
+        nextPublishedAt = parsedPublishedAt;
+      }
+      if (parsedScheduledFor !== undefined) {
+        nextScheduledFor = parsedScheduledFor;
+      }
+      break;
+    default: {
+      const _exhaustive: never = nextStatus;
+      return {
+        nextPublishedAt,
+        nextScheduledFor,
+        error: `Unhandled status '${String(_exhaustive)}'`,
+      };
+    }
+  }
+
+  return { nextPublishedAt, nextScheduledFor };
 }
