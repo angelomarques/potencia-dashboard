@@ -235,7 +235,6 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     );
     expect(created.json.article.authorName).toBe("Angelo");
 
-    // Upsert by (projectSlug, slug) without id updates in place
     const upsertedBySlug = await call("upsert_article", {
       projectSlug: "lawa",
       slug: "inteligencia-artificial-na-advocacia",
@@ -247,7 +246,6 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     expect(upsertedBySlug.json.article.id).toBe(articleId);
     expect(upsertedBySlug.json.article.subtitle).toBe("Atualizado via slug");
 
-    // Update by id
     const updatedById = await call("upsert_article", {
       id: articleId,
       seoTitle: "IA na Advocacia | Lawa",
@@ -257,7 +255,6 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     expect(updatedById.json.created).toBe(false);
     expect(updatedById.json.article.seoTitle).toBe("IA na Advocacia | Lawa");
 
-    // Rejects unsafe URLs
     const badUrl = await call("upsert_article", {
       projectSlug: "lawa",
       title: "Invalid Cover",
@@ -278,7 +275,6 @@ describe("Website CMS MCP server (node:sqlite + InMemoryTransport)", () => {
     });
     const articleId = created.json.article.id;
 
-    // Scheduled without scheduledFor fails cleanly
     const missingSchedule = await call("publish_article", {
       id: articleId,
       status: "scheduled",

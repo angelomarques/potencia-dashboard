@@ -608,7 +608,6 @@ export function CmsDashboard({
   return (
     <div className="flex-1 overflow-y-auto" data-testid="cms-dashboard">
       <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 p-6">
-        {/* Top Bar */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="flex items-center gap-2.5 text-2xl font-bold tracking-tight">
@@ -713,7 +712,6 @@ export function CmsDashboard({
           </div>
         </div>
 
-        {/* Missing D1 Storage Banner */}
         {!initialStorageConfigured && (
           <div
             className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-amber-900 dark:text-amber-200"
@@ -897,7 +895,6 @@ export function CmsDashboard({
         </div>
         )}
 
-        {/* Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-card p-3">
           <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
             <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -1241,7 +1238,6 @@ export function CmsDashboard({
                       </div>
                     </div>
 
-                    {/* Quick Actions */}
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                       <Button
                         type="button"
@@ -1336,7 +1332,6 @@ export function CmsDashboard({
         )}
       </div>
 
-      {/* Article Slide-Over Editor */}
       <CmsArticleSheet
         open={sheetOpen}
         onOpenChange={setSheetOpen}

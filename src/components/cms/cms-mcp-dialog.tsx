@@ -281,7 +281,6 @@ export function CmsMcpDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        {/* Endpoints */}
         <div className="grid grid-cols-1 gap-2.5">
           <div className="rounded-lg border border-border/70 bg-muted/40 p-3 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
@@ -340,7 +339,6 @@ export function CmsMcpDialog() {
           </div>
         </div>
 
-        {/* Create Token Form */}
         <form onSubmit={handleCreate} className="flex items-end gap-2">
           <div className="flex-1 space-y-1.5">
             <Label htmlFor="cms-mcp-token-name" className="text-xs">
@@ -398,7 +396,6 @@ export function CmsMcpDialog() {
           </div>
         )}
 
-        {/* Active Tokens */}
         <div className="space-y-2">
           <span className="text-xs font-medium text-foreground">
             Your Potencia MCP Tokens
@@ -473,7 +470,6 @@ export function CmsMcpDialog() {
           )}
         </div>
 
-        {/* 9 MCP Tools Reference */}
         <div className="space-y-2 pt-2 border-t border-border/60">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold flex items-center gap-1.5">
@@ -515,7 +511,6 @@ export function CmsMcpDialog() {
           </div>
         </div>
 
-        {/* Copyable JSON Snippets */}
         <div className="space-y-3 pt-2 border-t border-border/60">
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">

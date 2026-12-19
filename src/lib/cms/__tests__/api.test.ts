@@ -229,7 +229,6 @@ describe("Website CMS REST API & Public Feeds", () => {
     const articleId = createdJson.article.id;
     expect(createdJson.article.slug).toBe("automacao-juridica");
 
-    // Duplicate slug within same project returns 409
     const dupRes = await createArticleRoute(
       nextReq("http://localhost:3000/api/cms/articles", {
         method: "POST",
@@ -413,7 +412,6 @@ describe("Website CMS REST API & Public Feeds", () => {
       expect(r.status).toBe(201);
     }
 
-    // Clear session to verify unauthenticated public access
     setMockSession(null);
 
     const feedRes = await getPublicFeedRoute(
@@ -440,7 +438,6 @@ describe("Website CMS REST API & Public Feeds", () => {
     expect(filteredJson.articles).toHaveLength(1);
     expect(filteredJson.articles[0].slug).toBe("public-post");
 
-    // Non-published slugs return 404 on /api/cms/public/[slug]
     for (const hiddenSlug of [
       "draft-post",
       "review-post",
@@ -455,7 +452,6 @@ describe("Website CMS REST API & Public Feeds", () => {
       expect(hiddenRes.headers.get("Cache-Control")).toBe("no-store");
     }
 
-    // Unique published slug resolves without projectSlug
     const slugRes = await getPublicArticleBySlugRoute(
       nextReq("http://localhost:3000/api/cms/public/public-post"),
       { params: Promise.resolve({ slug: "public-post" }) },
@@ -468,7 +464,6 @@ describe("Website CMS REST API & Public Feeds", () => {
     expect(slugJson.article.title).toBe("Public Lawa Post");
     expect(slugJson.article.bodyMarkdown).toBe("# Live");
 
-    // Duplicate published slug across projects returns 409 without ?projectSlug=
     setMockSession({
       user: {
         id: "user_angelo",
