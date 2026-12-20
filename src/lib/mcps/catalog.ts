@@ -491,9 +491,9 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     serverKey: "potencia-cms",
     name: "Website CMS MCP",
     tagline:
-      "Website articles, SEO metadata, public feeds, and Content Studio links",
+      "Website articles, Fashion Kingdom looks, public feeds, and Content Studio links",
     description:
-      "Author, review, schedule, and publish Markdown articles for Potencia websites. Serves published entries from the cached public read feed and links or spawns promotional media deliverables directly in Content Studio.",
+      "Author, review, schedule, and publish Markdown articles and typed Fashion Kingdom looks for Potencia websites. Serves published entries from the cached public read feeds and links or spawns promotional media deliverables directly in Content Studio.",
     category: "Content",
     endpointPath: "/api/cms/mcp",
     transport: "Streamable HTTP (stateless JSON)",
@@ -507,7 +507,7 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     publicFeedPath: "/api/cms/public",
     highlights: [
       "Idempotent upsert_article by id or (projectSlug, slug) with auto reading time",
-      "Unauthenticated public feed at /api/cms/public and /api/cms/public/[slug]",
+      "Unauthenticated public feeds at /api/cms/public and /api/cms/public/looks",
       "Direct Content Studio integration to link assets or spawn promo items",
     ],
     tools: [
@@ -594,6 +594,50 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
           "targetPlatforms?",
           "relationType?",
         ],
+      },
+      {
+        name: "list_looks",
+        summary:
+          "List CMS looks and nested pieces filtered by projectSlug, status, search text, limit, and offset.",
+        keyArgs: ["projectSlug?", "status?", "search?"],
+      },
+      {
+        name: "get_look",
+        summary:
+          "Retrieve a look and its nested pieces by id or projectSlug + slug.",
+        keyArgs: ["id?", "projectSlug?", "slug?"],
+      },
+      {
+        name: "upsert_look",
+        summary:
+          "Create a look or update one by id or (projectSlug, slug). Omit pieces to leave children. Pass pieces to replace by slug.",
+        keyArgs: [
+          "id?",
+          "projectSlug?",
+          "slug?",
+          "lookNumber?",
+          "character?",
+          "pieces?",
+        ],
+      },
+      {
+        name: "publish_look",
+        summary:
+          "Transition a look to published, scheduled, draft, or archived with automatic publishedAt and scheduledFor handling.",
+        keyArgs: [
+          "id?",
+          "projectSlug?",
+          "slug?",
+          "status?",
+          "publishedAt?",
+          "scheduledFor?",
+        ],
+      },
+      {
+        name: "delete_look",
+        summary:
+          "Delete a CMS look by id or (projectSlug, slug) and cascade-delete its pieces.",
+        keyArgs: ["id?", "projectSlug?", "slug?"],
       },
     ],
   },

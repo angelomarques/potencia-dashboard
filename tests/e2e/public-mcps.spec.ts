@@ -34,12 +34,11 @@ test.describe("Public /mcps page", () => {
       await expect(page.getByTestId(`mcp-card-${id}`)).toBeVisible();
     }
 
-    // Verify Website CMS MCP card details and expandable tools (9 tools)
     const cmsCard = page.getByTestId("mcp-card-cms");
     await expect(cmsCard).toContainText("/api/cms/mcp");
     await expect(cmsCard).toContainText("/api/cms/public");
     await expect(cmsCard.locator("pre")).toContainText('"potencia-cms"');
-    await cmsCard.getByRole("button", { name: /Show all 9/i }).click();
+    await cmsCard.getByRole("button", { name: /Show all 14/i }).click();
     await expect(
       cmsCard.getByText("create_studio_item_from_article"),
     ).toBeVisible();

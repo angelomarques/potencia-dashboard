@@ -13,7 +13,10 @@ import {
   slugifyCmsTitle,
   type CmsLinkRelation,
   type CreateCmsArticleInput,
+  type CreateCmsLookInput,
+  type CreateCmsLookPieceInput,
   type UpdateCmsArticleInput,
+  type UpdateCmsLookInput,
 } from "./types";
 
 const CMS_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -503,4 +506,188 @@ export function validateCreateCmsLinkBody(
     contentItemId,
     relationType,
   };
+}
+
+export function parseCmsBoundedInt(
+  val: unknown,
+  fieldName: string,
+  opts: { min: number; max: number },
+): number {
+  if (typeof val !== "number" || !Number.isFinite(val) || !Number.isInteger(val)) {
+    throw new CmsValidationError(`${fieldName} must be an integer`);
+  }
+  if (val < opts.min || val > opts.max) {
+    throw new CmsValidationError(
+      `${fieldName} must be between ${opts.min} and ${opts.max}`,
+    );
+  }
+  return val;
+}
+
+export function parseRequiredHttpsUrl(val: unknown, fieldName: string): string {
+  const parsed = validateCmsUrl(val, fieldName, { allowRelativePath: false });
+  if (!parsed) {
+    throw new CmsValidationError(`${fieldName} is required`);
+  }
+  return parsed;
+}
+
+export function parseCmsLookPieces(
+  val: unknown,
+): CreateCmsLookPieceInput[] | undefined {
+  if (val === undefined) return undefined;
+  if (!Array.isArray(val)) {
+    throw new CmsValidationError("pieces must be an array");
+  }
+
+  const seen = new Set<string>();
+  const pieces: CreateCmsLookPieceInput[] = [];
+
+  for (let index = 0; index < val.length; index += 1) {
+    const entry = val[index];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new CmsValidationError(`pieces[${index}] must be an object`);
+    }
+    const row = entry as Record<string, unknown>;
+    const name = parseCmsRequiredString(row.name, `pieces[${index}].name`, 200);
+    const slug =
+      row.slug !== undefined && row.slug !== null && String(row.slug).trim() !== ""
+        ? normalizeCmsSlug(row.slug, `pieces[${index}].slug`)
+        : slugifyCmsTitle(name);
+    if (!slug) {
+      throw new CmsValidationError(
+        `Could not derive a valid slug for pieces[${index}]; provide an explicit slug`,
+      );
+    }
+    if (seen.has(slug)) {
+      throw new CmsValidationError(`Duplicate piece slug '${slug}' in pieces`);
+    }
+    seen.add(slug);
+
+    const sortOrder =
+      row.sortOrder !== undefined
+        ? parseCmsBoundedInt(row.sortOrder, `pieces[${index}].sortOrder`, {
+            min: 0,
+            max: 999,
+          })
+        : index;
+
+    pieces.push({
+      slug,
+      name,
+      photoUrl: parseRequiredHttpsUrl(
+        row.photoUrl,
+        `pieces[${index}].photoUrl`,
+      ),
+      affiliateUrl: parseRequiredHttpsUrl(
+        row.affiliateUrl,
+        `pieces[${index}].affiliateUrl`,
+      ),
+      sortOrder,
+    });
+  }
+
+  return pieces;
+}
+
+function parseSharedLookFields(
+  body: Record<string, unknown>,
+): Omit<UpdateCmsLookInput, "projectSlug" | "slug" | "character" | "title"> {
+  const out: Omit<
+    UpdateCmsLookInput,
+    "projectSlug" | "slug" | "character" | "title"
+  > = {};
+
+  if (body.lookNumber !== undefined) {
+    out.lookNumber = parseCmsBoundedInt(body.lookNumber, "lookNumber", {
+      min: 1,
+      max: 9999,
+    });
+  }
+  if (body.status !== undefined) {
+    if (!isValidCmsArticleStatus(body.status)) {
+      throw new CmsValidationError(`Invalid status '${String(body.status)}'`);
+    }
+    out.status = body.status;
+  }
+  if (body.locale !== undefined) {
+    out.locale = parseCmsLocale(body.locale, "locale");
+  }
+  if (body.coverImageUrl !== undefined) {
+    if (body.coverImageUrl === null || body.coverImageUrl === "") {
+      out.coverImageUrl = null;
+    } else {
+      out.coverImageUrl = parseRequiredHttpsUrl(
+        body.coverImageUrl,
+        "coverImageUrl",
+      );
+    }
+  }
+  if (body.scheduledFor !== undefined) {
+    out.scheduledFor = parseCmsTimestampMs(body.scheduledFor, "scheduledFor");
+  }
+  if (body.publishedAt !== undefined) {
+    out.publishedAt = parseCmsTimestampMs(body.publishedAt, "publishedAt");
+  }
+  if (body.pieces !== undefined) {
+    out.pieces = parseCmsLookPieces(body.pieces);
+  }
+
+  return out;
+}
+
+export function validateCreateCmsLookBody(
+  body: Record<string, unknown>,
+): CreateCmsLookInput {
+  const projectSlug = parseCmsRequiredString(
+    body.projectSlug,
+    "projectSlug",
+    64,
+  );
+  const character = parseCmsRequiredString(body.character, "character", 120);
+  const title =
+    body.title !== undefined && body.title !== null && String(body.title).trim() !== ""
+      ? parseCmsRequiredString(body.title, "title", 300)
+      : character;
+  const slug =
+    body.slug !== undefined && body.slug !== null && String(body.slug).trim() !== ""
+      ? normalizeCmsSlug(body.slug, "slug")
+      : undefined;
+  const lookNumber = parseCmsBoundedInt(body.lookNumber, "lookNumber", {
+    min: 1,
+    max: 9999,
+  });
+  const shared = parseSharedLookFields(body);
+
+  return {
+    ...shared,
+    projectSlug,
+    character,
+    title,
+    lookNumber,
+    ...(slug ? { slug } : {}),
+  };
+}
+
+export function validateUpdateCmsLookBody(
+  body: Record<string, unknown>,
+): UpdateCmsLookInput {
+  const out: UpdateCmsLookInput = parseSharedLookFields(body);
+  if (body.projectSlug !== undefined) {
+    out.projectSlug = parseCmsRequiredString(
+      body.projectSlug,
+      "projectSlug",
+      64,
+    );
+  }
+  if (body.character !== undefined) {
+    out.character = parseCmsRequiredString(body.character, "character", 120);
+  }
+  if (body.title !== undefined) {
+    out.title = parseCmsRequiredString(body.title, "title", 300);
+  }
+  if (body.slug !== undefined) {
+    out.slug = normalizeCmsSlug(body.slug, "slug");
+  }
+  return out;
 }

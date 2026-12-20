@@ -23,7 +23,9 @@ import {
   validateCmsUrl,
   validateCreateCmsArticleBody,
   validateCreateCmsLinkBody,
+  validateCreateCmsLookBody,
   validateUpdateCmsArticleBody,
+  validateUpdateCmsLookBody,
 } from "../validation";
 
 describe("Website CMS - Domain Helpers & Type Guards", () => {
@@ -120,6 +122,50 @@ describe("Website CMS - Validation Edge Cases", () => {
     expect(() =>
       validateCmsUrl("https://example.com/with space", "canonicalUrl"),
     ).toThrow(CmsValidationError);
+    expect(() =>
+      validateCmsUrl("/images/cover.png", "photoUrl", {
+        allowRelativePath: false,
+      }),
+    ).toThrow(CmsValidationError);
+  });
+
+  it("validates look create and update bodies with https piece URLs", () => {
+    const created = validateCreateCmsLookBody({
+      projectSlug: "fashion-kingdom",
+      character: "Hermione",
+      lookNumber: 1,
+      pieces: [
+        {
+          name: "Cardigan",
+          photoUrl: "https://cdn.example.com/cardigan.jpg",
+          affiliateUrl: "https://onelink.shein.com/64/example",
+        },
+      ],
+    });
+    expect(created.slug).toBeUndefined();
+    expect(created.character).toBe("Hermione");
+    expect(created.pieces?.[0]?.slug).toBe("cardigan");
+
+    expect(() =>
+      validateCreateCmsLookBody({
+        projectSlug: "fashion-kingdom",
+        character: "Hermione",
+        lookNumber: 1,
+        pieces: [
+          {
+            name: "Cardigan",
+            photoUrl: "/relative.jpg",
+            affiliateUrl: "https://onelink.shein.com/64/example",
+          },
+        ],
+      }),
+    ).toThrow(CmsValidationError);
+
+    const updated = validateUpdateCmsLookBody({
+      status: "published",
+    });
+    expect(updated.status).toBe("published");
+    expect(updated.pieces).toBeUndefined();
   });
 
   it("validates locales, tags, reading times, timestamps, and request payloads", () => {
@@ -195,5 +241,14 @@ describe("Website CMS - Validation Edge Cases", () => {
     );
     const statements = splitSql(raw);
     expect(statements).toHaveLength(6);
+  });
+
+  it("ships valid SQL statements in 0017_cms_looks.sql", async () => {
+    const raw = await readFile(
+      resolve(process.cwd(), "migrations/0017_cms_looks.sql"),
+      "utf8",
+    );
+    const statements = splitSql(raw);
+    expect(statements).toHaveLength(4);
   });
 });

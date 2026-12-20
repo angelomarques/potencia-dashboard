@@ -71,6 +71,8 @@ function createSqliteTestDb(): SqliteDbInstance {
     ...readMigration("migrations/0012_ai_content_studio.sql"),
     ...readMigration("migrations/0013_content_attachments.sql"),
     ...readMigration("migrations/0014_cms_articles.sql"),
+    ...readMigration("migrations/0015_content_formats_and_skills.sql"),
+    ...readMigration("migrations/0017_cms_looks.sql"),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -158,7 +160,6 @@ describe("Website CMS - Repository (SQLite)", () => {
     expect(created.publishedAt).toBeNull();
     expect(created.createdBy).toBe("user_angelo");
 
-    // Duplicate (projectSlug, slug) fails with 409
     await expect(
       createArticle({
         projectSlug: "lawa",
@@ -167,7 +168,6 @@ describe("Website CMS - Repository (SQLite)", () => {
       }),
     ).rejects.toMatchObject({ status: 409 });
 
-    // Same slug in a DIFFERENT project succeeds
     const geoArticle = await createArticle({
       projectSlug: "geo-realty",
       slug: "automacao-de-contratos-com-ia",
@@ -192,7 +192,6 @@ describe("Website CMS - Repository (SQLite)", () => {
     const bySearch = await listArticles({ search: "escritórios" });
     expect(bySearch.map((a) => a.id)).toEqual([created.id]);
 
-    // Updating body recomputes readingTimeMinutes automatically
     const updated = await updateArticle(created.id, {
       bodyMarkdown: "Short post now.",
       status: "published",
@@ -238,7 +237,6 @@ describe("Website CMS - Repository (SQLite)", () => {
     expect(linked.relationType).toBe("companion");
     expect(linked.title).toBe("Teaser Cut");
 
-    // Linking again updates relationType idempotently without duplicating rows
     const relinked = await linkContentItemToArticle({
       articleId: article.id,
       contentItemId: existingStudio.id,
@@ -247,7 +245,6 @@ describe("Website CMS - Repository (SQLite)", () => {
     expect(relinked.relationType).toBe("embed");
     expect(await listArticleLinks(article.id)).toHaveLength(1);
 
-    // Spawn new Content Studio item directly from article
     const spawned = await createStudioItemFromArticle(
       article.id,
       {
@@ -275,7 +272,6 @@ describe("Website CMS - Repository (SQLite)", () => {
     const summaries = await listArticles({ projectSlug: "lawa" });
     expect(summaries[0]?.linkedContentCount).toBe(2);
 
-    // Unlink first item (content item remains in Content Studio)
     expect(
       await unlinkContentItemFromArticle(article.id, existingStudio.id),
     ).toBe(true);
@@ -285,7 +281,6 @@ describe("Website CMS - Repository (SQLite)", () => {
     expect(await getContentItemById(existingStudio.id)).not.toBeNull();
     expect(await listArticleLinks(article.id)).toHaveLength(1);
 
-    // Deleting parent article cascades links but keeps spawned Content Studio item
     expect(await deleteArticle(article.id)).toBe(true);
     expect(await listArticleLinks(article.id)).toHaveLength(0);
     expect(await getContentItemById(spawned.item.id)).not.toBeNull();
@@ -325,11 +320,9 @@ describe("Website CMS - Repository (SQLite)", () => {
     expect(await getPublicArticleBySlug("draft-only")).toBeNull();
     expect(await getPublicArticleBySlug("scheduled-post")).toBeNull();
 
-    // Unique among published articles even though a draft shares the slug
     const single = await getPublicArticleBySlug("shared-slug");
     expect(single?.projectSlug).toBe("lawa");
 
-    // Once geo-realty also publishes the same slug, omitting projectSlug throws 409
     const geo = await getArticleBySlug("geo-realty", "shared-slug");
     await updateArticle(geo!.id, { status: "published" });
 
