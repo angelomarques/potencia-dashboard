@@ -1002,10 +1002,10 @@ export function createCmsMcpServer(actor: KanbanMcpActor): McpServer {
           {
             projectSlug,
             slug: targetSlug,
+            ...patchFields,
             lookNumber,
             character,
             title: args.title?.trim() || character,
-            ...patchFields,
           },
           actor.userId,
         );
