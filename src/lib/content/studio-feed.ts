@@ -118,6 +118,45 @@ export function isItemInFeedFilter(
   return item.status !== "archived";
 }
 
+export function removeStudioFeedItem<T extends { id: string }>(
+  items: readonly T[],
+  itemId: string,
+  activeIndex: number,
+): { items: T[]; activeIndex: number; removedIndex: number } {
+  const removedIndex = items.findIndex((entry) => entry.id === itemId);
+  if (removedIndex === -1) {
+    const clamped =
+      items.length === 0 ? 0 : Math.max(0, Math.min(activeIndex, items.length - 1));
+    return { items: [...items], activeIndex: clamped, removedIndex: -1 };
+  }
+
+  const nextItems = items.filter((entry) => entry.id !== itemId);
+  const nextActiveIndex =
+    nextItems.length === 0
+      ? 0
+      : Math.max(0, Math.min(activeIndex, nextItems.length - 1));
+
+  return {
+    items: nextItems,
+    activeIndex: nextActiveIndex,
+    removedIndex,
+  };
+}
+
+export function restoreStudioFeedItem<T extends { id: string }>(
+  items: readonly T[],
+  item: T,
+  index: number,
+): T[] {
+  if (items.some((entry) => entry.id === item.id)) {
+    return [...items];
+  }
+  const boundedIndex = Math.max(0, Math.min(index, items.length));
+  const next = [...items];
+  next.splice(boundedIndex, 0, item);
+  return next;
+}
+
 export function formatScheduledLabel(
   scheduledFor: number | null | undefined,
   status: ContentStatus,

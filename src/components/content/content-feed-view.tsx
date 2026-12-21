@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   formatScheduledLabel,
+  removeStudioFeedItem,
+  restoreStudioFeedItem,
   type StudioFeedFilter,
   type StudioFeedItem,
   type StudioScreenMode,
@@ -65,6 +67,288 @@ function toJobSummary(job: QueueJob) {
   };
 }
 
+const WHEEL_STEP_THRESHOLD_PX = 40;
+const WHEEL_GESTURE_COOLDOWN_MS = 420;
+const WHEEL_ACCUM_RESET_MS = 140;
+const PROGRAMMATIC_SCROLL_SETTLE_MS = 500;
+const SCROLL_SETTLE_DEBOUNCE_MS = 120;
+
+interface FeedOverflowMenuProps {
+  filter: StudioFeedFilter;
+  currentItemId?: string;
+  onSelectFilter: (next: StudioFeedFilter) => void;
+  onRefresh: () => void;
+  onOpenFullReview: (itemId: string) => void;
+}
+
+const FeedOverflowMenu = React.memo(function FeedOverflowMenu({
+  filter,
+  currentItemId,
+  onSelectFilter,
+  onRefresh,
+  onOpenFullReview,
+}: FeedOverflowMenuProps) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="Feed options"
+          data-testid="feed-menu-button"
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white backdrop-blur-md transition-colors hover:bg-black/65"
+        >
+          <MoreVertical className="h-4 w-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuItem
+          onSelect={() => {
+            if (filter !== "review") onSelectFilter("review");
+          }}
+        >
+          <Check
+            className={`mr-2 h-4 w-4 ${
+              filter === "review" ? "opacity-100" : "opacity-0"
+            }`}
+          />
+          To review
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onSelect={() => {
+            if (filter !== "all") onSelectFilter("all");
+          }}
+        >
+          <Check
+            className={`mr-2 h-4 w-4 ${
+              filter === "all" ? "opacity-100" : "opacity-0"
+            }`}
+          />
+          All videos
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onRefresh}>
+          <RefreshCw className="mr-2 h-4 w-4" />
+          Refresh feed
+        </DropdownMenuItem>
+        {currentItemId && (
+          <DropdownMenuItem onSelect={() => onOpenFullReview(currentItemId)}>
+            <ExternalLink className="mr-2 h-4 w-4" />
+            Open full review sheet
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+});
+
+interface ContentFeedSlideProps {
+  item: StudioFeedItem;
+  filter: StudioFeedFilter;
+  orientation: VideoOrientation;
+  isActive: boolean;
+  shouldMountVideo: boolean;
+  isPlaying: boolean;
+  isApproving: boolean;
+  setSlideRef: (id: string, el: HTMLDivElement | null) => void;
+  setVideoRef: (id: string, el: HTMLVideoElement | null) => void;
+  onSelectFilter: (next: StudioFeedFilter) => void;
+  onRefresh: () => void;
+  onOpenFullReview: (itemId: string) => void;
+  onTogglePlay: (itemId: string) => void;
+  onVideoPlay: (itemId: string) => void;
+  onVideoPause: (itemId: string) => void;
+  onOrientationDetected: (itemId: string, orientation: VideoOrientation) => void;
+  onOpenInfo: (itemId: string) => void;
+  onOpenEdit: (itemId: string) => void;
+  onApprove: (item: StudioFeedItem) => void;
+}
+
+const ContentFeedSlide = React.memo(function ContentFeedSlide({
+  item,
+  filter,
+  orientation,
+  isActive,
+  shouldMountVideo,
+  isPlaying,
+  isApproving,
+  setSlideRef,
+  setVideoRef,
+  onSelectFilter,
+  onRefresh,
+  onOpenFullReview,
+  onTogglePlay,
+  onVideoPlay,
+  onVideoPause,
+  onOrientationDetected,
+  onOpenInfo,
+  onOpenEdit,
+  onApprove,
+}: ContentFeedSlideProps) {
+  return (
+    <div
+      data-item-id={item.id}
+      data-testid="feed-slide"
+      ref={(el) => setSlideRef(item.id, el)}
+      className="relative h-full w-full shrink-0 snap-start snap-always overflow-hidden bg-zinc-950 text-white"
+    >
+      {item.mediaUrl && shouldMountVideo ? (
+        <div className="relative flex h-full w-full items-center justify-center bg-black">
+          <video
+            ref={(el) => setVideoRef(item.id, el)}
+            src={item.mediaUrl}
+            poster={item.thumbnailUrl ?? undefined}
+            playsInline
+            loop
+            preload={isActive ? "auto" : "metadata"}
+            onClick={() => onTogglePlay(item.id)}
+            onPlay={() => onVideoPlay(item.id)}
+            onPause={() => onVideoPause(item.id)}
+            onLoadedMetadata={(e) => {
+              const video = e.currentTarget;
+              if (video.videoWidth > 0 && video.videoHeight > 0) {
+                const detected: VideoOrientation =
+                  video.videoWidth > video.videoHeight
+                    ? "horizontal"
+                    : video.videoWidth === video.videoHeight
+                      ? "square"
+                      : "vertical";
+                onOrientationDetected(item.id, detected);
+              }
+            }}
+            className={`h-full w-full cursor-pointer ${
+              orientation === "vertical" ? "object-cover" : "object-contain"
+            }`}
+          />
+          {!isPlaying && (
+            <button
+              type="button"
+              aria-label="Play video"
+              onClick={() => onTogglePlay(item.id)}
+              className="absolute flex h-16 w-16 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white backdrop-blur-md transition-transform hover:scale-105 hover:bg-black/65"
+            >
+              <Play className="ml-1 h-7 w-7 fill-current" />
+            </button>
+          )}
+        </div>
+      ) : item.thumbnailUrl ? (
+        <div className="relative flex h-full w-full items-center justify-center bg-zinc-950">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={item.thumbnailUrl}
+            alt={item.title}
+            className={`h-full w-full ${
+              orientation === "vertical" ? "object-cover" : "object-contain"
+            } ${item.mediaUrl ? "" : "opacity-85"}`}
+          />
+          {!item.mediaUrl && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <span className="rounded-full border border-white/15 bg-black/65 px-3.5 py-1.5 text-xs font-medium text-white/85 backdrop-blur-md">
+                No render attached yet
+              </span>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-zinc-900 via-zinc-950 to-black text-white/50">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full border border-white/10 bg-white/5">
+            <Film className="h-6 w-6" />
+          </div>
+          <span className="text-xs font-medium text-white/60">
+            {item.mediaUrl ? "Loading preview..." : "No render attached yet"}
+          </span>
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/65 to-transparent" />
+
+      <div className="absolute left-3.5 top-3.5 flex flex-wrap items-center gap-1.5">
+        {item.pendingJobCount > 0 && (
+          <Badge
+            variant="outline"
+            className="gap-1.5 rounded-full border-amber-400/35 bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-amber-100 backdrop-blur-md"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+            {item.pendingJobCount} queued
+          </Badge>
+        )}
+        {orientation === "horizontal" && (
+          <Badge
+            variant="outline"
+            className="rounded-full border-white/20 bg-black/55 px-2 py-0.5 font-mono text-[10px] font-medium text-white/90 backdrop-blur-md"
+          >
+            16:9
+          </Badge>
+        )}
+        {orientation === "square" && (
+          <Badge
+            variant="outline"
+            className="rounded-full border-white/20 bg-black/55 px-2 py-0.5 font-mono text-[10px] font-medium text-white/90 backdrop-blur-md"
+          >
+            1:1
+          </Badge>
+        )}
+      </div>
+
+      <div className="absolute right-3.5 top-3.5">
+        <FeedOverflowMenu
+          filter={filter}
+          currentItemId={item.id}
+          onSelectFilter={onSelectFilter}
+          onRefresh={onRefresh}
+          onOpenFullReview={onOpenFullReview}
+        />
+      </div>
+
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-black/90 via-black/50 to-transparent" />
+
+      <div className="pointer-events-none absolute bottom-24 left-4 right-4 space-y-0.5">
+        <p className="text-sm font-bold text-white drop-shadow-sm">
+          @{item.projectSlug}
+        </p>
+        <p className="text-xs font-medium text-white/85 drop-shadow-sm">
+          {formatScheduledLabel(item.scheduledFor, item.status)}
+        </p>
+        <p className="truncate text-xs text-white/70">{item.title}</p>
+      </div>
+
+      <div className="absolute inset-x-0 bottom-5 flex items-center justify-center gap-6">
+        <button
+          type="button"
+          aria-label="Video info"
+          data-testid="feed-info-button"
+          onClick={() => onOpenInfo(item.id)}
+          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:bg-white/20 active:scale-95"
+        >
+          <Info className="h-5 w-5" />
+        </button>
+        <button
+          type="button"
+          aria-label="Request edits"
+          data-testid="feed-edit-button"
+          onClick={() => onOpenEdit(item.id)}
+          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:bg-white/20 active:scale-95"
+        >
+          <Pencil className="h-5 w-5" />
+        </button>
+        <button
+          type="button"
+          aria-label="Approve video"
+          data-testid="feed-like-button"
+          disabled={isApproving}
+          onClick={() => onApprove(item)}
+          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-rose-400/50 hover:bg-rose-500/25 hover:text-rose-200 active:scale-95 disabled:pointer-events-none disabled:opacity-50"
+        >
+          {isApproving ? (
+            <Loader2 className="h-5 w-5 animate-spin" />
+          ) : (
+            <Heart className="h-5 w-5" />
+          )}
+        </button>
+      </div>
+    </div>
+  );
+});
+
 export function ContentFeedView({
   storageConfigured,
   projectFilter,
@@ -75,6 +359,12 @@ export function ContentFeedView({
   const slideRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const videoRefs = useRef<Map<string, HTMLVideoElement>>(new Map());
   const modeRef = useRef<StudioScreenMode>({ kind: "feed" });
+  const activeIndexRef = useRef(0);
+  const itemsRef = useRef<StudioFeedItem[]>([]);
+  const programmaticScrollUntilRef = useRef(0);
+  const wheelAccumRef = useRef(0);
+  const wheelLockUntilRef = useRef(0);
+  const wheelResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [mode, setMode] = useState<StudioScreenMode>({ kind: "feed" });
   const [filter, setFilter] = useState<StudioFeedFilter>("review");
@@ -156,6 +446,11 @@ export function ContentFeedView({
     return Math.min(activeIndex, items.length - 1);
   }, [activeIndex, items.length]);
 
+  useEffect(() => {
+    activeIndexRef.current = clampedActiveIndex;
+    itemsRef.current = items;
+  }, [clampedActiveIndex, items]);
+
   const activeItem = items[clampedActiveIndex] ?? null;
 
   const infoItem = useMemo(
@@ -174,43 +469,131 @@ export function ContentFeedView({
     [items, mode],
   );
 
-  // Track which slide is currently visible inside the snap-scroll viewport.
+  const setSlideRef = useCallback((id: string, el: HTMLDivElement | null) => {
+    if (el) {
+      slideRefs.current.set(id, el);
+    } else {
+      slideRefs.current.delete(id);
+    }
+  }, []);
+
+  const setVideoRef = useCallback((id: string, el: HTMLVideoElement | null) => {
+    if (el) {
+      videoRefs.current.set(id, el);
+    } else {
+      videoRefs.current.delete(id);
+    }
+  }, []);
+
+  const scrollToIndex = useCallback(
+    (nextIndex: number) => {
+      const container = scrollContainerRef.current;
+      const bounded = Math.min(Math.max(0, nextIndex), items.length - 1);
+      const target = items[bounded];
+      if (!target) return;
+      programmaticScrollUntilRef.current =
+        Date.now() + PROGRAMMATIC_SCROLL_SETTLE_MS;
+      activeIndexRef.current = bounded;
+      setActiveIndex(bounded);
+      if (container) {
+        container.scrollTo({
+          top: bounded * container.clientHeight,
+          behavior: "smooth",
+        });
+      }
+    },
+    [items],
+  );
+
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container || items.length === 0) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (modeRef.current.kind !== "feed") return;
-        let bestId: string | null = null;
-        let bestRatio = 0;
-        for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
-            bestRatio = entry.intersectionRatio;
-            bestId = (entry.target as HTMLElement).dataset.itemId ?? null;
-          }
-        }
-        if (bestId && bestRatio >= 0.5) {
-          const nextIdx = items.findIndex((item) => item.id === bestId);
-          if (nextIdx !== -1) {
-            setActiveIndex(nextIdx);
-          }
-        }
-      },
-      { root: container, threshold: [0.5, 0.75, 0.95] },
-    );
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
-    for (const item of items) {
-      const el = slideRefs.current.get(item.id);
-      if (el) observer.observe(el);
-    }
+    const syncActiveFromScroll = () => {
+      if (modeRef.current.kind !== "feed") return;
+      if (Date.now() < programmaticScrollUntilRef.current) return;
+      const height = container.clientHeight;
+      if (height <= 0) return;
+      const nextIdx = Math.max(
+        0,
+        Math.min(itemsRef.current.length - 1, Math.round(container.scrollTop / height)),
+      );
+      setActiveIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+    };
+
+    const handleScroll = () => {
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = setTimeout(syncActiveFromScroll, SCROLL_SETTLE_DEBOUNCE_MS);
+    };
+
+    const handleScrollEnd = () => {
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+      syncActiveFromScroll();
+    };
+
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    container.addEventListener("scrollend", handleScrollEnd, { passive: true });
 
     return () => {
-      observer.disconnect();
+      if (settleTimer) clearTimeout(settleTimer);
+      container.removeEventListener("scroll", handleScroll);
+      container.removeEventListener("scrollend", handleScrollEnd);
     };
-  }, [items]);
+  }, [items.length]);
 
-  // Pause non-active videos (and all feed videos when in info/edit mode).
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || mode.kind !== "feed" || items.length <= 1) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (document.querySelector('[role="menu"], [role="dialog"]')) {
+        return;
+      }
+      if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      e.preventDefault();
+
+      if (wheelResetTimerRef.current) {
+        clearTimeout(wheelResetTimerRef.current);
+      }
+      wheelResetTimerRef.current = setTimeout(() => {
+        wheelAccumRef.current = 0;
+        wheelResetTimerRef.current = null;
+      }, WHEEL_ACCUM_RESET_MS);
+
+      if (Date.now() < wheelLockUntilRef.current) return;
+
+      wheelAccumRef.current += e.deltaY;
+      if (Math.abs(wheelAccumRef.current) < WHEEL_STEP_THRESHOLD_PX) return;
+
+      const direction = wheelAccumRef.current > 0 ? 1 : -1;
+      wheelAccumRef.current = 0;
+
+      const nextIndex = Math.min(
+        Math.max(0, activeIndexRef.current + direction),
+        itemsRef.current.length - 1,
+      );
+      if (nextIndex !== activeIndexRef.current) {
+        wheelLockUntilRef.current = Date.now() + WHEEL_GESTURE_COOLDOWN_MS;
+        scrollToIndex(nextIndex);
+      }
+    };
+
+    container.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      if (wheelResetTimerRef.current) {
+        clearTimeout(wheelResetTimerRef.current);
+        wheelResetTimerRef.current = null;
+      }
+      wheelAccumRef.current = 0;
+      container.removeEventListener("wheel", handleWheel);
+    };
+  }, [mode.kind, items.length, scrollToIndex]);
+
   useEffect(() => {
     const feedVisible = mode.kind === "feed";
     videoRefs.current.forEach((video, id) => {
@@ -221,20 +604,6 @@ export function ContentFeedView({
       }
     });
   }, [mode.kind, activeItem]);
-
-  const scrollToIndex = useCallback(
-    (nextIndex: number) => {
-      const bounded = Math.min(Math.max(0, nextIndex), items.length - 1);
-      const target = items[bounded];
-      if (!target) return;
-      setActiveIndex(bounded);
-      const slideEl = slideRefs.current.get(target.id);
-      if (slideEl) {
-        slideEl.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-    },
-    [items],
-  );
 
   // Keyboard navigation in feed mode.
   useEffect(() => {
@@ -293,12 +662,34 @@ export function ContentFeedView({
     [],
   );
 
+  const handleVideoPlay = useCallback((itemId: string) => {
+    setPlayingItemId(itemId);
+  }, []);
+
+  const handleVideoPause = useCallback((itemId: string) => {
+    setPlayingItemId((curr) => (curr === itemId ? null : curr));
+  }, []);
+
+  const handleOpenInfo = useCallback((itemId: string) => {
+    setMode({ kind: "info", itemId });
+  }, []);
+
+  const handleOpenEdit = useCallback((itemId: string) => {
+    setMode({ kind: "edit", itemId });
+  }, []);
+
   const handleApprove = useCallback(
     async (item: StudioFeedItem) => {
       if (approvingIds.has(item.id)) return;
 
-      const prevItems = items;
-      const prevIndex = clampedActiveIndex;
+      const prevIndex = activeIndexRef.current;
+      const removal = removeStudioFeedItem(itemsRef.current, item.id, prevIndex);
+
+      const video = videoRefs.current.get(item.id);
+      if (video && !video.paused) {
+        video.pause();
+      }
+      setPlayingItemId((curr) => (curr === item.id ? null : curr));
 
       setApprovingIds((prev) => {
         const next = new Set(prev);
@@ -306,13 +697,9 @@ export function ContentFeedView({
         return next;
       });
 
-      if (filter === "review") {
-        const nextItems = prevItems.filter((entry) => entry.id !== item.id);
-        setItems(nextItems);
-        setActiveIndex(
-          Math.min(prevIndex, Math.max(0, nextItems.length - 1)),
-        );
-      }
+      activeIndexRef.current = removal.activeIndex;
+      setItems((curr) => removeStudioFeedItem(curr, item.id, activeIndexRef.current).items);
+      setActiveIndex(removal.activeIndex);
 
       try {
         const res = await fetch(
@@ -329,27 +716,13 @@ export function ContentFeedView({
           throw new Error(data.error || "Failed to approve video");
         }
 
-        if (filter === "all") {
-          setItems((curr) =>
-            curr.map((entry) =>
-              entry.id === item.id
-                ? {
-                    ...entry,
-                    status: data.item!.status,
-                    pendingJobCount: entry.pendingJobCount + 1,
-                    latestJob: data.job ? toJobSummary(data.job) : entry.latestJob,
-                    updatedAt: data.item!.updatedAt,
-                  }
-                : entry,
-            ),
-          );
-        }
-
         toast.success("Approved and queued for pipeline");
         onItemUpdated(data.item, data.message);
       } catch (err) {
-        if (filter === "review") {
-          setItems(prevItems);
+        if (removal.removedIndex !== -1) {
+          setItems((curr) =>
+            restoreStudioFeedItem(curr, item, removal.removedIndex),
+          );
           setActiveIndex(prevIndex);
         }
         toast.error(
@@ -363,7 +736,7 @@ export function ContentFeedView({
         });
       }
     },
-    [approvingIds, clampedActiveIndex, filter, items, onItemUpdated],
+    [approvingIds, onItemUpdated],
   );
 
   const handleEditSubmitted = useCallback(
@@ -392,56 +765,18 @@ export function ContentFeedView({
     [onItemUpdated],
   );
 
+  const handleSelectFilter = useCallback((next: StudioFeedFilter) => {
+    setFilter(next);
+  }, []);
+
   const renderOverflowMenu = (currentItemId?: string) => (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label="Feed options"
-          data-testid="feed-menu-button"
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white backdrop-blur-md transition-colors hover:bg-black/65"
-        >
-          <MoreVertical className="h-4 w-4" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem
-          onSelect={() => {
-            if (filter !== "review") setFilter("review");
-          }}
-        >
-          <Check
-            className={`mr-2 h-4 w-4 ${
-              filter === "review" ? "opacity-100" : "opacity-0"
-            }`}
-          />
-          To review
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() => {
-            if (filter !== "all") setFilter("all");
-          }}
-        >
-          <Check
-            className={`mr-2 h-4 w-4 ${
-              filter === "all" ? "opacity-100" : "opacity-0"
-            }`}
-          />
-          All videos
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={handleRefresh}>
-          <RefreshCw className="mr-2 h-4 w-4" />
-          Refresh feed
-        </DropdownMenuItem>
-        {currentItemId && (
-          <DropdownMenuItem onSelect={() => onOpenFullReview(currentItemId)}>
-            <ExternalLink className="mr-2 h-4 w-4" />
-            Open full review sheet
-          </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <FeedOverflowMenu
+      filter={filter}
+      currentItemId={currentItemId}
+      onSelectFilter={handleSelectFilter}
+      onRefresh={handleRefresh}
+      onOpenFullReview={onOpenFullReview}
+    />
   );
 
   if (!storageConfigured || !remoteStorageConfigured) {
@@ -557,208 +892,33 @@ export function ContentFeedView({
             ) : (
               <div
                 ref={scrollContainerRef}
-                className="h-[calc(100vh-220px)] min-h-[560px] max-h-[820px] w-full snap-y snap-mandatory overflow-y-auto scroll-smooth rounded-2xl border border-white/10 bg-zinc-950 shadow-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                data-testid="feed-scroll-container"
+                className="h-[calc(100vh-220px)] min-h-[560px] max-h-[820px] w-full snap-y snap-mandatory overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-zinc-950 shadow-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                {items.map((item, idx) => {
-                  const orientation =
-                    detectedOrientations[item.id] ?? item.orientation;
-                  const isPlaying = playingItemId === item.id;
-                  const isApproving = approvingIds.has(item.id);
-                  const isActive = idx === clampedActiveIndex;
-
-                  return (
-                    <div
-                      key={item.id}
-                      data-item-id={item.id}
-                      data-testid="feed-slide"
-                      ref={(el) => {
-                        if (el) {
-                          slideRefs.current.set(item.id, el);
-                        } else {
-                          slideRefs.current.delete(item.id);
-                        }
-                      }}
-                      className="relative h-full w-full shrink-0 snap-start snap-always overflow-hidden bg-zinc-950 text-white"
-                    >
-                      {/* Media Stage */}
-                      {item.mediaUrl ? (
-                        <div className="relative flex h-full w-full items-center justify-center bg-black">
-                          <video
-                            ref={(el) => {
-                              if (el) {
-                                videoRefs.current.set(item.id, el);
-                              } else {
-                                videoRefs.current.delete(item.id);
-                              }
-                            }}
-                            src={item.mediaUrl}
-                            poster={item.thumbnailUrl ?? undefined}
-                            playsInline
-                            loop
-                            preload={isActive ? "auto" : "metadata"}
-                            onClick={() => handleTogglePlay(item.id)}
-                            onPlay={() => setPlayingItemId(item.id)}
-                            onPause={() =>
-                              setPlayingItemId((curr) =>
-                                curr === item.id ? null : curr,
-                              )
-                            }
-                            onLoadedMetadata={(e) => {
-                              const video = e.currentTarget;
-                              if (
-                                video.videoWidth > 0 &&
-                                video.videoHeight > 0
-                              ) {
-                                const detected: VideoOrientation =
-                                  video.videoWidth > video.videoHeight
-                                    ? "horizontal"
-                                    : video.videoWidth === video.videoHeight
-                                      ? "square"
-                                      : "vertical";
-                                handleOrientationDetected(item.id, detected);
-                              }
-                            }}
-                            className={`h-full w-full cursor-pointer ${
-                              orientation === "vertical"
-                                ? "object-cover"
-                                : "object-contain"
-                            }`}
-                          />
-                          {!isPlaying && (
-                            <button
-                              type="button"
-                              aria-label="Play video"
-                              onClick={() => handleTogglePlay(item.id)}
-                              className="absolute flex h-16 w-16 items-center justify-center rounded-full border border-white/25 bg-black/45 text-white backdrop-blur-md transition-transform hover:scale-105 hover:bg-black/65"
-                            >
-                              <Play className="ml-1 h-7 w-7 fill-current" />
-                            </button>
-                          )}
-                        </div>
-                      ) : item.thumbnailUrl ? (
-                        <div className="relative flex h-full w-full items-center justify-center bg-zinc-950">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={item.thumbnailUrl}
-                            alt={item.title}
-                            className={`h-full w-full ${
-                              orientation === "vertical"
-                                ? "object-cover"
-                                : "object-contain"
-                            } opacity-85`}
-                          />
-                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                            <span className="rounded-full border border-white/15 bg-black/65 px-3.5 py-1.5 text-xs font-medium text-white/85 backdrop-blur-md">
-                              No render attached yet
-                            </span>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-zinc-900 via-zinc-950 to-black text-white/50">
-                          <div className="flex h-14 w-14 items-center justify-center rounded-full border border-white/10 bg-white/5">
-                            <Film className="h-6 w-6" />
-                          </div>
-                          <span className="text-xs font-medium text-white/60">
-                            No render attached yet
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Top Gradient Scrim */}
-                      <div className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/65 to-transparent" />
-
-                      {/* Top-Left Status Badges */}
-                      <div className="absolute left-3.5 top-3.5 flex flex-wrap items-center gap-1.5">
-                        {item.pendingJobCount > 0 && (
-                          <Badge
-                            variant="outline"
-                            className="gap-1.5 rounded-full border-amber-400/35 bg-black/55 px-2.5 py-0.5 text-[11px] font-medium text-amber-100 backdrop-blur-md"
-                          >
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                            {item.pendingJobCount} queued
-                          </Badge>
-                        )}
-                        {orientation === "horizontal" && (
-                          <Badge
-                            variant="outline"
-                            className="rounded-full border-white/20 bg-black/55 px-2 py-0.5 font-mono text-[10px] font-medium text-white/90 backdrop-blur-md"
-                          >
-                            16:9
-                          </Badge>
-                        )}
-                        {orientation === "square" && (
-                          <Badge
-                            variant="outline"
-                            className="rounded-full border-white/20 bg-black/55 px-2 py-0.5 font-mono text-[10px] font-medium text-white/90 backdrop-blur-md"
-                          >
-                            1:1
-                          </Badge>
-                        )}
-                      </div>
-
-                      {/* Top-Right Overflow Menu */}
-                      <div className="absolute right-3.5 top-3.5">
-                        {renderOverflowMenu(item.id)}
-                      </div>
-
-                      {/* Bottom Gradient Scrim */}
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-black/90 via-black/50 to-transparent" />
-
-                      {/* Bottom-Left Overlay Metadata */}
-                      <div className="pointer-events-none absolute bottom-24 left-4 right-4 space-y-0.5">
-                        <p className="text-sm font-bold text-white drop-shadow-sm">
-                          @{item.projectSlug}
-                        </p>
-                        <p className="text-xs font-medium text-white/85 drop-shadow-sm">
-                          {formatScheduledLabel(item.scheduledFor, item.status)}
-                        </p>
-                        <p className="truncate text-xs text-white/70">
-                          {item.title}
-                        </p>
-                      </div>
-
-                      {/* Bottom Action Bar */}
-                      <div className="absolute inset-x-0 bottom-5 flex items-center justify-center gap-6">
-                        <button
-                          type="button"
-                          aria-label="Video info"
-                          data-testid="feed-info-button"
-                          onClick={() =>
-                            setMode({ kind: "info", itemId: item.id })
-                          }
-                          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:bg-white/20 active:scale-95"
-                        >
-                          <Info className="h-5 w-5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Request edits"
-                          data-testid="feed-edit-button"
-                          onClick={() =>
-                            setMode({ kind: "edit", itemId: item.id })
-                          }
-                          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:bg-white/20 active:scale-95"
-                        >
-                          <Pencil className="h-5 w-5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Approve video"
-                          data-testid="feed-like-button"
-                          disabled={isApproving}
-                          onClick={() => void handleApprove(item)}
-                          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-rose-400/50 hover:bg-rose-500/25 hover:text-rose-200 active:scale-95 disabled:pointer-events-none disabled:opacity-50"
-                        >
-                          {isApproving ? (
-                            <Loader2 className="h-5 w-5 animate-spin" />
-                          ) : (
-                            <Heart className="h-5 w-5" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                {items.map((item, idx) => (
+                  <ContentFeedSlide
+                    key={item.id}
+                    item={item}
+                    filter={filter}
+                    orientation={detectedOrientations[item.id] ?? item.orientation}
+                    isActive={idx === clampedActiveIndex}
+                    shouldMountVideo={Math.abs(idx - clampedActiveIndex) <= 1}
+                    isPlaying={playingItemId === item.id}
+                    isApproving={approvingIds.has(item.id)}
+                    setSlideRef={setSlideRef}
+                    setVideoRef={setVideoRef}
+                    onSelectFilter={handleSelectFilter}
+                    onRefresh={handleRefresh}
+                    onOpenFullReview={onOpenFullReview}
+                    onTogglePlay={handleTogglePlay}
+                    onVideoPlay={handleVideoPlay}
+                    onVideoPause={handleVideoPause}
+                    onOrientationDetected={handleOrientationDetected}
+                    onOpenInfo={handleOpenInfo}
+                    onOpenEdit={handleOpenEdit}
+                    onApprove={handleApprove}
+                  />
+                ))}
               </div>
             )}
           </div>

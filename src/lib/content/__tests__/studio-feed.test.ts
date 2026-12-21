@@ -18,7 +18,9 @@ import {
 } from "@/lib/content/repo";
 import {
   formatScheduledLabel,
+  removeStudioFeedItem,
   resolveContentMediaUrl,
+  restoreStudioFeedItem,
 } from "@/lib/content/studio-feed";
 import { enqueueJob, failJob } from "@/lib/queue/repo";
 
@@ -612,5 +614,29 @@ describe("Content Studio feed & queue REST API routes", () => {
       nextReq("http://localhost:3000/api/queue/jobs?status=unknown"),
     );
     expect(badStatusRes.status).toBe(400);
+  });
+
+  it("removes liked items from feed state and restores cleanly on rollback", () => {
+    const feed = [{ id: "v1" }, { id: "v2" }, { id: "v3" }];
+
+    const afterFirst = removeStudioFeedItem(feed, "v1", 0);
+    expect(afterFirst.items.map((x) => x.id)).toEqual(["v2", "v3"]);
+    expect(afterFirst.activeIndex).toBe(0);
+    expect(afterFirst.removedIndex).toBe(0);
+
+    const afterLast = removeStudioFeedItem(feed, "v3", 2);
+    expect(afterLast.items.map((x) => x.id)).toEqual(["v1", "v2"]);
+    expect(afterLast.activeIndex).toBe(1);
+    expect(afterLast.removedIndex).toBe(2);
+
+    const afterOnly = removeStudioFeedItem([{ id: "v1" }], "v1", 0);
+    expect(afterOnly.items).toEqual([]);
+    expect(afterOnly.activeIndex).toBe(0);
+
+    const restored = restoreStudioFeedItem(afterFirst.items, { id: "v1" }, 0);
+    expect(restored.map((x) => x.id)).toEqual(["v1", "v2", "v3"]);
+
+    const deduped = restoreStudioFeedItem(restored, { id: "v1" }, 0);
+    expect(deduped.map((x) => x.id)).toEqual(["v1", "v2", "v3"]);
   });
 });
