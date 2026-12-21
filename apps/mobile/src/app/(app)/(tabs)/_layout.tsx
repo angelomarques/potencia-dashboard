@@ -82,8 +82,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="studio"
         options={{
-          title: "Studio",
-          headerShown: false,
+          title: "Content Studio",
           tabBarIcon: ({ focused, color, size }) => (
             <TabIcon
               name={focused ? "play-circle" : "play-circle-outline"}

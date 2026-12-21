@@ -3,83 +3,92 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
-  Image,
-  Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { StudioVideoPlayer } from "../../../components/studio-video-player";
-import { ErrorBanner } from "../../../components/ui";
+import { Card, ErrorBanner, Screen } from "../../../components/ui";
 import { useAuthenticatedSession } from "../../../lib/session-context";
 import {
-  approveStudioVideo,
-  fetchStudioContentDetail,
+  fetchStudioCalendar,
   fetchStudioFeed,
-  fetchStudioProjectJobs,
-  formatScheduledLabel,
+  fetchStudioReadyItems,
+  formatCalendarMonthTitle,
+  formatLocalIsoDate,
   formatStudioStatus,
-  resolveStudioMediaUrl,
-  type StudioContentDetail,
-  type StudioFeedFilter,
-  type StudioFeedItem,
-  type StudioQueueJob,
-  type VideoOrientation,
+  getCalendarMondayLeadPadding,
+  getCalendarMonthRange,
+  scheduleStudioContentItem,
+  toCalendarDateMiddayUtcMs,
+  type StudioCalendarDay,
+  type StudioCalendarResult,
+  type StudioContentItemDetail,
 } from "../../../lib/studio-api";
 import { colors, radius, space } from "../../../lib/theme";
 
-const JOB_STATUS_COLORS: Record<string, { bg: string; fg: string }> = {
-  queued: { bg: "rgba(245,158,11,0.2)", fg: "#fcd34d" },
-  running: { bg: "rgba(56,189,248,0.2)", fg: "#7dd3fc" },
-  done: { bg: "rgba(16,185,129,0.2)", fg: "#6ee7b7" },
-  failed: { bg: "rgba(244,63,94,0.2)", fg: "#fda4af" },
-  cancelled: { bg: "rgba(161,161,170,0.2)", fg: "#d4d4d8" },
-};
+const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DAILY_TARGETS = [1, 2, 3] as const;
 
-export default function StudioFeedScreen() {
+function statusDotColor(status: string): string {
+  switch (status) {
+    case "posted":
+      return "#10b981";
+    case "scheduled":
+      return "#8b5cf6";
+    case "ready":
+      return "#0ea5e9";
+    case "in_review":
+      return "#f59e0b";
+    case "changes_requested":
+      return "#f43f5e";
+    default:
+      return colors.muted;
+  }
+}
+
+function formatReadableDay(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (!y || !m || !d) return isoDate;
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+export default function StudioCalendarScreen() {
   const { cookieHeader, signOut } = useAuthenticatedSession();
-  const insets = useSafeAreaInsets();
 
-  const [filter, setFilter] = useState<StudioFeedFilter>("review");
-  const [items, setItems] = useState<StudioFeedItem[]>([]);
+  const todayIso = useMemo(() => formatLocalIsoDate(), []);
+  const initialDate = useMemo(() => new Date(), []);
+
+  const [viewYear, setViewYear] = useState(() => initialDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(() => initialDate.getMonth() + 1);
+  const [dailyTarget, setDailyTarget] = useState<number>(1);
+  const [projectFilter, setProjectFilter] = useState<string>("all");
+  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
+
+  const [calendar, setCalendar] = useState<StudioCalendarResult | null>(null);
+  const [storageConfigured, setStorageConfigured] = useState(true);
+  const [projects, setProjects] = useState<{ slug: string; name: string }[]>(
+    [],
+  );
+  const [readyItems, setReadyItems] = useState<StudioContentItemDetail[]>([]);
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
+
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(0);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [approvingId, setApprovingId] = useState<string | null>(null);
-  const [detectedOrientations, setDetectedOrientations] = useState<
-    Record<string, VideoOrientation>
-  >({});
-
-  const [infoItem, setInfoItem] = useState<StudioFeedItem | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const [detail, setDetail] = useState<StudioContentDetail | null>(null);
-  const [projectJobs, setProjectJobs] = useState<StudioQueueJob[]>([]);
+  const [schedulingId, setSchedulingId] = useState<string | null>(null);
+  const [assignPickerOpen, setAssignPickerOpen] = useState(false);
 
   const fetchSeqRef = useRef(0);
-  const detailSeqRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flatListRef = useRef<FlatList<StudioFeedItem> | null>(null);
-
-  const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 60 });
-  const onViewableItemsChangedRef = useRef(
-    ({ viewableItems }: { viewableItems: Array<{ index?: number | null }> }) => {
-      const nextIndex = viewableItems[0]?.index;
-      if (typeof nextIndex === "number") {
-        setActiveIndex((prev) => (prev === nextIndex ? prev : nextIndex));
-      }
-    },
-  );
 
   const showToast = useCallback((message: string) => {
     if (toastTimerRef.current) {
@@ -100,156 +109,183 @@ export default function StudioFeedScreen() {
     };
   }, []);
 
-  const loadFeed = useCallback(
-    async (targetFilter: StudioFeedFilter) => {
+  const { startDate, endDate } = useMemo(
+    () => getCalendarMonthRange(viewYear, viewMonth),
+    [viewYear, viewMonth],
+  );
+
+  const leadingBlanks = useMemo(
+    () => getCalendarMondayLeadPadding(startDate),
+    [startDate],
+  );
+
+  const loadData = useCallback(
+    async (mode: "initial" | "refresh" = "initial") => {
       const seq = ++fetchSeqRef.current;
-      setLoading(true);
+      if (mode === "refresh") {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
       setError(null);
 
-      const result = await fetchStudioFeed(cookieHeader, targetFilter);
+      const [calResult, readyResult, feedResult] = await Promise.all([
+        fetchStudioCalendar(cookieHeader, {
+          startDate,
+          endDate,
+          dailyTarget,
+          projectSlug: projectFilter,
+        }),
+        fetchStudioReadyItems(cookieHeader, projectFilter),
+        fetchStudioFeed(cookieHeader, "review"),
+      ]);
+
       if (seq !== fetchSeqRef.current) return;
 
-      if (!result.ok) {
-        setLoading(false);
-        if (result.status === 401) {
-          signOut();
-          return;
-        }
-        setError(result.error);
-        return;
-      }
-
-      setItems(result.data.items);
-      setActiveIndex((prev) =>
-        result.data.items.length === 0
-          ? 0
-          : Math.min(prev, result.data.items.length - 1),
-      );
-      setLoading(false);
-    },
-    [cookieHeader, signOut],
-  );
-
-  useFocusEffect(
-    useCallback(() => {
-      void loadFeed(filter);
-    }, [filter, loadFeed]),
-  );
-
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    const height = Math.floor(event.nativeEvent.layout.height);
-    if (height > 0) {
-      setViewportHeight((prev) => (prev === height ? prev : height));
-    }
-  }, []);
-
-  const syncIndexFromOffset = useCallback(
-    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (viewportHeight <= 0 || items.length === 0) return;
-      const offsetY = event.nativeEvent.contentOffset.y;
-      const raw = Math.round(offsetY / viewportHeight);
-      const clamped = Math.max(0, Math.min(items.length - 1, raw));
-      setActiveIndex((prev) => (prev === clamped ? prev : clamped));
-    },
-    [items.length, viewportHeight],
-  );
-
-  const handleSelectFilter = useCallback((next: StudioFeedFilter) => {
-    setMenuOpen(false);
-    setActiveIndex(0);
-    flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
-    setFilter(next);
-  }, []);
-
-  const handleRefresh = useCallback(() => {
-    setMenuOpen(false);
-    void loadFeed(filter);
-  }, [filter, loadFeed]);
-
-  const handleOpenInfo = useCallback(
-    async (item: StudioFeedItem) => {
-      const seq = ++detailSeqRef.current;
-      setInfoItem(item);
-      setDetail(null);
-      setProjectJobs([]);
-      setDetailError(null);
-      setDetailLoading(true);
-
-      const [detailResult, jobsResult] = await Promise.all([
-        fetchStudioContentDetail(cookieHeader, item.id),
-        fetchStudioProjectJobs(cookieHeader, item.projectSlug),
-      ]);
-      if (seq !== detailSeqRef.current) return;
-
       if (
-        (!detailResult.ok && detailResult.status === 401) ||
-        (!jobsResult.ok && jobsResult.status === 401)
+        (!calResult.ok && calResult.status === 401) ||
+        (!readyResult.ok && readyResult.status === 401) ||
+        (!feedResult.ok && feedResult.status === 401)
       ) {
-        setInfoItem(null);
+        setLoading(false);
+        setRefreshing(false);
         signOut();
         return;
       }
 
-      if (detailResult.ok) {
-        setDetail(detailResult.data);
+      if (calResult.ok) {
+        setCalendar(calResult.data.calendar);
+        setStorageConfigured(calResult.data.storageConfigured);
       } else {
-        setDetailError(detailResult.error);
+        setError(calResult.error);
       }
 
-      if (jobsResult.ok) {
-        setProjectJobs(jobsResult.data.jobs);
-      }
-
-      setDetailLoading(false);
-    },
-    [cookieHeader, signOut],
-  );
-
-  const handleCloseInfo = useCallback(() => {
-    detailSeqRef.current += 1;
-    setInfoItem(null);
-    setDetail(null);
-    setProjectJobs([]);
-    setDetailError(null);
-  }, []);
-
-  const handleApprove = useCallback(
-    async (item: StudioFeedItem) => {
-      if (approvingId) return;
-      setApprovingId(item.id);
-      setError(null);
-
-      const previousItems = items;
-      const previousIndex = activeIndex;
-
-      if (filter === "review") {
-        const nextItems = items.filter((entry) => entry.id !== item.id);
-        setItems(nextItems);
-        setActiveIndex(
-          nextItems.length === 0
-            ? 0
-            : Math.min(activeIndex, nextItems.length - 1),
-        );
-      } else {
-        setItems(
-          items.map((entry) =>
-            entry.id === item.id
-              ? {
-                  ...entry,
-                  status: "ready",
-                  pendingJobCount: entry.pendingJobCount + 1,
-                }
-              : entry,
+      if (readyResult.ok) {
+        setProjects(readyResult.data.projects);
+        setReadyItems(
+          readyResult.data.items.filter(
+            (item) => item.status === "ready" && item.scheduledFor == null,
           ),
         );
       }
 
-      const result = await approveStudioVideo(cookieHeader, item.id);
-      setApprovingId(null);
+      if (feedResult.ok) {
+        setPendingCount(feedResult.data.items.length);
+        if (!readyResult.ok && feedResult.data.projects.length > 0) {
+          setProjects(feedResult.data.projects);
+        }
+      }
+
+      setLoading(false);
+      setRefreshing(false);
+    },
+    [cookieHeader, dailyTarget, endDate, projectFilter, signOut, startDate],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadData("initial");
+    }, [loadData]),
+  );
+
+  useEffect(() => {
+    setAssignPickerOpen(false);
+    if (selectedDate < startDate || selectedDate > endDate) {
+      if (todayIso >= startDate && todayIso <= endDate) {
+        setSelectedDate(todayIso);
+      } else {
+        setSelectedDate(startDate);
+      }
+    }
+  }, [endDate, selectedDate, startDate, todayIso]);
+
+  const projectNameBySlug = useMemo(
+    () => new Map(projects.map((p) => [p.slug, p.name])),
+    [projects],
+  );
+
+  const selectedDay: StudioCalendarDay | null = useMemo(() => {
+    if (!calendar) return null;
+    return (
+      calendar.days.find((day) => day.date === selectedDate) ??
+      calendar.days[0] ??
+      null
+    );
+  }, [calendar, selectedDate]);
+
+  const nextMissingDate = useMemo(() => {
+    if (!calendar) return todayIso;
+    const upcomingGap = calendar.days.find(
+      (day) =>
+        day.date >= todayIso &&
+        (day.state === "missing" || day.state === "partial"),
+    );
+    if (upcomingGap) return upcomingGap.date;
+
+    const anyGap = calendar.days.find(
+      (day) => day.state === "missing" || day.state === "partial",
+    );
+    if (anyGap) return anyGap.date;
+
+    return todayIso;
+  }, [calendar, todayIso]);
+
+  const calendarRows = useMemo(() => {
+    const cells: Array<StudioCalendarDay | null> = [
+      ...Array.from({ length: leadingBlanks }, () => null),
+      ...(calendar?.days ?? []),
+    ];
+    while (cells.length % 7 !== 0) {
+      cells.push(null);
+    }
+    const rows: Array<Array<StudioCalendarDay | null>> = [];
+    for (let i = 0; i < cells.length; i += 7) {
+      rows.push(cells.slice(i, i + 7));
+    }
+    return rows;
+  }, [calendar?.days, leadingBlanks]);
+
+  const goPrevMonth = useCallback(() => {
+    setViewMonth((m) => {
+      if (m === 1) {
+        setViewYear((y) => y - 1);
+        return 12;
+      }
+      return m - 1;
+    });
+  }, []);
+
+  const goNextMonth = useCallback(() => {
+    setViewMonth((m) => {
+      if (m === 12) {
+        setViewYear((y) => y + 1);
+        return 1;
+      }
+      return m + 1;
+    });
+  }, []);
+
+  const goToday = useCallback(() => {
+    const now = new Date();
+    setViewYear(now.getFullYear());
+    setViewMonth(now.getMonth() + 1);
+    setSelectedDate(formatLocalIsoDate(now));
+  }, []);
+
+  const handleScheduleItem = useCallback(
+    async (itemId: string, isoDate: string) => {
+      if (schedulingId) return;
+      setSchedulingId(itemId);
+      setError(null);
+
+      const result = await scheduleStudioContentItem(
+        cookieHeader,
+        itemId,
+        toCalendarDateMiddayUtcMs(isoDate),
+      );
+      setSchedulingId(null);
 
       if (!result.ok) {
-        setItems(previousItems);
-        setActiveIndex(previousIndex);
         if (result.status === 401) {
           signOut();
           return;
@@ -258,933 +294,1128 @@ export default function StudioFeedScreen() {
         return;
       }
 
-      showToast("Approved & queued");
+      setAssignPickerOpen(false);
+      showToast(`Scheduled for ${isoDate}`);
+      void loadData("refresh");
     },
-    [activeIndex, approvingId, cookieHeader, filter, items, showToast, signOut],
+    [cookieHeader, loadData, schedulingId, showToast, signOut],
   );
-
-  const infoThumbnails = useMemo(() => {
-    if (!infoItem) return [];
-    const seen = new Set<string>();
-    const urls: { key: string; uri: string; label: string }[] = [];
-
-    const primaryThumb = resolveStudioMediaUrl(
-      detail?.item.thumbnailUrl ?? infoItem.thumbnailUrl,
-    );
-    if (primaryThumb) {
-      seen.add(primaryThumb);
-      urls.push({ key: "primary", uri: primaryThumb, label: "Thumbnail" });
-    }
-
-    for (const att of detail?.attachments ?? []) {
-      const isImage =
-        att.role === "image" || att.contentType?.startsWith("image/");
-      if (!isImage) continue;
-      const resolved = resolveStudioMediaUrl(att.fileUrl, att.r2Key);
-      if (!resolved || seen.has(resolved)) continue;
-      seen.add(resolved);
-      urls.push({ key: att.id, uri: resolved, label: att.title });
-    }
-
-    return urls;
-  }, [detail, infoItem]);
-
-  const infoScripts = useMemo(() => {
-    if (!detail) return [];
-    return detail.attachments.filter((att) => att.role === "script");
-  }, [detail]);
-
-  const linkedJobs = useMemo(() => {
-    if (!infoItem) return [];
-    return projectJobs.filter((job) => {
-      const jobItemId =
-        typeof job.payload.contentItemId === "string"
-          ? job.payload.contentItemId
-          : null;
-      return (
-        jobItemId === infoItem.id ||
-        (!jobItemId && job.projectSlug === infoItem.projectSlug)
-      );
-    });
-  }, [infoItem, projectJobs]);
-
-  const renderItem = useCallback(
-    ({ item, index }: { item: StudioFeedItem; index: number }) => {
-      const isActive = index === activeIndex;
-      const effectiveOrientation =
-        detectedOrientations[item.id] ?? item.orientation;
-      const isLiked =
-        item.status === "ready" ||
-        item.status === "scheduled" ||
-        item.status === "posted";
-      const videoUri = resolveStudioMediaUrl(item.mediaUrl);
-      const posterUri = resolveStudioMediaUrl(item.thumbnailUrl);
-
-      return (
-        <View style={[styles.slide, { height: viewportHeight }]}>
-          <StudioVideoPlayer
-            uri={videoUri}
-            posterUri={posterUri}
-            cookieHeader={cookieHeader}
-            orientation={effectiveOrientation}
-            active={isActive && !infoItem && !menuOpen}
-            fit="auto"
-            onOrientationDetected={(next) => {
-              setDetectedOrientations((prev) =>
-                prev[item.id] === next ? prev : { ...prev, [item.id]: next },
-              );
-            }}
-            style={StyleSheet.absoluteFill}
-          />
-
-          <View
-            pointerEvents="none"
-            style={[styles.topPills, { top: Math.max(insets.top, 12) + 6 }]}
-          >
-            {effectiveOrientation === "horizontal" ? (
-              <View style={styles.pill}>
-                <Text style={styles.pillText}>16:9</Text>
-              </View>
-            ) : null}
-            {item.pendingJobCount > 0 ? (
-              <View style={[styles.pill, styles.pillQueued]}>
-                <Text style={styles.pillQueuedText}>
-                  {item.pendingJobCount} queued
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          <View
-            pointerEvents="none"
-            style={[
-              styles.bottomScrim,
-              { paddingBottom: Math.max(insets.bottom, 16) + 92 },
-            ]}
-          />
-
-          <View
-            style={[
-              styles.bottomChrome,
-              { paddingBottom: Math.max(insets.bottom, 16) },
-            ]}
-          >
-            <View pointerEvents="none" style={styles.metaBlock}>
-              <Text style={styles.handle}>@{item.projectSlug}</Text>
-              <Text style={styles.scheduled}>
-                {formatScheduledLabel(item.scheduledFor, item.status)}
-              </Text>
-              <Text numberOfLines={1} style={styles.title}>
-                {item.title}
-              </Text>
-            </View>
-
-            <View style={styles.actionRow}>
-              <Pressable
-                testID={isActive ? "studio-info-button" : undefined}
-                accessibilityLabel="Video info"
-                onPress={() => void handleOpenInfo(item)}
-                style={[
-                  styles.glassButton,
-                  infoItem?.id === item.id && styles.glassButtonActive,
-                ]}
-              >
-                <Ionicons
-                  name={
-                    infoItem?.id === item.id
-                      ? "information"
-                      : "information-circle-outline"
-                  }
-                  size={25}
-                  color="#ffffff"
-                />
-              </Pressable>
-
-              <Pressable
-                testID={isActive ? "studio-edit-button" : undefined}
-                accessibilityLabel="Edit video"
-                onPress={() =>
-                  router.push({
-                    pathname: "/studio-edit/[id]",
-                    params: { id: item.id },
-                  })
-                }
-                style={styles.glassButton}
-              >
-                <Ionicons name="pencil" size={22} color="#ffffff" />
-              </Pressable>
-
-              <Pressable
-                testID={isActive ? "studio-like-button" : undefined}
-                accessibilityLabel="Approve video"
-                disabled={approvingId === item.id}
-                onPress={() => void handleApprove(item)}
-                style={[
-                  styles.glassButton,
-                  isLiked && styles.glassButtonLiked,
-                ]}
-              >
-                {approvingId === item.id ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Ionicons
-                    name={isLiked ? "heart" : "heart-outline"}
-                    size={24}
-                    color={isLiked ? "#fda4af" : "#ffffff"}
-                  />
-                )}
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      );
-    },
-    [
-      activeIndex,
-      approvingId,
-      cookieHeader,
-      detectedOrientations,
-      handleApprove,
-      handleOpenInfo,
-      infoItem,
-      insets.bottom,
-      insets.top,
-      menuOpen,
-      viewportHeight,
-    ],
-  );
-
-  const infoPrompt = detail?.item.sourcePrompt ?? infoItem?.sourcePrompt ?? null;
-  const infoDescription =
-    detail?.item.description ?? infoItem?.description ?? null;
-  const infoCaption = detail?.item.caption ?? infoItem?.caption ?? null;
-  const infoPlatforms =
-    detail?.item.targetPlatforms ?? infoItem?.targetPlatforms ?? [];
 
   return (
-    <View style={styles.root} onLayout={handleLayout}>
-      {loading && items.length === 0 ? (
-        <View style={styles.centerState}>
-          <ActivityIndicator size="large" color="#ffffff" />
-        </View>
-      ) : items.length === 0 ? (
-        <View testID="studio-empty-state" style={styles.centerState}>
-          <View style={styles.emptyIconCircle}>
-            <Ionicons
-              name="film-outline"
-              size={32}
-              color="rgba(255,255,255,0.68)"
-            />
-          </View>
-          <Text style={styles.emptyTitle}>
-            {filter === "review"
-              ? "Nothing waiting for review"
-              : "No studio videos yet"}
-          </Text>
-          <Text style={styles.emptyCopy}>
-            {filter === "review"
-              ? "Every video in review has been triaged."
-              : "Videos added to Content Studio will appear here."}
-          </Text>
-          <View style={styles.emptyActions}>
-            {filter === "review" ? (
-              <Pressable
-                onPress={() => handleSelectFilter("all")}
-                style={styles.emptyPrimaryBtn}
-              >
-                <Text style={styles.emptyPrimaryLabel}>Show all videos</Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={handleRefresh}
-              style={styles.emptySecondaryBtn}
-            >
-              <Text style={styles.emptySecondaryLabel}>Refresh</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : viewportHeight > 0 ? (
-        <FlatList
-          ref={flatListRef}
-          data={items}
-          keyExtractor={(item) => item.id}
-          renderItem={renderItem}
-          pagingEnabled
-          showsVerticalScrollIndicator={false}
-          snapToAlignment="start"
-          decelerationRate="fast"
-          scrollEventThrottle={100}
-          onScroll={syncIndexFromOffset}
-          onMomentumScrollEnd={syncIndexFromOffset}
-          viewabilityConfig={viewabilityConfigRef.current}
-          onViewableItemsChanged={onViewableItemsChangedRef.current}
-          getItemLayout={(_, index) => ({
-            length: viewportHeight,
-            offset: viewportHeight * index,
-            index,
-          })}
-          style={styles.list}
-        />
-      ) : (
-        <View style={styles.centerState}>
-          <ActivityIndicator size="large" color="#ffffff" />
-        </View>
-      )}
-
-      <Pressable
-        testID="studio-menu-button"
-        accessibilityLabel="Studio feed menu"
-        onPress={() => setMenuOpen(true)}
-        style={[styles.menuButton, { top: Math.max(insets.top, 12) + 2 }]}
+    <Screen style={styles.screen}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void loadData("refresh")}
+            tintColor={colors.primary}
+          />
+        }
       >
-        <Ionicons name="ellipsis-vertical" size={20} color="#ffffff" />
-      </Pressable>
-
-      {toast || error ? (
-        <View
-          pointerEvents="box-none"
-          style={[styles.feedbackWrap, { top: Math.max(insets.top, 12) + 52 }]}
-        >
-          {toast ? (
-            <View style={styles.toast}>
-              <Ionicons name="checkmark-circle" size={16} color="#6ee7b7" />
-              <Text style={styles.toastText}>{toast}</Text>
-            </View>
-          ) : null}
-          {error ? <ErrorBanner message={error} /> : null}
-        </View>
-      ) : null}
-
-      <Modal
-        transparent
-        visible={menuOpen}
-        animationType="fade"
-        onRequestClose={() => setMenuOpen(false)}
-      >
+        {/* Pending Videos Navigation Card */}
         <Pressable
-          style={styles.menuBackdrop}
-          onPress={() => setMenuOpen(false)}
+          testID="studio-open-pending-videos"
+          accessibilityRole="button"
+          accessibilityLabel="Open pending videos"
+          onPress={() => router.push("/studio-feed")}
+          style={({ pressed }) => [
+            styles.pendingBanner,
+            pressed && styles.pressed,
+          ]}
         >
-          <View
-            style={[styles.menuSheet, { top: Math.max(insets.top, 12) + 48 }]}
-          >
-            <Pressable
-              onPress={() => handleSelectFilter("review")}
-              style={styles.menuItem}
-            >
-              <Text style={styles.menuItemText}>To review</Text>
-              {filter === "review" ? (
-                <Ionicons name="checkmark" size={18} color="#6ee7b7" />
+          <View style={styles.pendingIconWrap}>
+            <Ionicons name="play-circle" size={24} color={colors.primary} />
+          </View>
+          <View style={styles.pendingCopy}>
+            <View style={styles.pendingTitleRow}>
+              <Text style={styles.pendingTitle}>Pending Videos</Text>
+              {pendingCount !== null ? (
+                <View
+                  style={[
+                    styles.pendingCountPill,
+                    pendingCount > 0 && styles.pendingCountPillActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.pendingCountText,
+                      pendingCount > 0 && styles.pendingCountTextActive,
+                    ]}
+                  >
+                    {pendingCount > 0 ? `${pendingCount} to review` : "All caught up"}
+                  </Text>
+                </View>
               ) : null}
-            </Pressable>
+            </View>
+            <Text style={styles.pendingSubtitle}>
+              Review, like, edit, or inspect video info
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
+        </Pressable>
+
+        {toast ? (
+          <View style={styles.toast}>
+            <Ionicons
+              name="checkmark-circle"
+              size={16}
+              color={colors.primary}
+            />
+            <Text style={styles.toastText}>{toast}</Text>
+          </View>
+        ) : null}
+
+        <ErrorBanner message={error} />
+
+        {/* Calendar Controls & Summary */}
+        <Card>
+          <View style={styles.monthBar}>
             <Pressable
-              onPress={() => handleSelectFilter("all")}
-              style={styles.menuItem}
+              testID="studio-calendar-prev"
+              accessibilityLabel="Previous month"
+              onPress={goPrevMonth}
+              style={styles.navIconBtn}
             >
-              <Text style={styles.menuItemText}>All videos</Text>
-              {filter === "all" ? (
-                <Ionicons name="checkmark" size={18} color="#6ee7b7" />
-              ) : null}
-            </Pressable>
-            <View style={styles.menuDivider} />
-            <Pressable onPress={handleRefresh} style={styles.menuItem}>
-              <Text style={styles.menuItemText}>Refresh</Text>
               <Ionicons
-                name="refresh"
-                size={16}
-                color="rgba(255,255,255,0.72)"
+                name="chevron-back"
+                size={18}
+                color={colors.foreground}
               />
             </Pressable>
-          </View>
-        </Pressable>
-      </Modal>
 
-      <Modal
-        transparent
-        visible={infoItem !== null}
-        animationType="slide"
-        onRequestClose={handleCloseInfo}
-      >
-        <View style={styles.infoBackdrop}>
-          <Pressable
-            style={styles.infoBackdropDismiss}
-            onPress={handleCloseInfo}
-          />
-          {infoItem ? (
-            <View
-              style={[
-                styles.infoSheet,
-                { paddingBottom: Math.max(insets.bottom, 20) },
-              ]}
+            <Text
+              testID="studio-calendar-month-title"
+              style={styles.monthTitle}
             >
-              <View style={styles.infoHeader}>
-                <View style={styles.infoHeaderText}>
-                  <Text numberOfLines={2} style={styles.infoTitle}>
-                    {detail?.item.title ?? infoItem.title}
-                  </Text>
-                  <Text style={styles.infoSub}>
-                    @{infoItem.projectSlug} ·{" "}
-                    {formatScheduledLabel(
-                      detail?.item.scheduledFor ?? infoItem.scheduledFor,
-                      detail?.item.status ?? infoItem.status,
-                    )}
-                  </Text>
-                </View>
-                <Pressable
-                  accessibilityLabel="Close info"
-                  onPress={handleCloseInfo}
-                  style={styles.infoCloseButton}
+              {formatCalendarMonthTitle(viewYear, viewMonth)}
+            </Text>
+
+            <View style={styles.monthRightControls}>
+              <Pressable
+                testID="studio-calendar-today"
+                onPress={goToday}
+                style={styles.todayBtn}
+              >
+                <Text style={styles.todayBtnText}>Today</Text>
+              </Pressable>
+              <Pressable
+                testID="studio-calendar-next"
+                accessibilityLabel="Next month"
+                onPress={goNextMonth}
+                style={styles.navIconBtn}
+              >
+                <Ionicons
+                  name="chevron-forward"
+                  size={18}
+                  color={colors.foreground}
+                />
+              </Pressable>
+            </View>
+          </View>
+
+          {calendar ? (
+            <View style={styles.summaryRow}>
+              <View style={[styles.statPill, styles.statCovered]}>
+                <Text style={styles.statCoveredText}>
+                  Covered: {calendar.coveredDays}
+                </Text>
+              </View>
+              <View style={[styles.statPill, styles.statPartial]}>
+                <Text style={styles.statPartialText}>
+                  Partial: {calendar.partialDays}
+                </Text>
+              </View>
+              <View
+                testID="studio-calendar-missing-badge"
+                style={[
+                  styles.statPill,
+                  calendar.missingDays > 0
+                    ? styles.statMissing
+                    : styles.statNeutral,
+                ]}
+              >
+                <Text
+                  style={
+                    calendar.missingDays > 0
+                      ? styles.statMissingText
+                      : styles.statNeutralText
+                  }
                 >
-                  <Ionicons name="close" size={20} color="#fafafa" />
-                </Pressable>
+                  Missing: {calendar.missingDays}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          <View style={styles.targetRow}>
+            <Text style={styles.targetLabel}>Daily target</Text>
+            <View style={styles.targetGroup}>
+              {DAILY_TARGETS.map((target) => {
+                const active = dailyTarget === target;
+                return (
+                  <Pressable
+                    key={target}
+                    testID={`studio-calendar-target-${target}`}
+                    onPress={() => setDailyTarget(target)}
+                    style={[
+                      styles.targetPill,
+                      active && styles.targetPillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.targetPillText,
+                        active && styles.targetPillTextActive,
+                      ]}
+                    >
+                      {target}/day
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {projects.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.projectRow}
+            >
+              <Pressable
+                onPress={() => setProjectFilter("all")}
+                style={[
+                  styles.projectPill,
+                  projectFilter === "all" && styles.projectPillActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.projectPillText,
+                    projectFilter === "all" && styles.projectPillTextActive,
+                  ]}
+                >
+                  All projects
+                </Text>
+              </Pressable>
+              {projects.map((project) => {
+                const active = projectFilter === project.slug;
+                return (
+                  <Pressable
+                    key={project.slug}
+                    onPress={() => setProjectFilter(project.slug)}
+                    style={[
+                      styles.projectPill,
+                      active && styles.projectPillActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.projectPillText,
+                        active && styles.projectPillTextActive,
+                      ]}
+                    >
+                      {project.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+        </Card>
+
+        {/* 7-Column Calendar Grid */}
+        <View style={styles.calendarCard} testID="studio-calendar-grid">
+          <View style={styles.weekdayHeader}>
+            {WEEKDAY_LABELS.map((label) => (
+              <Text key={label} style={styles.weekdayLabel}>
+                {label}
+              </Text>
+            ))}
+          </View>
+
+          {loading && !calendar ? (
+            <View style={styles.loadingBox}>
+              <ActivityIndicator color={colors.primary} />
+            </View>
+          ) : (
+            <View style={styles.gridBody}>
+              {calendarRows.map((row, rowIdx) => (
+                <View key={`row-${rowIdx}`} style={styles.gridRow}>
+                  {row.map((day, colIdx) => {
+                    if (!day) {
+                      return (
+                        <View
+                          key={`blank-${rowIdx}-${colIdx}`}
+                          style={[styles.dayCell, styles.dayCellBlank]}
+                        />
+                      );
+                    }
+
+                    const dayNumber = Number(day.date.slice(8, 10));
+                    const isToday = day.date === todayIso;
+                    const isSelected = day.date === selectedDay?.date;
+                    const isCovered = day.state === "covered";
+                    const isPartial = day.state === "partial";
+                    const totalItems = day.scheduledItems.length;
+
+                    return (
+                      <Pressable
+                        key={day.date}
+                        testID={`studio-calendar-day-${day.date}`}
+                        onPress={() => {
+                          setSelectedDate(day.date);
+                          setAssignPickerOpen(false);
+                        }}
+                        style={[
+                          styles.dayCell,
+                          isCovered
+                            ? styles.dayCellCovered
+                            : isPartial
+                              ? styles.dayCellPartial
+                              : styles.dayCellMissing,
+                          isSelected && styles.dayCellSelected,
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.dayNumWrap,
+                            isToday && styles.dayNumToday,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.dayNumText,
+                              isToday && styles.dayNumTodayText,
+                            ]}
+                          >
+                            {dayNumber}
+                          </Text>
+                        </View>
+
+                        <View style={styles.dayDotsRow}>
+                          {totalItems > 0 ? (
+                            <>
+                              {day.scheduledItems.slice(0, 3).map((item) => (
+                                <View
+                                  key={item.id}
+                                  style={[
+                                    styles.itemDot,
+                                    {
+                                      backgroundColor: statusDotColor(
+                                        item.status,
+                                      ),
+                                    },
+                                  ]}
+                                />
+                              ))}
+                              {totalItems > 3 ? (
+                                <Text style={styles.moreCount}>
+                                  +{totalItems - 3}
+                                </Text>
+                              ) : null}
+                            </>
+                          ) : (
+                            <View style={styles.missingDot} />
+                          )}
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+          )}
+        </View>
+
+        {/* Selected Day Details */}
+        {selectedDay ? (
+          <Card>
+            <View
+              testID="studio-calendar-selected-day"
+              style={styles.selectedDayHeader}
+            >
+              <View>
+                <Text style={styles.selectedDayTitle}>
+                  {formatReadableDay(selectedDay.date)}
+                </Text>
+                <Text style={styles.selectedDayDate}>{selectedDay.date}</Text>
               </View>
 
-              <View style={styles.infoBadgesRow}>
-                <View style={styles.infoStatusPill}>
-                  <Text style={styles.infoStatusText}>
-                    {formatStudioStatus(detail?.item.status ?? infoItem.status)}
+              <View
+                style={[
+                  styles.statPill,
+                  selectedDay.state === "covered"
+                    ? styles.statCovered
+                    : selectedDay.state === "partial"
+                      ? styles.statPartial
+                      : styles.statMissing,
+                ]}
+              >
+                <Text
+                  style={
+                    selectedDay.state === "covered"
+                      ? styles.statCoveredText
+                      : selectedDay.state === "partial"
+                        ? styles.statPartialText
+                        : styles.statMissingText
+                  }
+                >
+                  {selectedDay.state === "covered"
+                    ? "Covered"
+                    : `Needs ${selectedDay.missingCount} ${
+                        selectedDay.missingCount === 1 ? "post" : "posts"
+                      }`}
+                </Text>
+              </View>
+            </View>
+
+            {selectedDay.scheduledItems.length === 0 ? (
+              <View style={styles.emptyDayBox}>
+                <Text style={styles.emptyDayText}>
+                  No videos scheduled or posted for this day.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.dayItemsList}>
+                {selectedDay.scheduledItems.map((item) => {
+                  const projectLabel =
+                    projectNameBySlug.get(item.projectSlug) ?? item.projectSlug;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      onPress={() =>
+                        router.push({
+                          pathname: "/studio-edit/[id]",
+                          params: { id: item.id },
+                        })
+                      }
+                      style={({ pressed }) => [
+                        styles.dayItemRow,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.dayItemDot,
+                          { backgroundColor: statusDotColor(item.status) },
+                        ]}
+                      />
+                      <View style={styles.dayItemMeta}>
+                        <Text numberOfLines={1} style={styles.dayItemTitle}>
+                          {item.title}
+                        </Text>
+                        <Text style={styles.dayItemSub}>
+                          {projectLabel} · {formatStudioStatus(item.status)}
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={16}
+                        color={colors.muted}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
+            {storageConfigured && readyItems.length > 0 ? (
+              <View style={styles.assignWrap}>
+                <Pressable
+                  onPress={() => setAssignPickerOpen((open) => !open)}
+                  style={styles.assignToggleBtn}
+                >
+                  <Ionicons
+                    name={assignPickerOpen ? "close" : "calendar-outline"}
+                    size={15}
+                    color={colors.primary}
+                  />
+                  <Text style={styles.assignToggleText}>
+                    {assignPickerOpen
+                      ? "Hide ready videos"
+                      : `Schedule ready video for ${selectedDay.date}`}
                   </Text>
-                </View>
-                {infoItem.orientation === "horizontal" ? (
-                  <View style={styles.infoMetaPill}>
-                    <Text style={styles.infoMetaText}>16:9</Text>
+                </Pressable>
+
+                {assignPickerOpen ? (
+                  <View style={styles.assignList}>
+                    {readyItems.slice(0, 6).map((ready) => (
+                      <Pressable
+                        key={ready.id}
+                        disabled={schedulingId === ready.id}
+                        onPress={() =>
+                          void handleScheduleItem(ready.id, selectedDay.date)
+                        }
+                        style={styles.assignOption}
+                      >
+                        <View style={styles.dayItemMeta}>
+                          <Text numberOfLines={1} style={styles.dayItemTitle}>
+                            {ready.title}
+                          </Text>
+                          <Text style={styles.dayItemSub}>
+                            {projectNameBySlug.get(ready.projectSlug) ??
+                              ready.projectSlug}
+                          </Text>
+                        </View>
+                        {schedulingId === ready.id ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={colors.primary}
+                          />
+                        ) : (
+                          <Text style={styles.assignActionLabel}>Assign</Text>
+                        )}
+                      </Pressable>
+                    ))}
                   </View>
                 ) : null}
               </View>
+            ) : null}
+          </Card>
+        ) : null}
 
-              <ScrollView
-                style={styles.infoScroll}
-                contentContainerStyle={styles.infoScrollContent}
-              >
-                {detailLoading ? (
-                  <ActivityIndicator
-                    size="small"
-                    color="#ffffff"
-                    style={{ marginVertical: 12 }}
-                  />
-                ) : null}
-                {detailError ? <ErrorBanner message={detailError} /> : null}
+        {/* Ready Queue Panel */}
+        <Card>
+          <View
+            testID="studio-calendar-ready-queue"
+            style={styles.readyHeader}
+          >
+            <View style={styles.readyHeaderCopy}>
+              <Text style={styles.readyTitle}>Ready Queue</Text>
+              <Text style={styles.readySub}>
+                Approved assets waiting for a calendar slot
+              </Text>
+            </View>
+            <View style={styles.readyCountBadge}>
+              <Text style={styles.readyCountText}>{readyItems.length}</Text>
+            </View>
+          </View>
 
-                {infoThumbnails.length > 0 ? (
-                  <View style={styles.infoSection}>
-                    <Text style={styles.sectionLabel}>Thumbnails</Text>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.thumbRow}
+          {readyItems.length === 0 ? (
+            <View style={styles.emptyDayBox}>
+              <Text style={styles.emptyDayText}>
+                All ready items have schedule dates assigned.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.readyList}>
+              {readyItems.map((item) => {
+                const projectLabel =
+                  projectNameBySlug.get(item.projectSlug) ?? item.projectSlug;
+                const isBusy = schedulingId === item.id;
+                return (
+                  <View key={item.id} style={styles.readyCard}>
+                    <Pressable
+                      onPress={() =>
+                        router.push({
+                          pathname: "/studio-edit/[id]",
+                          params: { id: item.id },
+                        })
+                      }
                     >
-                      {infoThumbnails.map((thumb) => (
-                        <View key={thumb.key} style={styles.thumbCard}>
-                          <Image
-                            source={{ uri: thumb.uri }}
-                            style={styles.thumbImage}
-                            resizeMode="cover"
-                          />
-                          <Text numberOfLines={1} style={styles.thumbCaption}>
-                            {thumb.label}
+                      <Text numberOfLines={2} style={styles.readyItemTitle}>
+                        {item.title}
+                      </Text>
+                    </Pressable>
+
+                    <View style={styles.readyTagsRow}>
+                      <View style={styles.readyTag}>
+                        <Text style={styles.readyTagText}>{projectLabel}</Text>
+                      </View>
+                      {item.targetPlatforms.slice(0, 2).map((platform) => (
+                        <View key={platform} style={styles.readyPlatformTag}>
+                          <Text style={styles.readyPlatformText}>
+                            {platform}
                           </Text>
                         </View>
                       ))}
-                    </ScrollView>
-                  </View>
-                ) : null}
+                    </View>
 
-                {infoDescription ? (
-                  <View style={styles.infoSection}>
-                    <Text style={styles.sectionLabel}>Description</Text>
-                    <Text style={styles.sectionBody}>{infoDescription}</Text>
-                  </View>
-                ) : null}
-
-                {infoCaption ? (
-                  <View style={styles.infoSection}>
-                    <Text style={styles.sectionLabel}>Caption</Text>
-                    <Text style={styles.sectionBody}>{infoCaption}</Text>
-                  </View>
-                ) : null}
-
-                {infoScripts.length > 0 || infoPrompt ? (
-                  <View style={styles.infoSection}>
-                    <Text style={styles.sectionLabel}>Script & Prompt</Text>
-                    {infoScripts.map((script) => (
-                      <View key={script.id} style={styles.infoCard}>
-                        <Text style={styles.infoCardTitle}>{script.title}</Text>
-                        <Text style={styles.sectionBody}>
-                          {script.textContent || script.notes || script.fileName}
-                        </Text>
-                      </View>
-                    ))}
-                    {infoPrompt ? (
-                      <View style={styles.infoCard}>
-                        <Text style={styles.infoCardTitle}>Source prompt</Text>
-                        <Text style={styles.sectionBody}>{infoPrompt}</Text>
-                      </View>
+                    {storageConfigured ? (
+                      <Pressable
+                        disabled={isBusy}
+                        onPress={() =>
+                          void handleScheduleItem(item.id, nextMissingDate)
+                        }
+                        style={[
+                          styles.scheduleNextBtn,
+                          isBusy && styles.disabled,
+                        ]}
+                      >
+                        {isBusy ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={colors.primary}
+                          />
+                        ) : (
+                          <>
+                            <Ionicons
+                              name="calendar-outline"
+                              size={14}
+                              color={colors.primary}
+                            />
+                            <Text style={styles.scheduleNextText}>
+                              Schedule for {nextMissingDate}
+                            </Text>
+                          </>
+                        )}
+                      </Pressable>
                     ) : null}
                   </View>
-                ) : null}
-
-                {infoPlatforms.length > 0 ? (
-                  <View style={styles.infoSection}>
-                    <Text style={styles.sectionLabel}>Platforms</Text>
-                    <View style={styles.platformRow}>
-                      {infoPlatforms.map((platform) => (
-                        <View key={platform} style={styles.platformPill}>
-                          <Text style={styles.platformPillText}>{platform}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-                ) : null}
-
-                <View style={styles.infoSection}>
-                  <Text style={styles.sectionLabel}>Queue jobs</Text>
-                  {linkedJobs.length === 0 ? (
-                    <Text style={styles.emptySectionText}>
-                      {detailLoading
-                        ? "Loading queue jobs..."
-                        : "No studio queue jobs linked yet."}
-                    </Text>
-                  ) : (
-                    linkedJobs.map((job) => {
-                      const tone = JOB_STATUS_COLORS[job.status] ?? {
-                        bg: "rgba(161,161,170,0.2)",
-                        fg: "#d4d4d8",
-                      };
-                      return (
-                        <View key={job.id} style={styles.infoCard}>
-                          <View style={styles.jobHeader}>
-                            <Text numberOfLines={1} style={styles.infoCardTitle}>
-                              {job.title}
-                            </Text>
-                            <View
-                              style={[
-                                styles.jobBadge,
-                                { backgroundColor: tone.bg },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.jobBadgeText,
-                                  { color: tone.fg },
-                                ]}
-                              >
-                                {job.status}
-                              </Text>
-                            </View>
-                          </View>
-                          <Text style={styles.jobMeta}>{job.kind}</Text>
-                          {job.resultSummary ? (
-                            <Text style={styles.sectionBody}>
-                              {job.resultSummary}
-                            </Text>
-                          ) : null}
-                          {job.error ? (
-                            <Text style={styles.jobErrorText}>{job.error}</Text>
-                          ) : null}
-                        </View>
-                      );
-                    })
-                  )}
-                </View>
-              </ScrollView>
+                );
+              })}
             </View>
-          ) : null}
-        </View>
-      </Modal>
-    </View>
+          )}
+        </Card>
+      </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: "#09090b",
+  screen: {
+    padding: 0,
   },
-  list: {
-    flex: 1,
+  content: {
+    padding: space.md,
+    paddingBottom: 36,
+    gap: space.md,
   },
-  slide: {
-    width: "100%",
-    backgroundColor: "#09090b",
-    overflow: "hidden",
-    position: "relative",
+  pressed: {
+    opacity: 0.78,
   },
-  centerState: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: space.lg,
-    gap: space.sm,
+  disabled: {
+    opacity: 0.55,
   },
-  emptyIconCircle: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: "rgba(255,255,255,0.08)",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 4,
-  },
-  emptyTitle: {
-    color: "#fafafa",
-    fontSize: 19,
-    fontWeight: "700",
-    textAlign: "center",
-  },
-  emptyCopy: {
-    color: "rgba(255,255,255,0.62)",
-    fontSize: 14,
-    textAlign: "center",
-    lineHeight: 20,
-  },
-  emptyActions: {
-    flexDirection: "row",
-    gap: space.sm,
-    marginTop: space.sm,
-  },
-  emptyPrimaryBtn: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.md,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-  },
-  emptyPrimaryLabel: {
-    color: "#ffffff",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  emptySecondaryBtn: {
-    backgroundColor: "rgba(255,255,255,0.12)",
-    borderRadius: radius.md,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-  },
-  emptySecondaryLabel: {
-    color: "#fafafa",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  topPills: {
-    position: "absolute",
-    left: 14,
+  pendingBanner: {
     flexDirection: "row",
     alignItems: "center",
+    gap: space.sm,
+    backgroundColor: colors.card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    padding: space.md,
+  },
+  pendingIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: colors.primaryMuted,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  pendingCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  pendingTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
     gap: 8,
   },
-  pill: {
-    backgroundColor: "rgba(0,0,0,0.52)",
+  pendingTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: colors.foreground,
+  },
+  pendingSubtitle: {
+    fontSize: 13,
+    color: colors.muted,
+  },
+  pendingCountPill: {
     borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    backgroundColor: colors.background,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.22)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    borderColor: colors.border,
   },
-  pillText: {
-    color: "#ffffff",
+  pendingCountPillActive: {
+    backgroundColor: colors.primaryMuted,
+    borderColor: "#b7dfc4",
+  },
+  pendingCountText: {
     fontSize: 11,
     fontWeight: "700",
+    color: colors.muted,
   },
-  pillQueued: {
-    backgroundColor: "rgba(245,158,11,0.22)",
-    borderColor: "rgba(252,211,77,0.45)",
-  },
-  pillQueuedText: {
-    color: "#fde68a",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  menuButton: {
-    position: "absolute",
-    right: 14,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: "rgba(0,0,0,0.48)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.22)",
-    alignItems: "center",
-    justifyContent: "center",
-    zIndex: 20,
-  },
-  feedbackWrap: {
-    position: "absolute",
-    left: 16,
-    right: 16,
-    alignItems: "center",
-    gap: 8,
-    zIndex: 19,
+  pendingCountTextActive: {
+    color: colors.primary,
   },
   toast: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    backgroundColor: "rgba(9,9,11,0.88)",
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(110,231,183,0.4)",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    gap: 8,
+    backgroundColor: colors.primaryMuted,
+    borderRadius: radius.md,
+    paddingHorizontal: space.sm,
+    paddingVertical: 10,
   },
   toastText: {
-    color: "#ecfdf5",
+    color: colors.primary,
     fontSize: 13,
     fontWeight: "700",
   },
-  bottomScrim: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 220,
-    backgroundColor: "rgba(9,9,11,0.46)",
-  },
-  bottomChrome: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: 18,
-    gap: 16,
-  },
-  metaBlock: {
-    gap: 3,
-    maxWidth: "85%",
-  },
-  handle: {
-    color: "#ffffff",
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  scheduled: {
-    color: "rgba(255,255,255,0.85)",
-    fontSize: 13,
-    fontWeight: "500",
-  },
-  title: {
-    color: "rgba(255,255,255,0.7)",
-    fontSize: 12,
-  },
-  actionRow: {
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 28,
-  },
-  glassButton: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: "rgba(255,255,255,0.16)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.28)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  glassButtonActive: {
-    backgroundColor: "rgba(255,255,255,0.28)",
-  },
-  glassButtonLiked: {
-    borderColor: "rgba(253,164,175,0.55)",
-    backgroundColor: "rgba(244,63,94,0.2)",
-  },
-  menuBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.3)",
-  },
-  menuSheet: {
-    position: "absolute",
-    right: 14,
-    minWidth: 180,
-    backgroundColor: "#18181b",
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.14)",
-    paddingVertical: 6,
-  },
-  menuItem: {
+  monthBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    gap: 8,
   },
-  menuItemText: {
-    color: "#fafafa",
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  menuDivider: {
-    height: 1,
-    backgroundColor: "rgba(255,255,255,0.1)",
-    marginVertical: 4,
-  },
-  infoBackdrop: {
+  monthTitle: {
     flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(0,0,0,0.58)",
-  },
-  infoBackdropDismiss: {
-    flex: 1,
-  },
-  infoSheet: {
-    maxHeight: "82%",
-    backgroundColor: "#121215",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderTopWidth: 1,
-    borderColor: "rgba(255,255,255,0.14)",
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    gap: 12,
-  },
-  infoHeader: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-  },
-  infoHeaderText: {
-    flex: 1,
-    gap: 4,
-  },
-  infoTitle: {
-    color: "#fafafa",
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: "700",
+    color: colors.foreground,
   },
-  infoSub: {
-    color: "rgba(255,255,255,0.68)",
-    fontSize: 13,
+  monthRightControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
-  infoCloseButton: {
+  navIconBtn: {
     width: 34,
     height: 34,
-    borderRadius: 17,
-    backgroundColor: "rgba(255,255,255,0.1)",
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
     alignItems: "center",
     justifyContent: "center",
   },
-  infoBadgesRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  infoStatusPill: {
-    backgroundColor: "rgba(47,122,69,0.28)",
-    borderRadius: 999,
+  todayBtn: {
+    height: 34,
     paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  infoStatusText: {
-    color: "#86efac",
-    fontSize: 11,
-    fontWeight: "700",
-    textTransform: "uppercase",
-  },
-  infoMetaPill: {
-    backgroundColor: "rgba(255,255,255,0.12)",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  infoMetaText: {
-    color: "#e4e4e7",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  infoScroll: {
-    flexGrow: 0,
-  },
-  infoScrollContent: {
-    gap: 16,
-    paddingBottom: 16,
-  },
-  infoSection: {
-    gap: 8,
-  },
-  sectionLabel: {
-    color: "rgba(255,255,255,0.58)",
-    fontSize: 11,
-    fontWeight: "700",
-    textTransform: "uppercase",
-    letterSpacing: 0.6,
-  },
-  sectionBody: {
-    color: "#e4e4e7",
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  emptySectionText: {
-    color: "rgba(255,255,255,0.5)",
-    fontSize: 13,
-  },
-  thumbRow: {
-    gap: 10,
-  },
-  thumbCard: {
-    width: 116,
-    gap: 4,
-  },
-  thumbImage: {
-    width: 116,
-    height: 116,
     borderRadius: radius.sm,
-    backgroundColor: "#27272a",
-  },
-  thumbCaption: {
-    color: "rgba(255,255,255,0.65)",
-    fontSize: 11,
-  },
-  infoCard: {
-    backgroundColor: "#1b1b20",
-    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.1)",
-    padding: 12,
-    gap: 6,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  infoCardTitle: {
-    color: "#fafafa",
-    fontSize: 13,
+  todayBtnText: {
+    fontSize: 12,
     fontWeight: "700",
-    flex: 1,
+    color: colors.foreground,
   },
-  platformRow: {
+  summaryRow: {
     flexDirection: "row",
     flexWrap: "wrap",
+    gap: 6,
+  },
+  statPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  statCovered: {
+    backgroundColor: "#ecfdf5",
+    borderColor: "#a7f3d0",
+  },
+  statCoveredText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#047857",
+  },
+  statPartial: {
+    backgroundColor: "#fffbeb",
+    borderColor: "#fde68a",
+  },
+  statPartialText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#b45309",
+  },
+  statMissing: {
+    backgroundColor: "#fff1f2",
+    borderColor: "#fecdd3",
+  },
+  statMissingText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#be123c",
+  },
+  statNeutral: {
+    backgroundColor: colors.background,
+    borderColor: colors.border,
+  },
+  statNeutralText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: colors.muted,
+  },
+  targetRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
     gap: 8,
   },
-  platformPill: {
-    backgroundColor: "rgba(255,255,255,0.1)",
-    borderRadius: 999,
+  targetLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.muted,
+  },
+  targetGroup: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  targetPill: {
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  platformPillText: {
-    color: "#f4f4f5",
+  targetPillActive: {
+    backgroundColor: colors.primaryMuted,
+    borderColor: colors.primary,
+  },
+  targetPillText: {
     fontSize: 12,
     fontWeight: "600",
-    textTransform: "capitalize",
+    color: colors.muted,
   },
-  jobHeader: {
+  targetPillTextActive: {
+    color: colors.primary,
+    fontWeight: "700",
+  },
+  projectRow: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
+    gap: 6,
+    paddingTop: 2,
   },
-  jobBadge: {
+  projectPill: {
     borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
   },
-  jobBadgeText: {
+  projectPillActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  projectPillText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.foreground,
+  },
+  projectPillTextActive: {
+    color: colors.primaryForeground,
+    fontWeight: "700",
+  },
+  calendarCard: {
+    backgroundColor: colors.card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: "hidden",
+  },
+  weekdayHeader: {
+    flexDirection: "row",
+    backgroundColor: colors.background,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    paddingVertical: 8,
+  },
+  weekdayLabel: {
+    flex: 1,
+    textAlign: "center",
     fontSize: 11,
     fontWeight: "700",
+    color: colors.muted,
+  },
+  loadingBox: {
+    paddingVertical: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  gridBody: {
+    padding: 6,
+    gap: 4,
+  },
+  gridRow: {
+    flexDirection: "row",
+    gap: 4,
+  },
+  dayCell: {
+    flex: 1,
+    minHeight: 54,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    padding: 4,
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  dayCellBlank: {
+    backgroundColor: "transparent",
+    borderColor: "transparent",
+  },
+  dayCellCovered: {
+    backgroundColor: "#ecfdf5",
+    borderColor: "#bbf7d0",
+  },
+  dayCellPartial: {
+    backgroundColor: "#fffbeb",
+    borderColor: "#fde68a",
+  },
+  dayCellMissing: {
+    backgroundColor: "#fff1f2",
+    borderColor: "#fecdd3",
+    borderStyle: "dashed",
+  },
+  dayCellSelected: {
+    borderColor: colors.primary,
+    borderWidth: 2,
+    borderStyle: "solid",
+  },
+  dayNumWrap: {
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  dayNumToday: {
+    backgroundColor: colors.primary,
+  },
+  dayNumText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.foreground,
+  },
+  dayNumTodayText: {
+    color: colors.primaryForeground,
+  },
+  dayDotsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
+    minHeight: 12,
+  },
+  itemDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  missingDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "#fda4af",
+  },
+  moreCount: {
+    fontSize: 9,
+    fontWeight: "700",
+    color: colors.muted,
+  },
+  selectedDayHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  selectedDayTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: colors.foreground,
+  },
+  selectedDayDate: {
+    fontSize: 12,
+    color: colors.muted,
+  },
+  emptyDayBox: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: colors.border,
+    padding: space.md,
+    alignItems: "center",
+  },
+  emptyDayText: {
+    fontSize: 13,
+    color: colors.muted,
+    textAlign: "center",
+  },
+  dayItemsList: {
+    gap: 8,
+  },
+  dayItemRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  dayItemDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  dayItemMeta: {
+    flex: 1,
+    gap: 2,
+  },
+  dayItemTitle: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: colors.foreground,
+  },
+  dayItemSub: {
+    fontSize: 12,
+    color: colors.muted,
+  },
+  assignWrap: {
+    gap: 8,
+    paddingTop: 2,
+  },
+  assignToggleBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: colors.primary,
+    backgroundColor: colors.primaryMuted,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  assignToggleText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: colors.primary,
+  },
+  assignList: {
+    gap: 6,
+  },
+  assignOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  assignActionLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.primary,
+  },
+  readyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  readyHeaderCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  readyTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: colors.foreground,
+  },
+  readySub: {
+    fontSize: 12,
+    color: colors.muted,
+  },
+  readyCountBadge: {
+    minWidth: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
+  readyCountText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.foreground,
+  },
+  readyList: {
+    gap: 10,
+  },
+  readyCard: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    padding: 12,
+    gap: 8,
+  },
+  readyItemTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: colors.foreground,
+  },
+  readyTagsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  readyTag: {
+    borderRadius: 999,
+    backgroundColor: colors.border,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  readyTagText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: colors.foreground,
     textTransform: "uppercase",
   },
-  jobMeta: {
-    color: "rgba(255,255,255,0.52)",
-    fontSize: 12,
+  readyPlatformTag: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
-  jobErrorText: {
-    color: "#fda4af",
+  readyPlatformText: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: colors.muted,
+    textTransform: "uppercase",
+  },
+  scheduleNextBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: colors.card,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  scheduleNextText: {
     fontSize: 12,
+    fontWeight: "700",
+    color: colors.primary,
   },
 });
