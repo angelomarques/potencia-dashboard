@@ -158,6 +158,43 @@ export type StudioActionResponse = {
   job: StudioQueueJob;
 };
 
+export type StudioCalendarDayState = "covered" | "partial" | "missing";
+
+export type StudioCalendarDay = {
+  date: string;
+  scheduledItems: StudioContentItemDetail[];
+  scheduledCount: number;
+  postedCount: number;
+  targetCount: number;
+  missingCount: number;
+  state: StudioCalendarDayState;
+};
+
+export type StudioCalendarResult = {
+  startDate: string;
+  endDate: string;
+  dailyTarget: number;
+  days: StudioCalendarDay[];
+  totalDays: number;
+  coveredDays: number;
+  missingDays: number;
+  partialDays: number;
+  totalScheduled: number;
+  totalPosted: number;
+  readyUnscheduledCount: number;
+};
+
+export type StudioCalendarResponse = {
+  calendar: StudioCalendarResult;
+  storageConfigured: boolean;
+};
+
+export type StudioContentListResponse = {
+  items: StudioContentItemDetail[];
+  projects: { slug: string; name: string }[];
+  storageConfigured: boolean;
+};
+
 export type StudioScreenMode =
   | { kind: "feed" }
   | { kind: "info"; itemId: string };
@@ -367,4 +404,84 @@ export function requestStudioChanges(
       body: JSON.stringify(input),
     },
   );
+}
+
+export function getCalendarMonthRange(
+  year: number,
+  month: number,
+): { startDate: string; endDate: string } {
+  const mm = String(month).padStart(2, "0");
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return {
+    startDate: `${year}-${mm}-01`,
+    endDate: `${year}-${mm}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
+export function getCalendarMondayLeadPadding(isoDate: string): number {
+  const utcDay = new Date(`${isoDate}T12:00:00Z`).getUTCDay();
+  return (utcDay + 6) % 7;
+}
+
+export function toCalendarDateMiddayUtcMs(isoDate: string): number {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return Date.UTC(y, m - 1, d, 12, 0, 0);
+}
+
+export function formatCalendarMonthTitle(year: number, month: number): string {
+  return new Date(Date.UTC(year, month - 1, 15)).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+export function formatLocalIsoDate(date: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function fetchStudioCalendar(
+  cookieHeader: string,
+  params: {
+    startDate: string;
+    endDate: string;
+    dailyTarget: number;
+    projectSlug?: string;
+  },
+): Promise<ApiResult<StudioCalendarResponse>> {
+  const query = new URLSearchParams({
+    startDate: params.startDate,
+    endDate: params.endDate,
+    dailyTarget: String(params.dailyTarget),
+  });
+  if (params.projectSlug && params.projectSlug !== "all") {
+    query.set("projectSlug", params.projectSlug);
+  }
+  return studioRequest(`/api/content/calendar?${query.toString()}`, cookieHeader);
+}
+
+export function fetchStudioReadyItems(
+  cookieHeader: string,
+  projectSlug?: string,
+): Promise<ApiResult<StudioContentListResponse>> {
+  const query = new URLSearchParams({ status: "ready" });
+  if (projectSlug && projectSlug !== "all") {
+    query.set("projectSlug", projectSlug);
+  }
+  return studioRequest(`/api/content?${query.toString()}`, cookieHeader);
+}
+
+export function scheduleStudioContentItem(
+  cookieHeader: string,
+  id: string,
+  scheduledForMs: number,
+): Promise<ApiResult<{ item: StudioContentItemDetail }>> {
+  return studioRequest(`/api/content/${encodeURIComponent(id)}`, cookieHeader, {
+    method: "PATCH",
+    body: JSON.stringify({
+      scheduledFor: scheduledForMs,
+      status: "scheduled",
+    }),
+  });
 }
