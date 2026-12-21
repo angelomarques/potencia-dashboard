@@ -4,6 +4,7 @@ import {
   listAvailableContentProjects,
   listContentItems,
   listInsights,
+  listProjectPostingFrequencies,
 } from "@/lib/content/repo";
 import { r2Configured } from "@/lib/r2/config";
 import { ContentStudioDashboard } from "@/components/content/content-studio-dashboard";
@@ -18,11 +19,13 @@ export default async function ContentPage({ searchParams }: ContentPageProps) {
   const { project, tab } = await searchParams;
   const storageConfigured = contentStorageConfigured();
   const uploadConfigured = r2Configured();
-  const projects = await listAvailableContentProjects();
-
-  const [items, insights] = storageConfigured
-    ? await Promise.all([listContentItems(), listInsights()])
-    : [[], []];
+  const [projects, items, insights, initialProjectFrequencies] =
+    await Promise.all([
+      listAvailableContentProjects(),
+      storageConfigured ? listContentItems() : Promise.resolve([]),
+      storageConfigured ? listInsights() : Promise.resolve([]),
+      listProjectPostingFrequencies(),
+    ]);
 
   const initialProjectFilter =
     project && projects.some((p) => p.slug === project) ? project : "all";
@@ -41,6 +44,7 @@ export default async function ContentPage({ searchParams }: ContentPageProps) {
       initialProjects={projects}
       initialItems={items}
       initialInsights={insights}
+      initialProjectFrequencies={initialProjectFrequencies}
       initialProjectFilter={initialProjectFilter}
       initialTab={initialTab}
     />

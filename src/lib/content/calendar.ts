@@ -2,6 +2,32 @@ import type { ContentItem } from "./types";
 
 export type ScheduleDayState = "covered" | "partial" | "missing";
 
+export type PostingFrequencyPeriod = "day" | "week";
+
+export interface ProjectPostingFrequency {
+  projectSlug: string;
+  targetCount: number;
+  period: PostingFrequencyPeriod;
+  updatedAt?: number;
+}
+
+export interface ScheduleProjectGap {
+  projectSlug: string;
+  projectName: string;
+  period: PostingFrequencyPeriod;
+  targetCount: number;
+  actualCount: number;
+  missingCount: number;
+  state: ScheduleDayState;
+}
+
+export const DEFAULT_PROJECT_POSTING_FREQUENCIES: readonly ProjectPostingFrequency[] =
+  [
+    { projectSlug: "empire-oddities", targetCount: 2, period: "day" },
+    { projectSlug: "fashion-kingdom", targetCount: 2, period: "day" },
+    { projectSlug: "beyond-maps", targetCount: 2, period: "week" },
+  ];
+
 export interface ScheduleDaySummary {
   date: string;
   scheduledItems: ContentItem[];
@@ -10,6 +36,7 @@ export interface ScheduleDaySummary {
   targetCount: number;
   missingCount: number;
   state: ScheduleDayState;
+  projectGaps: ScheduleProjectGap[];
 }
 
 export interface BuildScheduleCalendarInput {
@@ -17,12 +44,15 @@ export interface BuildScheduleCalendarInput {
   startDate: string;
   endDate: string;
   dailyTarget?: number;
+  projectFrequencies?: readonly ProjectPostingFrequency[];
+  projectNames?: Record<string, string>;
 }
 
 export interface ScheduleCalendarResult {
   startDate: string;
   endDate: string;
   dailyTarget: number;
+  projectFrequencies: ProjectPostingFrequency[];
   days: ScheduleDaySummary[];
   totalDays: number;
   coveredDays: number;
@@ -34,6 +64,7 @@ export interface ScheduleCalendarResult {
 }
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function parseIsoDateUtcMs(dateKey: string): number {
   const match = ISO_DATE_RE.exec(dateKey.trim());
@@ -57,6 +88,43 @@ function parseIsoDateUtcMs(dateKey: string): number {
 
 function toIsoDateKeyUtc(epochMs: number): string {
   return new Date(epochMs).toISOString().slice(0, 10);
+}
+
+function getIsoWeekMondayKeyUtc(utcMs: number): string {
+  const daysSinceMonday = (new Date(utcMs).getUTCDay() + 6) % 7;
+  return toIsoDateKeyUtc(utcMs - daysSinceMonday * DAY_MS);
+}
+
+function incrementNestedCount(
+  map: Map<string, Map<string, number>>,
+  outerKey: string,
+  innerKey: string,
+): void {
+  let inner = map.get(outerKey);
+  if (!inner) {
+    inner = new Map<string, number>();
+    map.set(outerKey, inner);
+  }
+  inner.set(innerKey, (inner.get(innerKey) ?? 0) + 1);
+}
+
+function normalizeActiveFrequencies(
+  frequencies: readonly ProjectPostingFrequency[] | undefined,
+): ProjectPostingFrequency[] {
+  if (!frequencies || frequencies.length === 0) return [];
+  const active: ProjectPostingFrequency[] = [];
+  for (const freq of frequencies) {
+    if (!Number.isFinite(freq.targetCount)) continue;
+    const targetCount = Math.floor(freq.targetCount);
+    if (targetCount <= 0) continue;
+    active.push({
+      projectSlug: freq.projectSlug,
+      targetCount,
+      period: freq.period,
+      ...(freq.updatedAt !== undefined ? { updatedAt: freq.updatedAt } : {}),
+    });
+  }
+  return active;
 }
 
 function resolveCalendarTimestamp(item: ContentItem): number | null {
@@ -92,16 +160,23 @@ export function buildScheduleCalendar(
 ): ScheduleCalendarResult {
   const startUtcMs = parseIsoDateUtcMs(input.startDate);
   const endUtcMs = parseIsoDateUtcMs(input.endDate);
-  const targetCount =
+  const fallbackTargetCount =
     typeof input.dailyTarget === "number" && Number.isFinite(input.dailyTarget)
       ? Math.max(0, Math.floor(input.dailyTarget))
       : 1;
+  const activeFrequencies = normalizeActiveFrequencies(
+    input.projectFrequencies,
+  );
+  const projectNames = input.projectNames ?? {};
 
   const readyUnscheduledCount = input.items.filter(
     (item) => item.status === "ready" && item.scheduledFor == null,
   ).length;
 
   const itemsByDate = new Map<string, ContentItem[]>();
+  const dayCountsByProject = new Map<string, Map<string, number>>();
+  const weekCountsByProject = new Map<string, Map<string, number>>();
+
   for (const item of input.items) {
     const ts = resolveCalendarTimestamp(item);
     if (ts == null || !Number.isFinite(ts)) continue;
@@ -111,6 +186,12 @@ export function buildScheduleCalendar(
       list.push(item);
     } else {
       itemsByDate.set(key, [item]);
+    }
+
+    if (activeFrequencies.length > 0) {
+      const weekKey = getIsoWeekMondayKeyUtc(ts);
+      incrementNestedCount(dayCountsByProject, key, item.projectSlug);
+      incrementNestedCount(weekCountsByProject, weekKey, item.projectSlug);
     }
   }
 
@@ -122,8 +203,7 @@ export function buildScheduleCalendar(
   let totalPosted = 0;
 
   if (endUtcMs >= startUtcMs) {
-    const dayMs = 24 * 60 * 60 * 1000;
-    for (let cur = startUtcMs; cur <= endUtcMs; cur += dayMs) {
+    for (let cur = startUtcMs; cur <= endUtcMs; cur += DAY_MS) {
       const date = toIsoDateKeyUtc(cur);
       const dayItems = [...(itemsByDate.get(date) ?? [])].sort((a, b) => {
         const tsA = resolveCalendarTimestamp(a) ?? a.createdAt;
@@ -141,18 +221,75 @@ export function buildScheduleCalendar(
         }
       }
 
-      const totalCount = scheduledCount + postedCount;
-      const missingCount = Math.max(0, targetCount - totalCount);
+      let targetCount: number;
+      let missingCount: number;
       let state: ScheduleDayState;
-      if (totalCount >= targetCount) {
-        state = "covered";
-        coveredDays++;
-      } else if (totalCount > 0) {
-        state = "partial";
-        partialDays++;
+      let projectGaps: ScheduleProjectGap[];
+
+      if (activeFrequencies.length > 0) {
+        const weekKey = getIsoWeekMondayKeyUtc(cur);
+        const dayProjectCounts = dayCountsByProject.get(date);
+        const weekProjectCounts = weekCountsByProject.get(weekKey);
+
+        projectGaps = activeFrequencies.map((rule) => {
+          const actualCount =
+            rule.period === "week"
+              ? (weekProjectCounts?.get(rule.projectSlug) ?? 0)
+              : (dayProjectCounts?.get(rule.projectSlug) ?? 0);
+          const gapMissingCount = Math.max(0, rule.targetCount - actualCount);
+          const gapState: ScheduleDayState =
+            gapMissingCount === 0
+              ? "covered"
+              : actualCount > 0
+                ? "partial"
+                : "missing";
+
+          return {
+            projectSlug: rule.projectSlug,
+            projectName: projectNames[rule.projectSlug] || rule.projectSlug,
+            period: rule.period,
+            targetCount: rule.targetCount,
+            actualCount,
+            missingCount: gapMissingCount,
+            state: gapState,
+          };
+        });
+
+        targetCount = projectGaps.reduce((sum, gap) => sum + gap.targetCount, 0);
+        missingCount = projectGaps.reduce(
+          (sum, gap) => sum + gap.missingCount,
+          0,
+        );
+
+        if (projectGaps.every((gap) => gap.missingCount === 0)) {
+          state = "covered";
+          coveredDays++;
+        } else if (
+          projectGaps.every((gap) => gap.actualCount === 0) &&
+          missingCount > 0
+        ) {
+          state = "missing";
+          missingDays++;
+        } else {
+          state = "partial";
+          partialDays++;
+        }
       } else {
-        state = "missing";
-        missingDays++;
+        targetCount = fallbackTargetCount;
+        const totalCount = scheduledCount + postedCount;
+        missingCount = Math.max(0, targetCount - totalCount);
+        projectGaps = [];
+
+        if (totalCount >= targetCount) {
+          state = "covered";
+          coveredDays++;
+        } else if (totalCount > 0) {
+          state = "partial";
+          partialDays++;
+        } else {
+          state = "missing";
+          missingDays++;
+        }
       }
 
       totalScheduled += scheduledCount;
@@ -166,6 +303,7 @@ export function buildScheduleCalendar(
         targetCount,
         missingCount,
         state,
+        projectGaps,
       });
     }
   }
@@ -173,7 +311,8 @@ export function buildScheduleCalendar(
   return {
     startDate: input.startDate,
     endDate: input.endDate,
-    dailyTarget: targetCount,
+    dailyTarget: fallbackTargetCount,
+    projectFrequencies: activeFrequencies,
     days,
     totalDays: days.length,
     coveredDays,

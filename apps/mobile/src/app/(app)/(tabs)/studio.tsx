@@ -448,34 +448,77 @@ export default function StudioCalendarScreen() {
             </View>
           ) : null}
 
-          <View style={styles.targetRow}>
-            <Text style={styles.targetLabel}>Daily target</Text>
-            <View style={styles.targetGroup}>
-              {DAILY_TARGETS.map((target) => {
-                const active = dailyTarget === target;
-                return (
-                  <Pressable
-                    key={target}
-                    testID={`studio-calendar-target-${target}`}
-                    onPress={() => setDailyTarget(target)}
-                    style={[
-                      styles.targetPill,
-                      active && styles.targetPillActive,
-                    ]}
-                  >
-                    <Text
+          {calendar?.projectFrequencies &&
+          calendar.projectFrequencies.length > 0 ? (
+            <View style={styles.goalsSection}>
+              <View style={styles.goalsHeaderRow}>
+                <Text style={styles.targetLabel}>Posting goals</Text>
+                <Pressable
+                  testID="studio-edit-frequencies-link"
+                  accessibilityRole="button"
+                  onPress={() => router.push("/(tabs)/account")}
+                  style={({ pressed }) => [
+                    styles.editGoalsBtn,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.editGoalsText}>Edit in Account</Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={13}
+                    color={colors.primary}
+                  />
+                </Pressable>
+              </View>
+              <View style={styles.goalsChipsRow}>
+                {calendar.projectFrequencies.map((freq) => {
+                  const label =
+                    projectNameBySlug.get(freq.projectSlug) ??
+                    selectedDay?.projectGaps?.find(
+                      (gap) => gap.projectSlug === freq.projectSlug,
+                    )?.projectName ??
+                    freq.projectSlug;
+                  return (
+                    <View key={freq.projectSlug} style={styles.goalChip}>
+                      <Text style={styles.goalChipText}>
+                        {label}: {freq.targetCount}/
+                        {freq.period === "week" ? "wk" : "day"}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.targetRow}>
+              <Text style={styles.targetLabel}>Daily target</Text>
+              <View style={styles.targetGroup}>
+                {DAILY_TARGETS.map((target) => {
+                  const active = dailyTarget === target;
+                  return (
+                    <Pressable
+                      key={target}
+                      testID={`studio-calendar-target-${target}`}
+                      onPress={() => setDailyTarget(target)}
                       style={[
-                        styles.targetPillText,
-                        active && styles.targetPillTextActive,
+                        styles.targetPill,
+                        active && styles.targetPillActive,
                       ]}
                     >
-                      {target}/day
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                      <Text
+                        style={[
+                          styles.targetPillText,
+                          active && styles.targetPillTextActive,
+                        ]}
+                      >
+                        {target}/day
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
-          </View>
+          )}
 
           {projects.length > 0 ? (
             <ScrollView
@@ -670,6 +713,61 @@ export default function StudioCalendarScreen() {
                 </Text>
               </View>
             </View>
+
+            {selectedDay.projectGaps && selectedDay.projectGaps.length > 0 ? (
+              <View
+                testID="studio-calendar-day-gaps"
+                style={styles.gapsSection}
+              >
+                <Text style={styles.gapsHeading}>What&apos;s missing</Text>
+                <View style={styles.gapsList}>
+                  {selectedDay.projectGaps.map((gap) => {
+                    const isCovered = gap.missingCount === 0;
+                    const isPartial = !isCovered && gap.state === "partial";
+                    const cadenceLabel = `${gap.actualCount}/${gap.targetCount} ${
+                      gap.period === "week" ? "this week" : "today"
+                    }`;
+                    const badgeLabel = isCovered
+                      ? "Covered"
+                      : gap.period === "week"
+                        ? `Missing ${gap.missingCount}/wk`
+                        : `Missing ${gap.missingCount}`;
+                    return (
+                      <View key={gap.projectSlug} style={styles.gapRow}>
+                        <View style={styles.gapMeta}>
+                          <Text numberOfLines={1} style={styles.gapProjectName}>
+                            {gap.projectName}
+                          </Text>
+                          <Text style={styles.gapCadence}>{cadenceLabel}</Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.statPill,
+                            isCovered
+                              ? styles.statCovered
+                              : isPartial
+                                ? styles.statPartial
+                                : styles.statMissing,
+                          ]}
+                        >
+                          <Text
+                            style={
+                              isCovered
+                                ? styles.statCoveredText
+                                : isPartial
+                                  ? styles.statPartialText
+                                  : styles.statMissingText
+                            }
+                          >
+                            {badgeLabel}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
 
             {selectedDay.scheduledItems.length === 0 ? (
               <View style={styles.emptyDayBox}>
@@ -1055,6 +1153,47 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
   },
+  goalsSection: {
+    gap: 6,
+  },
+  goalsHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  editGoalsBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primaryMuted,
+  },
+  editGoalsText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: colors.primary,
+  },
+  goalsChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  goalChip: {
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  goalChipText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: colors.foreground,
+  },
   targetLabel: {
     fontSize: 12,
     fontWeight: "600",
@@ -1231,6 +1370,44 @@ const styles = StyleSheet.create({
   },
   selectedDayDate: {
     fontSize: 12,
+    color: colors.muted,
+  },
+  gapsSection: {
+    gap: 6,
+  },
+  gapsHeading: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.muted,
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
+  gapsList: {
+    gap: 6,
+  },
+  gapRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  gapMeta: {
+    flex: 1,
+    gap: 1,
+  },
+  gapProjectName: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.foreground,
+  },
+  gapCadence: {
+    fontSize: 11,
     color: colors.muted,
   },
   emptyDayBox: {

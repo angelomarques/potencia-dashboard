@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getMonthRange } from "./calendar";
+import { getMonthRange, type PostingFrequencyPeriod } from "./calendar";
 import {
   FORMAT_ORIENTATIONS,
   FORMAT_OUTPUT_CATEGORIES,
@@ -1173,4 +1173,28 @@ export function validateUpdateContentSkillBody(
   body: unknown,
 ): UpdateContentSkillInput {
   return parseWithSchema(updateContentSkillSchema, body);
+}
+
+export const upsertPostingFrequencySchema = z.object({
+  projectSlug: z
+    .string({ error: "projectSlug is required" })
+    .trim()
+    .min(1, "projectSlug is required")
+    .max(64, "projectSlug must be 64 characters or fewer"),
+  targetCount: z
+    .number({ error: "targetCount must be an integer between 0 and 21" })
+    .int("targetCount must be an integer between 0 and 21")
+    .min(0, "targetCount must be an integer between 0 and 21")
+    .max(21, "targetCount must be an integer between 0 and 21"),
+  period: z.enum(["day", "week"], {
+    error: "period must be 'day' or 'week'",
+  }),
+});
+
+export function validateUpsertPostingFrequencyBody(body: unknown): {
+  projectSlug: string;
+  targetCount: number;
+  period: PostingFrequencyPeriod;
+} {
+  return parseWithSchema(upsertPostingFrequencySchema, body);
 }
