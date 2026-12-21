@@ -12,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -19,7 +20,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { buildScheduleCalendar, getMonthRange } from "@/lib/content/calendar";
+import {
+  buildScheduleCalendar,
+  getMonthRange,
+  type PostingFrequencyPeriod,
+  type ProjectPostingFrequency,
+} from "@/lib/content/calendar";
 import {
   CONTENT_STATUS_META,
   GENERATOR_TOOL_META,
@@ -31,10 +37,12 @@ import {
   AlertTriangle,
   CalendarCheck2,
   CalendarPlus,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
   Plus,
+  SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 
@@ -58,16 +66,37 @@ function formatMonthTitle(year: number, month: number): string {
   });
 }
 
+function formatIsoDateHeading(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).toLocaleDateString(
+    "en-US",
+    {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      timeZone: "UTC",
+    },
+  );
+}
+
 interface ContentCalendarViewProps {
   items: ContentItemWithStats[];
   projects: ContentProjectOption[];
   storageConfigured: boolean;
   dailyTarget: number;
   nowMs: number;
+  projectFrequencies?: ProjectPostingFrequency[];
+  allProjectFrequencies?: ProjectPostingFrequency[];
   onDailyTargetChange: (nextTarget: number) => void;
   onSelectItem: (itemId: string) => void;
   onScheduleItem: (itemId: string, scheduledForMs: number) => Promise<void>;
   onCreateForDate: (scheduledForMs: number) => void;
+  onSaveProjectFrequency?: (input: {
+    projectSlug: string;
+    targetCount: number;
+    period: PostingFrequencyPeriod;
+  }) => Promise<void>;
 }
 
 export function ContentCalendarView({
@@ -76,15 +105,25 @@ export function ContentCalendarView({
   storageConfigured,
   dailyTarget,
   nowMs,
+  projectFrequencies = [],
+  allProjectFrequencies,
   onDailyTargetChange,
   onSelectItem,
   onScheduleItem,
   onCreateForDate,
+  onSaveProjectFrequency,
 }: ContentCalendarViewProps) {
   const initialDate = useMemo(() => new Date(nowMs), [nowMs]);
   const [viewYear, setViewYear] = useState(() => initialDate.getFullYear());
   const [viewMonth, setViewMonth] = useState(() => initialDate.getMonth() + 1);
   const [schedulingId, setSchedulingId] = useState<string | null>(null);
+  const [frequenciesOpen, setFrequenciesOpen] = useState(false);
+  const [savingFrequencySlug, setSavingFrequencySlug] = useState<string | null>(
+    null,
+  );
+  const [frequencyDrafts, setFrequencyDrafts] = useState<
+    Record<string, { targetCount: string; period: PostingFrequencyPeriod }>
+  >({});
 
   const todayIso = useMemo(() => {
     const d = new Date(nowMs);
@@ -97,9 +136,18 @@ export function ContentCalendarView({
     [projects],
   );
 
+  const projectNames = useMemo(
+    () => Object.fromEntries(projectNameBySlug),
+    [projectNameBySlug],
+  );
+
   const { startDate, endDate } = useMemo(
     () => getMonthRange(viewYear, viewMonth),
     [viewYear, viewMonth],
+  );
+
+  const [selectedDate, setSelectedDate] = useState<string>(() =>
+    todayIso >= startDate && todayIso <= endDate ? todayIso : startDate,
   );
 
   const calendar = useMemo(
@@ -109,8 +157,44 @@ export function ContentCalendarView({
         startDate,
         endDate,
         dailyTarget,
+        projectFrequencies,
+        projectNames,
       }),
-    [items, startDate, endDate, dailyTarget],
+    [items, startDate, endDate, dailyTarget, projectFrequencies, projectNames],
+  );
+
+  const hasActiveFrequencyRules = calendar.projectFrequencies.length > 0;
+  const effectiveAllFrequencies = allProjectFrequencies ?? projectFrequencies;
+
+  const savedFrequencyBySlug = useMemo(
+    () => new Map(effectiveAllFrequencies.map((f) => [f.projectSlug, f])),
+    [effectiveAllFrequencies],
+  );
+
+  const frequencyProjectSlugs = useMemo(() => {
+    const slugs = new Set<string>(projects.map((p) => p.slug));
+    for (const freq of effectiveAllFrequencies) {
+      slugs.add(freq.projectSlug);
+    }
+    return Array.from(slugs).sort((a, b) => {
+      const nameA = projectNameBySlug.get(a) ?? a;
+      const nameB = projectNameBySlug.get(b) ?? b;
+      return nameA.localeCompare(nameB);
+    });
+  }, [projects, effectiveAllFrequencies, projectNameBySlug]);
+
+  const activeFrequencyCount = useMemo(
+    () => effectiveAllFrequencies.filter((f) => f.targetCount > 0).length,
+    [effectiveAllFrequencies],
+  );
+
+  const selectedDay = useMemo(
+    () =>
+      calendar.days.find((d) => d.date === selectedDate) ??
+      calendar.days.find((d) => d.date === todayIso) ??
+      calendar.days[0] ??
+      null,
+    [calendar.days, selectedDate, todayIso],
   );
 
   const leadingBlanks = useMemo(
@@ -164,6 +248,7 @@ export function ContentCalendarView({
     const d = new Date(nowMs);
     setViewYear(d.getFullYear());
     setViewMonth(d.getMonth() + 1);
+    setSelectedDate(todayIso);
   };
 
   const handleAssignItemToDate = async (itemId: string, isoDate: string) => {
@@ -172,6 +257,60 @@ export function ContentCalendarView({
       await onScheduleItem(itemId, toDateMiddayUtcMs(isoDate));
     } finally {
       setSchedulingId(null);
+    }
+  };
+
+  const getFrequencyDraft = (projectSlug: string) => {
+    const draft = frequencyDrafts[projectSlug];
+    if (draft) return draft;
+    const saved = savedFrequencyBySlug.get(projectSlug);
+    return {
+      targetCount: String(saved?.targetCount ?? 0),
+      period: (saved?.period ?? "day") as PostingFrequencyPeriod,
+    };
+  };
+
+  const updateFrequencyDraft = (
+    projectSlug: string,
+    patch: Partial<{ targetCount: string; period: PostingFrequencyPeriod }>,
+  ) => {
+    setFrequencyDrafts((prev) => {
+      const current = prev[projectSlug] ?? getFrequencyDraft(projectSlug);
+      return {
+        ...prev,
+        [projectSlug]: { ...current, ...patch },
+      };
+    });
+  };
+
+  const handleSaveFrequency = async (projectSlug: string) => {
+    if (!onSaveProjectFrequency) return;
+    const draft = getFrequencyDraft(projectSlug);
+    const parsedTarget = Number(draft.targetCount);
+    if (
+      !Number.isInteger(parsedTarget) ||
+      parsedTarget < 0 ||
+      parsedTarget > 21
+    ) {
+      return;
+    }
+
+    setSavingFrequencySlug(projectSlug);
+    try {
+      await onSaveProjectFrequency({
+        projectSlug,
+        targetCount: parsedTarget,
+        period: draft.period,
+      });
+      setFrequencyDrafts((prev) => {
+        const next = { ...prev };
+        delete next[projectSlug];
+        return next;
+      });
+    } catch {
+      // Toast error is handled by parent caller.
+    } finally {
+      setSavingFrequencySlug(null);
     }
   };
 
@@ -252,8 +391,19 @@ export function ContentCalendarView({
             Missing days: {calendar.missingDays}
           </Badge>
 
-          <div className="flex items-center gap-1.5 pl-1">
-            <span className="text-xs text-muted-foreground">Daily target:</span>
+          <div
+            className={`flex items-center gap-1.5 pl-1 ${
+              hasActiveFrequencyRules ? "opacity-60" : ""
+            }`}
+            title={
+              hasActiveFrequencyRules
+                ? "Fallback target used only when no project posting frequency rules are active"
+                : undefined
+            }
+          >
+            <span className="text-xs text-muted-foreground">
+              {hasActiveFrequencyRules ? "Fallback target:" : "Daily target:"}
+            </span>
             <Select
               value={String(dailyTarget)}
               onValueChange={(val) => onDailyTargetChange(Number(val) || 1)}
@@ -300,6 +450,7 @@ export function ContentCalendarView({
             {calendar.days.map((day) => {
               const dayNumber = Number(day.date.slice(8, 10));
               const isToday = day.date === todayIso;
+              const isSelected = selectedDay?.date === day.date;
               const isMissing = day.state === "missing";
               const isPartial = day.state === "partial";
               const isCovered = day.state === "covered";
@@ -313,23 +464,36 @@ export function ContentCalendarView({
               return (
                 <div
                   key={day.date}
-                  className={`p-2 flex flex-col gap-1.5 min-w-0 ${cellClass} ${
-                    isToday ? "ring-1 ring-inset ring-primary/50" : ""
+                  onClick={() => setSelectedDate(day.date)}
+                  className={`p-2 flex flex-col gap-1.5 min-w-0 cursor-pointer transition-shadow ${cellClass} ${
+                    isSelected
+                      ? "ring-2 ring-inset ring-primary"
+                      : isToday
+                        ? "ring-1 ring-inset ring-primary/50"
+                        : "hover:bg-accent/20"
                   }`}
+                  data-selected={isSelected ? "true" : "false"}
                   data-testid={`calendar-day-${day.date}`}
                 >
                   {/* Day Header */}
                   <div className="flex items-center justify-between gap-1">
                     <div className="flex items-center gap-1">
-                      <span
-                        className={`text-xs font-semibold tabular-nums ${
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedDate(day.date);
+                        }}
+                        aria-label={`Select ${day.date}`}
+                        aria-pressed={isSelected}
+                        className={`text-xs font-semibold tabular-nums cursor-pointer ${
                           isToday
                             ? "rounded-full bg-primary px-1.5 py-0.5 text-primary-foreground"
                             : "text-foreground"
                         }`}
                       >
                         {dayNumber}
-                      </span>
+                      </button>
                     </div>
 
                     {isCovered ? (
@@ -365,7 +529,10 @@ export function ContentCalendarView({
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => onSelectItem(item.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectItem(item.id);
+                          }}
                           className="w-full text-left rounded border border-border/70 bg-background/90 hover:border-primary/50 px-1.5 py-1 text-[11px] transition-colors flex items-center gap-1.5 min-w-0 cursor-pointer"
                         >
                           <span
@@ -382,7 +549,7 @@ export function ContentCalendarView({
 
                   {/* Quick Schedule Action */}
                   {storageConfigured && (
-                    <div className="pt-0.5">
+                    <div className="pt-0.5" onClick={(e) => e.stopPropagation()}>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
@@ -445,97 +612,327 @@ export function ContentCalendarView({
           </div>
         </div>
 
-        {/* Ready-but-Unscheduled Side Panel */}
-        <Card
-          className="border-border/70"
-          data-testid="calendar-ready-unscheduled-panel"
-        >
-          <CardContent className="p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold">Ready Queue</h3>
-                <p className="text-[11px] text-muted-foreground">
-                  Approved assets waiting for a calendar slot
-                </p>
-              </div>
-              <Badge variant="secondary" className="text-xs">
-                {readyUnscheduledItems.length}
-              </Badge>
-            </div>
+        {/* Right Column: Selected Day Breakdown, Ready Queue & Posting Frequencies */}
+        <div className="space-y-4">
+          {/* Selected Day Missing Breakdown Panel */}
+          {selectedDay && (
+            <Card
+              className="border-border/70"
+              data-testid="calendar-selected-day-panel"
+            >
+              <CardContent className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold">
+                      {selectedDay.date}
+                    </h3>
+                    <p className="text-[11px] text-muted-foreground">
+                      {formatIsoDateHeading(selectedDay.date)}
+                    </p>
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className={`text-[11px] shrink-0 ${
+                      selectedDay.state === "covered"
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : selectedDay.state === "partial"
+                          ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                          : "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold"
+                    }`}
+                    data-testid="calendar-selected-day-state"
+                  >
+                    {selectedDay.state === "covered"
+                      ? "Covered"
+                      : selectedDay.state === "partial"
+                        ? "Partial"
+                        : "Missing"}
+                  </Badge>
+                </div>
 
-            {readyUnscheduledItems.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border/80 px-3 py-6 text-center text-xs text-muted-foreground">
-                All ready items have schedule dates assigned.
-              </div>
-            ) : (
-              <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-0.5">
-                {readyUnscheduledItems.map((item) => {
-                  const projectLabel =
-                    projectNameBySlug.get(item.projectSlug) ?? item.projectSlug;
-                  const toolLabel =
-                    GENERATOR_TOOL_META[item.generatorTool]?.label ??
-                    item.generatorTool;
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-lg border border-border/70 bg-muted/20 p-2.5 space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onSelectItem(item.id)}
-                          className="text-left text-xs font-semibold text-foreground hover:text-primary transition-colors line-clamp-2 cursor-pointer"
-                        >
-                          {item.title}
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Badge
-                          variant="secondary"
-                          className="text-[10px] h-4 px-1.5 font-mono uppercase"
-                        >
-                          {projectLabel}
-                        </Badge>
+                {selectedDay.projectGaps.length > 0 ? (
+                  <div className="space-y-2">
+                    {selectedDay.projectGaps.map((gap) => (
+                      <div
+                        key={gap.projectSlug}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2"
+                        data-testid={`calendar-selected-day-gap-${gap.projectSlug}`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-foreground truncate">
+                            {gap.projectName}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground tabular-nums">
+                            {gap.actualCount} / {gap.targetCount}{" "}
+                            {gap.period === "week" ? "this week" : "today"}
+                          </p>
+                        </div>
                         <Badge
                           variant="outline"
-                          className="text-[10px] h-4 px-1.5 gap-1"
+                          className={`text-[10px] h-5 px-1.5 shrink-0 ${
+                            gap.missingCount === 0
+                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                              : gap.actualCount > 0
+                                ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                : "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                          }`}
                         >
-                          <Sparkles className="h-2.5 w-2.5 text-violet-500" />
-                          {toolLabel}
+                          {gap.missingCount === 0
+                            ? "Covered"
+                            : `Missing ${gap.missingCount}`}
                         </Badge>
-                        {item.targetPlatforms.slice(0, 2).map((p) => (
-                          <Badge
-                            key={p}
-                            variant="outline"
-                            className={`text-[10px] h-4 px-1 ${SOCIAL_PLATFORM_META[p].badgeClass}`}
-                          >
-                            {SOCIAL_PLATFORM_META[p].label}
-                          </Badge>
-                        ))}
                       </div>
-
-                      <Button
-                        type="button"
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2">
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {selectedDay.scheduledCount + selectedDay.postedCount} /{" "}
+                        {selectedDay.targetCount} today
+                      </span>
+                      <Badge
                         variant="outline"
-                        size="sm"
-                        disabled={!storageConfigured || schedulingId === item.id}
-                        className="h-7 w-full text-[11px] gap-1.5"
-                        onClick={() =>
-                          handleAssignItemToDate(item.id, nextMissingDate)
-                        }
-                        data-testid={`schedule-next-missing-${item.id}`}
+                        className={`text-[10px] h-5 px-1.5 shrink-0 ${
+                          selectedDay.missingCount === 0
+                            ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            : selectedDay.state === "partial"
+                              ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                              : "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                        }`}
                       >
-                        <CalendarPlus className="h-3 w-3 text-violet-500" />
-                        Schedule for {nextMissingDate}
-                      </Button>
+                        {selectedDay.missingCount === 0
+                          ? "Covered"
+                          : `Missing ${selectedDay.missingCount}`}
+                      </Badge>
                     </div>
-                  );
-                })}
+                    <p className="text-[11px] text-muted-foreground">
+                      Configure per-project targets in Posting Frequencies to
+                      track daily and weekly gaps.
+                    </p>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Ready-but-Unscheduled Side Panel */}
+          <Card
+            className="border-border/70"
+            data-testid="calendar-ready-unscheduled-panel"
+          >
+            <CardContent className="p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold">Ready Queue</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Approved assets waiting for a calendar slot
+                  </p>
+                </div>
+                <Badge variant="secondary" className="text-xs">
+                  {readyUnscheduledItems.length}
+                </Badge>
               </div>
-            )}
-          </CardContent>
-        </Card>
+
+              {readyUnscheduledItems.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border/80 px-3 py-6 text-center text-xs text-muted-foreground">
+                  All ready items have schedule dates assigned.
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-0.5">
+                  {readyUnscheduledItems.map((item) => {
+                    const projectLabel =
+                      projectNameBySlug.get(item.projectSlug) ??
+                      item.projectSlug;
+                    const toolLabel =
+                      GENERATOR_TOOL_META[item.generatorTool]?.label ??
+                      item.generatorTool;
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-lg border border-border/70 bg-muted/20 p-2.5 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onSelectItem(item.id)}
+                            className="text-left text-xs font-semibold text-foreground hover:text-primary transition-colors line-clamp-2 cursor-pointer"
+                          >
+                            {item.title}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge
+                            variant="secondary"
+                            className="text-[10px] h-4 px-1.5 font-mono uppercase"
+                          >
+                            {projectLabel}
+                          </Badge>
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] h-4 px-1.5 gap-1"
+                          >
+                            <Sparkles className="h-2.5 w-2.5 text-violet-500" />
+                            {toolLabel}
+                          </Badge>
+                          {item.targetPlatforms.slice(0, 2).map((p) => (
+                            <Badge
+                              key={p}
+                              variant="outline"
+                              className={`text-[10px] h-4 px-1 ${SOCIAL_PLATFORM_META[p].badgeClass}`}
+                            >
+                              {SOCIAL_PLATFORM_META[p].label}
+                            </Badge>
+                          ))}
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={
+                            !storageConfigured || schedulingId === item.id
+                          }
+                          className="h-7 w-full text-[11px] gap-1.5"
+                          onClick={() =>
+                            handleAssignItemToDate(item.id, nextMissingDate)
+                          }
+                          data-testid={`schedule-next-missing-${item.id}`}
+                        >
+                          <CalendarPlus className="h-3 w-3 text-violet-500" />
+                          Schedule for {nextMissingDate}
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Compact Collapsible Posting Frequencies Editor */}
+          {onSaveProjectFrequency && frequencyProjectSlugs.length > 0 && (
+            <Card
+              className="border-border/70"
+              data-testid="calendar-frequencies-panel"
+            >
+              <CardContent className="p-3">
+                <button
+                  type="button"
+                  onClick={() => setFrequenciesOpen((open) => !open)}
+                  aria-expanded={frequenciesOpen}
+                  className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
+                  data-testid="calendar-frequencies-toggle"
+                >
+                  <span className="flex items-center gap-2 text-sm font-semibold">
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
+                    Posting Frequencies
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <Badge variant="secondary" className="text-[11px]">
+                      {activeFrequencyCount}
+                    </Badge>
+                    <ChevronDown
+                      className={`h-4 w-4 text-muted-foreground transition-transform ${
+                        frequenciesOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                {frequenciesOpen && (
+                  <div className="mt-3 space-y-2.5 border-t border-border/60 pt-3">
+                    {frequencyProjectSlugs.map((slug) => {
+                      const label = projectNameBySlug.get(slug) ?? slug;
+                      const saved = savedFrequencyBySlug.get(slug);
+                      const draft = getFrequencyDraft(slug);
+                      const parsedTarget = Number(draft.targetCount);
+                      const isValid =
+                        draft.targetCount.trim() !== "" &&
+                        Number.isInteger(parsedTarget) &&
+                        parsedTarget >= 0 &&
+                        parsedTarget <= 21;
+                      const isDirty =
+                        parsedTarget !== (saved?.targetCount ?? 0) ||
+                        draft.period !== (saved?.period ?? "day");
+                      const isSaving = savingFrequencySlug === slug;
+
+                      return (
+                        <div
+                          key={slug}
+                          className="space-y-1.5 rounded-lg border border-border/70 bg-muted/20 p-2"
+                          data-testid={`frequency-row-${slug}`}
+                        >
+                          <p className="text-xs font-medium text-foreground truncate">
+                            {label}
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <Input
+                              type="number"
+                              min={0}
+                              max={21}
+                              step={1}
+                              value={draft.targetCount}
+                              disabled={!storageConfigured || isSaving}
+                              onChange={(e) =>
+                                updateFrequencyDraft(slug, {
+                                  targetCount: e.target.value,
+                                })
+                              }
+                              aria-label={`${label} target count`}
+                              className="h-7 w-16 px-2 text-xs tabular-nums"
+                              data-testid={`frequency-target-${slug}`}
+                            />
+                            <Select
+                              value={draft.period}
+                              disabled={!storageConfigured || isSaving}
+                              onValueChange={(val) =>
+                                updateFrequencyDraft(slug, {
+                                  period: val as PostingFrequencyPeriod,
+                                })
+                              }
+                            >
+                              <SelectTrigger
+                                className="h-7 flex-1 text-xs"
+                                aria-label={`${label} period`}
+                                data-testid={`frequency-period-${slug}`}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="day">/ day</SelectItem>
+                                <SelectItem value="week">/ week</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={
+                                !storageConfigured ||
+                                isSaving ||
+                                !isValid ||
+                                !isDirty
+                              }
+                              onClick={() => handleSaveFrequency(slug)}
+                              className="h-7 px-2.5 text-[11px]"
+                              data-testid={`frequency-save-${slug}`}
+                            >
+                              {isSaving ? "..." : "Save"}
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <p className="text-[11px] text-muted-foreground">
+                      Set target to 0 to remove a project&apos;s rule.
+                    </p>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </div>
       </div>
     </div>
   );

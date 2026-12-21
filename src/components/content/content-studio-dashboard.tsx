@@ -13,7 +13,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { buildScheduleCalendar, getMonthRange } from "@/lib/content/calendar";
+import {
+  buildScheduleCalendar,
+  getMonthRange,
+  type PostingFrequencyPeriod,
+  type ProjectPostingFrequency,
+} from "@/lib/content/calendar";
 import {
   computeEngagementRatePercent,
   dedupeLatestInsights,
@@ -118,6 +123,7 @@ interface ContentStudioDashboardProps {
   initialProjects: ContentProjectOption[];
   initialItems: ContentItemWithStats[];
   initialInsights: ContentInsight[];
+  initialProjectFrequencies?: ProjectPostingFrequency[];
   initialProjectFilter?: string;
   initialTab?: "board" | "feed" | "calendar" | "insights";
 }
@@ -128,6 +134,7 @@ export function ContentStudioDashboard({
   initialProjects,
   initialItems,
   initialInsights,
+  initialProjectFrequencies = [],
   initialProjectFilter = "all",
   initialTab = "board",
 }: ContentStudioDashboardProps) {
@@ -135,6 +142,9 @@ export function ContentStudioDashboard({
   const [insights, setInsights] = useState<ContentInsight[]>(initialInsights);
   const [projects, setProjects] =
     useState<ContentProjectOption[]>(initialProjects);
+  const [projectFrequencies, setProjectFrequencies] = useState<
+    ProjectPostingFrequency[]
+  >(initialProjectFrequencies);
   const [nowMs] = useState<number>(() => Date.now());
 
   // Filters & view state
@@ -185,6 +195,14 @@ export function ContentStudioDashboard({
     return insights.filter((ins) => allowedIds.has(ins.contentItemId));
   }, [projectScopedItems, insights]);
 
+  const projectScopedFrequencies = useMemo(
+    () =>
+      projectFilter === "all"
+        ? projectFrequencies
+        : projectFrequencies.filter((f) => f.projectSlug === projectFilter),
+    [projectFrequencies, projectFilter],
+  );
+
   // Fully filtered items (search + platform + tool)
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -224,11 +242,14 @@ export function ContentStudioDashboard({
       d.getFullYear(),
       d.getMonth() + 1,
     );
+    const projectNames = Object.fromEntries(projectNameBySlug);
     const monthCalendar = buildScheduleCalendar({
       items: projectScopedItems,
       startDate,
       endDate,
       dailyTarget,
+      projectFrequencies: projectScopedFrequencies,
+      projectNames,
     });
 
     let inReviewCount = 0;
@@ -262,8 +283,15 @@ export function ContentStudioDashboard({
       postedCount,
       missingDaysThisMonth: monthCalendar.missingDays,
       totalDaysThisMonth: monthCalendar.totalDays,
+      activeFrequencyRuleCount: monthCalendar.projectFrequencies.length,
     };
-  }, [projectScopedItems, nowMs, dailyTarget]);
+  }, [
+    projectScopedItems,
+    projectScopedFrequencies,
+    projectNameBySlug,
+    nowMs,
+    dailyTarget,
+  ]);
 
   const selectedItem = useMemo(
     () => items.find((i) => i.id === selectedItemId) ?? null,
@@ -275,19 +303,26 @@ export function ContentStudioDashboard({
     if (!initialStorageConfigured) return;
     setRefreshing(true);
     try {
-      const [contentRes, insightsRes] = await Promise.all([
+      const [contentRes, insightsRes, frequenciesRes] = await Promise.all([
         fetch("/api/content", { cache: "no-store" }),
         fetch("/api/content/insights", { cache: "no-store" }),
+        fetch("/api/content/frequencies", { cache: "no-store" }),
       ]);
       const contentData = await contentRes.json().catch(() => ({}));
       if (!contentRes.ok) {
         throw new Error(contentData?.error || "Failed to refresh content");
       }
       const insightsData = await insightsRes.json().catch(() => ({}));
+      const frequenciesData = await frequenciesRes.json().catch(() => ({}));
       if (Array.isArray(contentData.items)) setItems(contentData.items);
       if (Array.isArray(contentData.projects)) setProjects(contentData.projects);
       if (insightsRes.ok && Array.isArray(insightsData.insights)) {
         setInsights(insightsData.insights);
+      }
+      if (frequenciesRes.ok && Array.isArray(frequenciesData.frequencies)) {
+        setProjectFrequencies(
+          frequenciesData.frequencies as ProjectPostingFrequency[],
+        );
       }
       toast.success("Content Studio synced");
     } catch (err) {
@@ -386,6 +421,34 @@ export function ContentStudioDashboard({
       scheduledFor,
       status: "scheduled",
     });
+  };
+
+  const handleSaveProjectFrequency = async (input: {
+    projectSlug: string;
+    targetCount: number;
+    period: PostingFrequencyPeriod;
+  }) => {
+    const res = await fetch("/api/content/frequencies", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error || "Failed to update posting frequency";
+      toast.error(msg);
+      throw new Error(msg);
+    }
+    if (Array.isArray(data.frequencies)) {
+      setProjectFrequencies(data.frequencies as ProjectPostingFrequency[]);
+    }
+    const label =
+      projectNameBySlug.get(input.projectSlug) ?? input.projectSlug;
+    toast.success(
+      input.targetCount === 0
+        ? `Removed posting target for ${label}`
+        : `Updated ${label} to ${input.targetCount} / ${input.period}`,
+    );
   };
 
   const handleDeleteItem = async (id: string) => {
@@ -782,7 +845,9 @@ export function ContentStudioDashboard({
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-muted-foreground">
-                Target {dailyTarget}/day · Click to open calendar
+                {kpis.activeFrequencyRuleCount > 0
+                  ? `${kpis.activeFrequencyRuleCount} active ${kpis.activeFrequencyRuleCount === 1 ? "rule" : "rules"} · Click to open calendar`
+                  : `Target ${dailyTarget}/day · Click to open calendar`}
               </p>
             </CardContent>
           </Card>
@@ -945,6 +1010,8 @@ export function ContentStudioDashboard({
             storageConfigured={initialStorageConfigured}
             dailyTarget={dailyTarget}
             nowMs={nowMs}
+            projectFrequencies={projectScopedFrequencies}
+            allProjectFrequencies={projectFrequencies}
             onDailyTargetChange={setDailyTarget}
             onSelectItem={(id) => setSelectedItemId(id)}
             onScheduleItem={handleScheduleItem}
@@ -954,6 +1021,7 @@ export function ContentStudioDashboard({
                 status: "scheduled",
               })
             }
+            onSaveProjectFrequency={handleSaveProjectFrequency}
           />
         ) : (
           <ContentInsightsView
