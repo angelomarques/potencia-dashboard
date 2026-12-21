@@ -1,11 +1,12 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -43,6 +44,174 @@ const JOB_STATUS_COLORS: Record<string, { bg: string; fg: string }> = {
   cancelled: { bg: "rgba(161,161,170,0.2)", fg: "#d4d4d8" },
 };
 
+type StudioFeedSlideProps = {
+  item: StudioFeedItem;
+  viewportHeight: number;
+  insetTop: number;
+  insetBottom: number;
+  cookieHeader: string;
+  effectiveOrientation: VideoOrientation;
+  isActive: boolean;
+  shouldMountPlayer: boolean;
+  isInfoOpen: boolean;
+  isApproving: boolean;
+  playerPausedByOverlay: boolean;
+  onOrientationDetected: (itemId: string, next: VideoOrientation) => void;
+  onOpenInfo: (item: StudioFeedItem) => void;
+  onApprove: (item: StudioFeedItem) => void;
+};
+
+const StudioFeedSlide = memo(function StudioFeedSlide({
+  item,
+  viewportHeight,
+  insetTop,
+  insetBottom,
+  cookieHeader,
+  effectiveOrientation,
+  isActive,
+  shouldMountPlayer,
+  isInfoOpen,
+  isApproving,
+  playerPausedByOverlay,
+  onOrientationDetected,
+  onOpenInfo,
+  onApprove,
+}: StudioFeedSlideProps) {
+  const isLiked =
+    item.status === "ready" ||
+    item.status === "scheduled" ||
+    item.status === "posted";
+  const videoUri = resolveStudioMediaUrl(item.mediaUrl);
+  const posterUri = resolveStudioMediaUrl(item.thumbnailUrl);
+  const shouldCover = effectiveOrientation === "vertical";
+
+  return (
+    <View style={[styles.slide, { height: viewportHeight }]}>
+      {shouldMountPlayer ? (
+        <StudioVideoPlayer
+          uri={videoUri}
+          posterUri={posterUri}
+          cookieHeader={cookieHeader}
+          orientation={effectiveOrientation}
+          active={isActive && !playerPausedByOverlay}
+          fit="auto"
+          onOrientationDetected={(next) => onOrientationDetected(item.id, next)}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : posterUri ? (
+        <Image
+          source={{ uri: posterUri }}
+          resizeMode={shouldCover ? "cover" : "contain"}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : (
+        <View style={styles.centerState}>
+          <Ionicons
+            name="videocam-outline"
+            size={40}
+            color="rgba(255,255,255,0.38)"
+          />
+        </View>
+      )}
+
+      <View
+        pointerEvents="none"
+        style={[styles.topPills, { top: Math.max(insetTop, 12) + 6 }]}
+      >
+        {effectiveOrientation === "horizontal" ? (
+          <View style={styles.pill}>
+            <Text style={styles.pillText}>16:9</Text>
+          </View>
+        ) : null}
+        {item.pendingJobCount > 0 ? (
+          <View style={[styles.pill, styles.pillQueued]}>
+            <Text style={styles.pillQueuedText}>
+              {item.pendingJobCount} queued
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      <View
+        pointerEvents="none"
+        style={[
+          styles.bottomScrim,
+          { paddingBottom: Math.max(insetBottom, 16) + 92 },
+        ]}
+      />
+
+      <View
+        style={[
+          styles.bottomChrome,
+          { paddingBottom: Math.max(insetBottom, 16) },
+        ]}
+      >
+        <View pointerEvents="none" style={styles.metaBlock}>
+          <Text style={styles.handle}>@{item.projectSlug}</Text>
+          <Text style={styles.scheduled}>
+            {formatScheduledLabel(item.scheduledFor, item.status)}
+          </Text>
+          <Text numberOfLines={1} style={styles.title}>
+            {item.title}
+          </Text>
+        </View>
+
+        <View style={styles.actionRow}>
+          <Pressable
+            testID={isActive ? "studio-info-button" : undefined}
+            accessibilityLabel="Video info"
+            onPress={() => onOpenInfo(item)}
+            style={[
+              styles.glassButton,
+              isInfoOpen && styles.glassButtonActive,
+            ]}
+          >
+            <Ionicons
+              name={
+                isInfoOpen ? "information" : "information-circle-outline"
+              }
+              size={25}
+              color="#ffffff"
+            />
+          </Pressable>
+
+          <Pressable
+            testID={isActive ? "studio-edit-button" : undefined}
+            accessibilityLabel="Edit video"
+            onPress={() =>
+              router.push({
+                pathname: "/studio-edit/[id]",
+                params: { id: item.id },
+              })
+            }
+            style={styles.glassButton}
+          >
+            <Ionicons name="pencil" size={22} color="#ffffff" />
+          </Pressable>
+
+          <Pressable
+            testID={isActive ? "studio-like-button" : undefined}
+            accessibilityLabel="Approve video"
+            disabled={isApproving}
+            onPress={() => onApprove(item)}
+            style={[styles.glassButton, isLiked && styles.glassButtonLiked]}
+          >
+            {isApproving ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Ionicons
+                name={isLiked ? "heart" : "heart-outline"}
+                size={24}
+                color={isLiked ? "#fda4af" : "#ffffff"}
+              />
+            )}
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+});
+
 export default function StudioFeedScreen() {
   const { cookieHeader, signOut } = useAuthenticatedSession();
   const insets = useSafeAreaInsets();
@@ -70,16 +239,6 @@ export default function StudioFeedScreen() {
   const detailSeqRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flatListRef = useRef<FlatList<StudioFeedItem> | null>(null);
-
-  const viewabilityConfigRef = useRef({ itemVisiblePercentThreshold: 60 });
-  const onViewableItemsChangedRef = useRef(
-    ({ viewableItems }: { viewableItems: Array<{ index?: number | null }> }) => {
-      const nextIndex = viewableItems[0]?.index;
-      if (typeof nextIndex === "number") {
-        setActiveIndex((prev) => (prev === nextIndex ? prev : nextIndex));
-      }
-    },
-  );
 
   const showToast = useCallback((message: string) => {
     if (toastTimerRef.current) {
@@ -154,6 +313,16 @@ export default function StudioFeedScreen() {
     [items.length, viewportHeight],
   );
 
+  const handleScrollEndDrag = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const velocityY = event.nativeEvent.velocity?.y ?? 0;
+      if (Platform.OS === "web" || Math.abs(velocityY) < 0.05) {
+        syncIndexFromOffset(event);
+      }
+    },
+    [syncIndexFromOffset],
+  );
+
   const handleSelectFilter = useCallback((next: StudioFeedFilter) => {
     setMenuOpen(false);
     setActiveIndex(0);
@@ -213,6 +382,15 @@ export default function StudioFeedScreen() {
     setDetailError(null);
   }, []);
 
+  const handleOrientationDetected = useCallback(
+    (itemId: string, next: VideoOrientation) => {
+      setDetectedOrientations((prev) =>
+        prev[itemId] === next ? prev : { ...prev, [itemId]: next },
+      );
+    },
+    [],
+  );
+
   const handleApprove = useCallback(
     async (item: StudioFeedItem) => {
       if (approvingId) return;
@@ -221,27 +399,19 @@ export default function StudioFeedScreen() {
 
       const previousItems = items;
       const previousIndex = activeIndex;
+      const nextItems = items.filter((entry) => entry.id !== item.id);
+      const nextIndex =
+        nextItems.length === 0
+          ? 0
+          : Math.min(activeIndex, nextItems.length - 1);
 
-      if (filter === "review") {
-        const nextItems = items.filter((entry) => entry.id !== item.id);
-        setItems(nextItems);
-        setActiveIndex(
-          nextItems.length === 0
-            ? 0
-            : Math.min(activeIndex, nextItems.length - 1),
-        );
-      } else {
-        setItems(
-          items.map((entry) =>
-            entry.id === item.id
-              ? {
-                  ...entry,
-                  status: "ready",
-                  pendingJobCount: entry.pendingJobCount + 1,
-                }
-              : entry,
-          ),
-        );
+      setItems(nextItems);
+      setActiveIndex(nextIndex);
+      if (nextItems.length > 0 && nextIndex !== previousIndex && viewportHeight > 0) {
+        flatListRef.current?.scrollToOffset({
+          offset: nextIndex * viewportHeight,
+          animated: false,
+        });
       }
 
       const result = await approveStudioVideo(cookieHeader, item.id);
@@ -260,7 +430,7 @@ export default function StudioFeedScreen() {
 
       showToast("Approved & queued");
     },
-    [activeIndex, approvingId, cookieHeader, filter, items, showToast, signOut],
+    [activeIndex, approvingId, cookieHeader, items, showToast, signOut, viewportHeight],
   );
 
   const infoThumbnails = useMemo(() => {
@@ -308,137 +478,27 @@ export default function StudioFeedScreen() {
     });
   }, [infoItem, projectJobs]);
 
+  const playerPausedByOverlay = infoItem !== null || menuOpen;
+
   const renderItem = useCallback(
-    ({ item, index }: { item: StudioFeedItem; index: number }) => {
-      const isActive = index === activeIndex;
-      const effectiveOrientation =
-        detectedOrientations[item.id] ?? item.orientation;
-      const isLiked =
-        item.status === "ready" ||
-        item.status === "scheduled" ||
-        item.status === "posted";
-      const videoUri = resolveStudioMediaUrl(item.mediaUrl);
-      const posterUri = resolveStudioMediaUrl(item.thumbnailUrl);
-
-      return (
-        <View style={[styles.slide, { height: viewportHeight }]}>
-          <StudioVideoPlayer
-            uri={videoUri}
-            posterUri={posterUri}
-            cookieHeader={cookieHeader}
-            orientation={effectiveOrientation}
-            active={isActive && !infoItem && !menuOpen}
-            fit="auto"
-            onOrientationDetected={(next) => {
-              setDetectedOrientations((prev) =>
-                prev[item.id] === next ? prev : { ...prev, [item.id]: next },
-              );
-            }}
-            style={StyleSheet.absoluteFill}
-          />
-
-          <View
-            pointerEvents="none"
-            style={[styles.topPills, { top: Math.max(insets.top, 12) + 6 }]}
-          >
-            {effectiveOrientation === "horizontal" ? (
-              <View style={styles.pill}>
-                <Text style={styles.pillText}>16:9</Text>
-              </View>
-            ) : null}
-            {item.pendingJobCount > 0 ? (
-              <View style={[styles.pill, styles.pillQueued]}>
-                <Text style={styles.pillQueuedText}>
-                  {item.pendingJobCount} queued
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          <View
-            pointerEvents="none"
-            style={[
-              styles.bottomScrim,
-              { paddingBottom: Math.max(insets.bottom, 16) + 92 },
-            ]}
-          />
-
-          <View
-            style={[
-              styles.bottomChrome,
-              { paddingBottom: Math.max(insets.bottom, 16) },
-            ]}
-          >
-            <View pointerEvents="none" style={styles.metaBlock}>
-              <Text style={styles.handle}>@{item.projectSlug}</Text>
-              <Text style={styles.scheduled}>
-                {formatScheduledLabel(item.scheduledFor, item.status)}
-              </Text>
-              <Text numberOfLines={1} style={styles.title}>
-                {item.title}
-              </Text>
-            </View>
-
-            <View style={styles.actionRow}>
-              <Pressable
-                testID={isActive ? "studio-info-button" : undefined}
-                accessibilityLabel="Video info"
-                onPress={() => void handleOpenInfo(item)}
-                style={[
-                  styles.glassButton,
-                  infoItem?.id === item.id && styles.glassButtonActive,
-                ]}
-              >
-                <Ionicons
-                  name={
-                    infoItem?.id === item.id
-                      ? "information"
-                      : "information-circle-outline"
-                  }
-                  size={25}
-                  color="#ffffff"
-                />
-              </Pressable>
-
-              <Pressable
-                testID={isActive ? "studio-edit-button" : undefined}
-                accessibilityLabel="Edit video"
-                onPress={() =>
-                  router.push({
-                    pathname: "/studio-edit/[id]",
-                    params: { id: item.id },
-                  })
-                }
-                style={styles.glassButton}
-              >
-                <Ionicons name="pencil" size={22} color="#ffffff" />
-              </Pressable>
-
-              <Pressable
-                testID={isActive ? "studio-like-button" : undefined}
-                accessibilityLabel="Approve video"
-                disabled={approvingId === item.id}
-                onPress={() => void handleApprove(item)}
-                style={[
-                  styles.glassButton,
-                  isLiked && styles.glassButtonLiked,
-                ]}
-              >
-                {approvingId === item.id ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Ionicons
-                    name={isLiked ? "heart" : "heart-outline"}
-                    size={24}
-                    color={isLiked ? "#fda4af" : "#ffffff"}
-                  />
-                )}
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      );
-    },
+    ({ item, index }: { item: StudioFeedItem; index: number }) => (
+      <StudioFeedSlide
+        item={item}
+        viewportHeight={viewportHeight}
+        insetTop={insets.top}
+        insetBottom={insets.bottom}
+        cookieHeader={cookieHeader}
+        effectiveOrientation={detectedOrientations[item.id] ?? item.orientation}
+        isActive={index === activeIndex}
+        shouldMountPlayer={Math.abs(index - activeIndex) <= 1}
+        isInfoOpen={infoItem?.id === item.id}
+        isApproving={approvingId === item.id}
+        playerPausedByOverlay={playerPausedByOverlay}
+        onOrientationDetected={handleOrientationDetected}
+        onOpenInfo={handleOpenInfo}
+        onApprove={handleApprove}
+      />
+    ),
     [
       activeIndex,
       approvingId,
@@ -446,10 +506,11 @@ export default function StudioFeedScreen() {
       detectedOrientations,
       handleApprove,
       handleOpenInfo,
-      infoItem,
+      handleOrientationDetected,
+      infoItem?.id,
       insets.bottom,
       insets.top,
-      menuOpen,
+      playerPausedByOverlay,
       viewportHeight,
     ],
   );
@@ -511,13 +572,13 @@ export default function StudioFeedScreen() {
           renderItem={renderItem}
           pagingEnabled
           showsVerticalScrollIndicator={false}
-          snapToAlignment="start"
           decelerationRate="fast"
-          scrollEventThrottle={100}
-          onScroll={syncIndexFromOffset}
+          onScrollEndDrag={handleScrollEndDrag}
           onMomentumScrollEnd={syncIndexFromOffset}
-          viewabilityConfig={viewabilityConfigRef.current}
-          onViewableItemsChanged={onViewableItemsChangedRef.current}
+          windowSize={3}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          removeClippedSubviews={Platform.OS === "android"}
           getItemLayout={(_, index) => ({
             length: viewportHeight,
             offset: viewportHeight * index,
