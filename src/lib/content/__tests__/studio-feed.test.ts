@@ -461,6 +461,66 @@ describe("Content Studio feed & queue REST API routes", () => {
     expect(beatBody.job.payload.editRequestId).toBe(beatBody.message.id);
     expect(beatBody.job.payload.syncToMcp).toBe(true);
     expect(beatBody.job.payload.contentItemId).toBe(item.id);
+    expect(beatBody.job.payload.clips).toEqual([
+      {
+        startSec: 4,
+        endSec: 9.5,
+        durationSec: 5.5,
+        label: "0:04 - 0:09.5",
+      },
+    ]);
+
+    const multiClipRes = await requestChangesRoute(
+      nextReq(`http://localhost:3000/api/content/${item.id}/request-changes`, {
+        method: "POST",
+        body: JSON.stringify({
+          changes: "Tighten cuts on both moments",
+          clips: [
+            { startSec: 15.2, endSec: 22.5 },
+            { startSec: 3.5, endSec: 8 },
+          ],
+        }),
+      }),
+      { params: Promise.resolve({ id: item.id }) },
+    );
+    expect(multiClipRes.status).toBe(201);
+    const multiClipBody = await multiClipRes.json();
+
+    expect(multiClipBody.message.clipStartSec).toBe(3.5);
+    expect(multiClipBody.message.clipEndSec).toBe(22.5);
+    expect(multiClipBody.message.clipLabel).toBe("0:03.5 - 0:08, 0:15.2 - 0:22.5");
+    expect(multiClipBody.job.title).toContain("2 clips");
+    expect(multiClipBody.job.payload.scope).toBe("beat");
+    expect(multiClipBody.job.payload.clipStartSec).toBe(3.5);
+    expect(multiClipBody.job.payload.clipEndSec).toBe(22.5);
+    expect(multiClipBody.job.payload.clips).toEqual([
+      {
+        startSec: 3.5,
+        endSec: 8,
+        durationSec: 4.5,
+        label: "0:03.5 - 0:08",
+      },
+      {
+        startSec: 15.2,
+        endSec: 22.5,
+        durationSec: 7.3,
+        label: "0:15.2 - 0:22.5",
+      },
+    ]);
+    expect(multiClipBody.job.payload.agentPrompt).toContain("3.5s-8s");
+    expect(multiClipBody.job.payload.agentPrompt).toContain("15.2s-22.5s");
+
+    const badClipsRes = await requestChangesRoute(
+      nextReq(`http://localhost:3000/api/content/${item.id}/request-changes`, {
+        method: "POST",
+        body: JSON.stringify({
+          changes: "Bad clip range",
+          clips: [{ startSec: 10, endSec: 4 }],
+        }),
+      }),
+      { params: Promise.resolve({ id: item.id }) },
+    );
+    expect(badClipsRes.status).toBe(400);
 
     const projectRes = await requestChangesRoute(
       nextReq(`http://localhost:3000/api/content/${item.id}/request-changes`, {
@@ -477,6 +537,7 @@ describe("Content Studio feed & queue REST API routes", () => {
     const projectBody = await projectRes.json();
 
     expect(projectBody.job.payload.scope).toBe("project");
+    expect(projectBody.job.payload.clips).toEqual([]);
     expect(projectBody.job.payload.editRequestId).toBe(projectBody.message.id);
     expect(projectBody.job.payload.syncToMcp).toBe(true);
   });

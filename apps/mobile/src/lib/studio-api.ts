@@ -415,6 +415,12 @@ export function approveStudioVideo(
   );
 }
 
+export type StudioClipSelection = {
+  startSec: number;
+  endSec: number;
+  label?: string | null;
+};
+
 export function requestStudioChanges(
   cookieHeader: string,
   id: string,
@@ -422,6 +428,7 @@ export function requestStudioChanges(
     changes: string;
     clipStartSec: number | null;
     clipEndSec: number | null;
+    clips?: StudioClipSelection[];
   },
 ): Promise<ApiResult<StudioActionResponse>> {
   return studioRequest(

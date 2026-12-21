@@ -43,6 +43,14 @@ export async function POST(request: NextRequest, context: RouteContext) {
         body.clipEndSec === undefined
           ? null
           : (body.clipEndSec as number | null),
+      clips:
+        body.clips === undefined
+          ? undefined
+          : (body.clips as Array<{
+              startSec: number;
+              endSec: number;
+              label?: string | null;
+            }> | null),
     });
 
     return NextResponse.json(result, { status: 201 });

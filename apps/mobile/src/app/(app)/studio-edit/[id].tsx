@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -35,8 +35,18 @@ import { colors, radius, space } from "../../../lib/theme";
 
 const FILMSTRIP_CELLS = 12;
 
+interface MobileTimelineClip {
+  id: string;
+  startSec: number;
+  endSec: number;
+}
+
 function roundToTenth(value: number): number {
   return Math.round(Math.max(0, value) * 10) / 10;
+}
+
+function createClipId(): string {
+  return `clip_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 export default function StudioEditScreen() {
@@ -54,8 +64,8 @@ export default function StudioEditScreen() {
   const [currentTime, setCurrentTime] = useState(0);
   const [trackWidth, setTrackWidth] = useState(0);
 
-  const [clipStartSec, setClipStartSec] = useState<number | null>(null);
-  const [clipEndSec, setClipEndSec] = useState<number | null>(null);
+  const [clips, setClips] = useState<MobileTimelineClip[]>([]);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [changes, setChanges] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -93,19 +103,25 @@ export default function StudioEditScreen() {
         ? item.durationSeconds
         : 30;
 
+  const sortedClips = useMemo(
+    () =>
+      [...clips].sort((a, b) =>
+        a.startSec !== b.startSec
+          ? a.startSec - b.startSec
+          : a.endSec - b.endSec,
+      ),
+    [clips],
+  );
+
+  const selectedClip = useMemo(
+    () => clips.find((clip) => clip.id === selectedClipId) ?? null,
+    [clips, selectedClipId],
+  );
+
   const playheadRatio = Math.max(
     0,
     Math.min(1, currentTime / effectiveDuration),
   );
-
-  const rangeStartRatio =
-    clipStartSec !== null
-      ? Math.max(0, Math.min(1, clipStartSec / effectiveDuration))
-      : null;
-  const rangeEndRatio =
-    clipEndSec !== null
-      ? Math.max(0, Math.min(1, clipEndSec / effectiveDuration))
-      : null;
 
   const handleTrackLayout = useCallback((event: LayoutChangeEvent) => {
     const width = event.nativeEvent.layout.width;
@@ -127,25 +143,77 @@ export default function StudioEditScreen() {
     [effectiveDuration, trackWidth],
   );
 
+  const handleAddClip = useCallback(() => {
+    const defaultSpan = Math.min(5, Math.max(1, roundToTenth(effectiveDuration * 0.15)));
+    let startSec = roundToTenth(currentTime);
+    let endSec = roundToTenth(Math.min(effectiveDuration, startSec + defaultSpan));
+    if (endSec - startSec < 0.2) {
+      startSec = roundToTenth(Math.max(0, effectiveDuration - defaultSpan));
+      endSec = roundToTenth(effectiveDuration);
+    }
+    const nextId = createClipId();
+    setClips((prev) => [...prev, { id: nextId, startSec, endSec }]);
+    setSelectedClipId(nextId);
+  }, [currentTime, effectiveDuration]);
+
   const handleSetIn = useCallback(() => {
     const nextStart = roundToTenth(currentTime);
-    setClipStartSec(nextStart);
-    setClipEndSec((prev) =>
-      prev !== null && prev < nextStart ? nextStart : prev,
-    );
-  }, [currentTime]);
+    if (selectedClip) {
+      setClips((prev) =>
+        prev.map((clip) => {
+          if (clip.id !== selectedClip.id) return clip;
+          const nextEnd =
+            clip.endSec <= nextStart
+              ? roundToTenth(Math.min(effectiveDuration, nextStart + 3))
+              : clip.endSec;
+          return { ...clip, startSec: nextStart, endSec: nextEnd };
+        }),
+      );
+      return;
+    }
+    const defaultSpan = Math.min(5, Math.max(1, roundToTenth(effectiveDuration * 0.15)));
+    const nextEnd = roundToTenth(Math.min(effectiveDuration, nextStart + defaultSpan));
+    const nextId = createClipId();
+    setClips((prev) => [...prev, { id: nextId, startSec: nextStart, endSec: nextEnd }]);
+    setSelectedClipId(nextId);
+  }, [currentTime, effectiveDuration, selectedClip]);
 
   const handleSetOut = useCallback(() => {
     const nextEnd = roundToTenth(currentTime);
-    setClipEndSec(nextEnd);
-    setClipStartSec((prev) =>
-      prev !== null && nextEnd < prev ? nextEnd : prev,
-    );
-  }, [currentTime]);
+    if (selectedClip) {
+      setClips((prev) =>
+        prev.map((clip) => {
+          if (clip.id !== selectedClip.id) return clip;
+          const startSec = Math.min(clip.startSec, nextEnd);
+          const endSec = Math.max(clip.startSec, nextEnd);
+          return { ...clip, startSec, endSec };
+        }),
+      );
+      return;
+    }
+    const defaultSpan = Math.min(5, Math.max(1, roundToTenth(effectiveDuration * 0.15)));
+    const nextStart = roundToTenth(Math.max(0, nextEnd - defaultSpan));
+    const nextId = createClipId();
+    setClips((prev) => [...prev, { id: nextId, startSec: nextStart, endSec: nextEnd }]);
+    setSelectedClipId(nextId);
+  }, [currentTime, effectiveDuration, selectedClip]);
+
+  const handleRemoveClip = useCallback(
+    (clipId: string) => {
+      setClips((prev) => {
+        const next = prev.filter((clip) => clip.id !== clipId);
+        if (selectedClipId === clipId) {
+          setSelectedClipId(next[next.length - 1]?.id ?? null);
+        }
+        return next;
+      });
+    },
+    [selectedClipId],
+  );
 
   const handleClearRange = useCallback(() => {
-    setClipStartSec(null);
-    setClipEndSec(null);
+    setClips([]);
+    setSelectedClipId(null);
   }, []);
 
   const handleSubmit = useCallback(async () => {
@@ -153,12 +221,25 @@ export default function StudioEditScreen() {
     const trimmed = changes.trim();
     if (!trimmed || submitting) return;
 
+    const clipPayload = sortedClips.map((clip) => ({
+      startSec: clip.startSec,
+      endSec: clip.endSec,
+      label: formatClipRange(clip.startSec, clip.endSec),
+    }));
+    const clipStartSec =
+      clipPayload.length > 0 ? clipPayload[0].startSec : null;
+    const clipEndSec =
+      clipPayload.length > 0
+        ? Math.max(...clipPayload.map((clip) => clip.endSec))
+        : null;
+
     setSubmitting(true);
     setSubmitError(null);
     const result = await requestStudioChanges(cookieHeader, item.id, {
       changes: trimmed,
       clipStartSec,
       clipEndSec,
+      clips: clipPayload,
     });
     setSubmitting(false);
 
@@ -172,9 +253,8 @@ export default function StudioEditScreen() {
     }
 
     router.back();
-  }, [changes, clipEndSec, clipStartSec, cookieHeader, item, signOut, submitting]);
+  }, [changes, cookieHeader, item, signOut, sortedClips, submitting]);
 
-  const activeRangeLabel = formatClipRange(clipStartSec, clipEndSec);
   const canSubmit = changes.trim().length > 0 && !submitting;
 
   return (
@@ -265,18 +345,31 @@ export default function StudioEditScreen() {
                   ))}
                 </View>
 
-                {rangeStartRatio !== null && rangeEndRatio !== null ? (
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.rangeBar,
-                      {
-                        left: `${rangeStartRatio * 100}%`,
-                        width: `${Math.max(1, (rangeEndRatio - rangeStartRatio) * 100)}%`,
-                      },
-                    ]}
-                  />
-                ) : null}
+                {sortedClips.map((clip) => {
+                  const startRatio = Math.max(
+                    0,
+                    Math.min(1, clip.startSec / effectiveDuration),
+                  );
+                  const endRatio = Math.max(
+                    0,
+                    Math.min(1, clip.endSec / effectiveDuration),
+                  );
+                  const isSelected = clip.id === selectedClipId;
+                  return (
+                    <View
+                      key={clip.id}
+                      pointerEvents="none"
+                      style={[
+                        styles.rangeBar,
+                        isSelected && styles.rangeBarSelected,
+                        {
+                          left: `${startRatio * 100}%`,
+                          width: `${Math.max(1.5, (endRatio - startRatio) * 100)}%`,
+                        },
+                      ]}
+                    />
+                  );
+                })}
 
                 <View
                   pointerEvents="none"
@@ -295,16 +388,24 @@ export default function StudioEditScreen() {
                   <Text style={styles.clockText}>
                     {formatClock(currentTime)} / {formatClock(effectiveDuration)}
                   </Text>
-                  {activeRangeLabel ? (
+                  {sortedClips.length > 0 ? (
                     <View style={styles.rangePill}>
                       <Text style={styles.rangePillText}>
-                        {activeRangeLabel}
+                        {sortedClips.length}{" "}
+                        {sortedClips.length === 1 ? "clip" : "clips"}
                       </Text>
                     </View>
                   ) : null}
                 </View>
 
                 <View style={styles.rangeButtons}>
+                  <Pressable
+                    testID="studio-edit-add-clip"
+                    onPress={handleAddClip}
+                    style={[styles.chipButton, styles.chipButtonAccent]}
+                  >
+                    <Text style={styles.chipButtonText}>+ Add clip</Text>
+                  </Pressable>
                   <Pressable
                     testID="studio-edit-set-in"
                     onPress={handleSetIn}
@@ -321,19 +422,53 @@ export default function StudioEditScreen() {
                   </Pressable>
                   <Pressable
                     onPress={handleClearRange}
-                    disabled={clipStartSec === null && clipEndSec === null}
+                    disabled={sortedClips.length === 0}
                     style={[
                       styles.chipButton,
                       styles.chipButtonGhost,
-                      clipStartSec === null &&
-                        clipEndSec === null &&
-                        styles.chipDisabled,
+                      sortedClips.length === 0 && styles.chipDisabled,
                     ]}
                   >
                     <Text style={styles.chipButtonGhostText}>Clear</Text>
                   </Pressable>
                 </View>
               </View>
+
+              {sortedClips.length > 0 ? (
+                <View style={styles.clipsList}>
+                  {sortedClips.map((clip, idx) => {
+                    const isSelected = clip.id === selectedClipId;
+                    const label =
+                      formatClipRange(clip.startSec, clip.endSec) ??
+                      `${clip.startSec}s - ${clip.endSec}s`;
+                    return (
+                      <Pressable
+                        key={clip.id}
+                        onPress={() => {
+                          setSelectedClipId(clip.id);
+                          setCurrentTime(clip.startSec);
+                          playerRef.current?.seekTo(clip.startSec);
+                        }}
+                        style={[
+                          styles.clipRow,
+                          isSelected && styles.clipRowSelected,
+                        ]}
+                      >
+                        <Text style={styles.clipRowTitle}>
+                          Clip {idx + 1}: {label}
+                        </Text>
+                        <Pressable
+                          accessibilityLabel={`Remove clip ${idx + 1}`}
+                          onPress={() => handleRemoveClip(clip.id)}
+                          hitSlop={8}
+                        >
+                          <Ionicons name="close" size={16} color="#a1a1aa" />
+                        </Pressable>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
             </View>
 
             <View style={styles.formSection}>
@@ -361,7 +496,11 @@ export default function StudioEditScreen() {
                 {submitting ? (
                   <ActivityIndicator color="#ffffff" />
                 ) : (
-                  <Text style={styles.submitLabel}>Send to queue</Text>
+                  <Text style={styles.submitLabel}>
+                    {sortedClips.length > 0
+                      ? `Send to queue (${sortedClips.length} ${sortedClips.length === 1 ? "clip" : "clips"})`
+                      : "Send to queue"}
+                  </Text>
                 )}
               </Pressable>
             </View>
@@ -439,9 +578,8 @@ const styles = StyleSheet.create({
     paddingBottom: 32,
   },
   playerFrame: {
-    height: 260,
+    height: 400,
     width: "100%",
-    maxWidth: 320,
     alignSelf: "center",
     borderRadius: 14,
     overflow: "hidden",
@@ -453,7 +591,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   filmstrip: {
-    height: 52,
+    height: 58,
     borderRadius: radius.sm,
     backgroundColor: "#18181b",
     borderWidth: 1,
@@ -479,11 +617,15 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 2,
     bottom: 2,
-    backgroundColor: "rgba(47,122,69,0.34)",
+    backgroundColor: "rgba(251,191,36,0.22)",
     borderLeftWidth: 2,
     borderRightWidth: 2,
-    borderColor: "#4ade80",
+    borderColor: "rgba(251,191,36,0.7)",
     borderRadius: 4,
+  },
+  rangeBarSelected: {
+    backgroundColor: "rgba(251,191,36,0.36)",
+    borderColor: "#fbbf24",
   },
   playheadWrap: {
     position: "absolute",
@@ -501,12 +643,12 @@ const styles = StyleSheet.create({
     borderTopWidth: 8,
     borderLeftColor: "transparent",
     borderRightColor: "transparent",
-    borderTopColor: "#f8fafc",
+    borderTopColor: "#f43f5e",
   },
   playheadLine: {
     flex: 1,
     width: 2,
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#f43f5e",
   },
   timelineControls: {
     flexDirection: "row",
@@ -527,18 +669,19 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   rangePill: {
-    backgroundColor: "rgba(47,122,69,0.3)",
+    backgroundColor: "rgba(251,191,36,0.2)",
     borderRadius: 999,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
   rangePillText: {
-    color: "#86efac",
+    color: "#fde68a",
     fontSize: 11,
     fontWeight: "700",
   },
   rangeButtons: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 6,
   },
@@ -547,6 +690,11 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     paddingHorizontal: 10,
     paddingVertical: 6,
+  },
+  chipButtonAccent: {
+    backgroundColor: "rgba(251,191,36,0.22)",
+    borderWidth: 1,
+    borderColor: "rgba(251,191,36,0.45)",
   },
   chipButtonText: {
     color: "#fafafa",
@@ -565,6 +713,30 @@ const styles = StyleSheet.create({
   },
   chipDisabled: {
     opacity: 0.4,
+  },
+  clipsList: {
+    gap: 6,
+  },
+  clipRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#141417",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.1)",
+    borderRadius: radius.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  clipRowSelected: {
+    borderColor: "rgba(251,191,36,0.55)",
+    backgroundColor: "rgba(251,191,36,0.12)",
+  },
+  clipRowTitle: {
+    color: "#fafafa",
+    fontSize: 12,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   formSection: {
     gap: 12,

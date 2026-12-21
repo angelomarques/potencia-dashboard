@@ -24,6 +24,31 @@ export const REVIEW_FEED_STATUSES = [
   "changes_requested",
 ] as const satisfies readonly ContentStatus[];
 
+export const MAX_STUDIO_CLIPS = 50;
+
+export interface StudioClipSelection {
+  startSec: number;
+  endSec: number;
+  label?: string | null;
+}
+
+export interface NormalizedStudioClip {
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  label: string;
+}
+
+export function formatClipsSummary(
+  clips: readonly Pick<NormalizedStudioClip, "startSec" | "endSec" | "label">[],
+): string | null {
+  if (!clips.length) return null;
+  const parts = clips
+    .map((clip) => formatClipRange(clip.startSec, clip.endSec) ?? clip.label)
+    .filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
 export interface StudioFeedJobSummary {
   id: string;
   kind: string;
@@ -152,6 +177,7 @@ export function buildRequestChangesJobInput(args: {
   changes: string;
   clipStartSec: number | null;
   clipEndSec: number | null;
+  clips?: NormalizedStudioClip[];
   reviewMessageId: string;
   requestedBy: string;
 }): EnqueueJobInput {
@@ -163,9 +189,26 @@ export function buildRequestChangesJobInput(args: {
     reviewMessageId,
     requestedBy,
   } = args;
+  const clips = args.clips ?? [];
   const trimmedChanges = changes.trim();
-  const clipLabel = formatClipRange(clipStartSec, clipEndSec);
-  const titlePrefix = clipLabel ? `Edit (${clipLabel}): ` : "Edit: ";
+  const clipsSummary =
+    formatClipsSummary(clips) ?? formatClipRange(clipStartSec, clipEndSec);
+  const titlePrefix =
+    clips.length > 1 && clipsSummary
+      ? `Edit (${clips.length} clips: ${clipsSummary}): `
+      : clipsSummary
+        ? `Edit (${clipsSummary}): `
+        : "Edit: ";
+
+  const agentPrompt =
+    clips.length > 0
+      ? `Apply requested changes to "${item.title}" (contentItemId: ${item.id}, project: ${item.projectSlug}) on selected clips [${clips
+          .map(
+            (clip, idx) =>
+              `Clip ${idx + 1}: ${clip.label} (${clip.startSec}s-${clip.endSec}s)`,
+          )
+          .join("; ")}]: ${trimmedChanges}`
+      : `Apply requested changes to "${item.title}" (contentItemId: ${item.id}, project: ${item.projectSlug})${clipsSummary ? ` at ${clipsSummary}` : ""}: ${trimmedChanges}`;
 
   return {
     queueName: DEFAULT_QUEUE_NAME,
@@ -176,16 +219,17 @@ export function buildRequestChangesJobInput(args: {
     title: truncateJobTitle(`${titlePrefix}${item.title}`),
     payload: {
       kind: "prompt_edit",
-      scope: clipLabel ? "beat" : "project",
+      scope: clips.length > 0 || clipsSummary ? "beat" : "project",
       targetId: item.id,
-      targetLabel: clipLabel ? `${item.title} (${clipLabel})` : item.title,
+      targetLabel: clipsSummary ? `${item.title} (${clipsSummary})` : item.title,
       prompt: trimmedChanges,
-      agentPrompt: `Apply requested changes to "${item.title}" (contentItemId: ${item.id}, project: ${item.projectSlug})${clipLabel ? ` at ${clipLabel}` : ""}: ${trimmedChanges}`,
+      agentPrompt,
       syncToMcp: true,
       editRequestId: reviewMessageId,
       contentItemId: item.id,
       clipStartSec,
       clipEndSec,
+      clips,
       requestedBy,
     },
   };

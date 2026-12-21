@@ -414,7 +414,7 @@ function normalizeValidSeconds(val: number | null | undefined): number | null {
   return val;
 }
 
-function formatSecondsClock(seconds: number): string {
+export function formatSecondsClock(seconds: number): string {
   const rounded = Math.round(seconds * 100) / 100;
   const whole = Math.floor(rounded);
   const centis = Math.round((rounded - whole) * 100);
