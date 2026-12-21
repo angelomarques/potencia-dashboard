@@ -223,6 +223,34 @@ export type StudioContentListResponse = {
   storageConfigured: boolean;
 };
 
+export type UrgencyLevel = "critical" | "high" | "normal";
+
+export type UrgentCreationCandidate = {
+  projectSlug: string;
+  projectName: string;
+  period: PostingFrequencyPeriod;
+  targetCount: number;
+  nextDueDate: string;
+  daysUntilDue: number;
+  missingSlotsInHorizon: number;
+  missingOnDueDate: number;
+  scheduledForPeriod: number;
+  inFlightCount: number;
+  urgencyLevel: UrgencyLevel;
+  reason: string;
+};
+
+export type StudioUrgentResponse = {
+  candidates: UrgentCreationCandidate[];
+  storageConfigured: boolean;
+  todayIso: string;
+};
+
+export type StudioPushUrgentResponse = {
+  item: StudioContentItemDetail;
+  job: StudioQueueJob;
+};
+
 export type StudioScreenMode =
   | { kind: "feed" }
   | { kind: "info"; itemId: string };
@@ -535,6 +563,46 @@ export function upsertStudioFrequency(
 > {
   return studioRequest("/api/content/frequencies", cookieHeader, {
     method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export function fetchStudioUrgentCreations(
+  cookieHeader: string,
+  params?: {
+    projectSlug?: string;
+    today?: string;
+    horizonDays?: number;
+  },
+): Promise<ApiResult<StudioUrgentResponse>> {
+  const query = new URLSearchParams();
+  if (params?.projectSlug && params.projectSlug !== "all") {
+    query.set("projectSlug", params.projectSlug);
+  }
+  if (params?.today) {
+    query.set("today", params.today);
+  }
+  if (params?.horizonDays !== undefined) {
+    query.set("horizonDays", String(params.horizonDays));
+  }
+  const suffix = query.toString();
+  return studioRequest(
+    `/api/content/urgent${suffix ? `?${suffix}` : ""}`,
+    cookieHeader,
+  );
+}
+
+export function pushUrgentIdeaToQueue(
+  cookieHeader: string,
+  input: {
+    projectSlug: string;
+    dueDate: string;
+    title?: string;
+    notes?: string;
+  },
+): Promise<ApiResult<StudioPushUrgentResponse>> {
+  return studioRequest("/api/content/urgent", cookieHeader, {
+    method: "POST",
     body: JSON.stringify(input),
   });
 }
