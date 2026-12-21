@@ -160,6 +160,31 @@ export type StudioActionResponse = {
 
 export type StudioCalendarDayState = "covered" | "partial" | "missing";
 
+export type PostingFrequencyPeriod = "day" | "week";
+
+export type ProjectPostingFrequency = {
+  projectSlug: string;
+  targetCount: number;
+  period: PostingFrequencyPeriod;
+  updatedAt?: number;
+};
+
+export type ScheduleProjectGap = {
+  projectSlug: string;
+  projectName: string;
+  period: PostingFrequencyPeriod;
+  targetCount: number;
+  actualCount: number;
+  missingCount: number;
+  state: StudioCalendarDayState;
+};
+
+export type StudioFrequenciesResponse = {
+  frequencies: ProjectPostingFrequency[];
+  projects: { slug: string; name: string; tagline?: string }[];
+  storageConfigured: boolean;
+};
+
 export type StudioCalendarDay = {
   date: string;
   scheduledItems: StudioContentItemDetail[];
@@ -168,12 +193,14 @@ export type StudioCalendarDay = {
   targetCount: number;
   missingCount: number;
   state: StudioCalendarDayState;
+  projectGaps?: ScheduleProjectGap[];
 };
 
 export type StudioCalendarResult = {
   startDate: string;
   endDate: string;
   dailyTarget: number;
+  projectFrequencies?: ProjectPostingFrequency[];
   days: StudioCalendarDay[];
   totalDays: number;
   coveredDays: number;
@@ -186,6 +213,7 @@ export type StudioCalendarResult = {
 
 export type StudioCalendarResponse = {
   calendar: StudioCalendarResult;
+  frequencies?: ProjectPostingFrequency[];
   storageConfigured: boolean;
 };
 
@@ -483,5 +511,30 @@ export function scheduleStudioContentItem(
       scheduledFor: scheduledForMs,
       status: "scheduled",
     }),
+  });
+}
+
+export function fetchStudioFrequencies(
+  cookieHeader: string,
+): Promise<ApiResult<StudioFrequenciesResponse>> {
+  return studioRequest("/api/content/frequencies", cookieHeader);
+}
+
+export function upsertStudioFrequency(
+  cookieHeader: string,
+  input: {
+    projectSlug: string;
+    targetCount: number;
+    period: PostingFrequencyPeriod;
+  },
+): Promise<
+  ApiResult<{
+    frequency: ProjectPostingFrequency | null;
+    frequencies: ProjectPostingFrequency[];
+  }>
+> {
+  return studioRequest("/api/content/frequencies", cookieHeader, {
+    method: "PUT",
+    body: JSON.stringify(input),
   });
 }
