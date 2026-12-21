@@ -2,6 +2,11 @@ import "server-only";
 import { d1Batch, d1Query } from "@/lib/db/d1-http";
 import { listDashboardProjects } from "@/lib/projects/registry";
 import {
+  DEFAULT_PROJECT_POSTING_FREQUENCIES,
+  type PostingFrequencyPeriod,
+  type ProjectPostingFrequency,
+} from "./calendar";
+import {
   computeEngagementRatePercent,
   dedupeLatestInsights,
 } from "./insights";
@@ -194,6 +199,13 @@ type InsightDbRow = {
   created_at: number;
 };
 
+type ContentProjectFrequencyDbRow = {
+  project_slug: string;
+  target_count: number;
+  period: string;
+  updated_at: number;
+};
+
 export interface ContentProjectOption {
   slug: string;
   name: string;
@@ -383,6 +395,21 @@ export async function ensureContentSchema(): Promise<void> {
     },
     {
       sql: `CREATE INDEX IF NOT EXISTS idx_content_skills_scope ON content_skills(scope)`,
+    },
+    {
+      sql: `CREATE TABLE IF NOT EXISTS content_project_frequencies (
+        project_slug TEXT PRIMARY KEY NOT NULL,
+        target_count INTEGER NOT NULL DEFAULT 1,
+        period TEXT NOT NULL DEFAULT 'day' CHECK (period IN ('day', 'week')),
+        updated_by TEXT REFERENCES user(id) ON DELETE SET NULL,
+        updated_at INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
+      )`,
+    },
+    {
+      sql: `INSERT OR IGNORE INTO content_project_frequencies (project_slug, target_count, period) VALUES
+        ('empire-oddities', 2, 'day'),
+        ('fashion-kingdom', 2, 'day'),
+        ('beyond-maps', 2, 'week')`,
     },
   ]);
 
@@ -2316,4 +2343,91 @@ export async function deleteContentSkill(
 
   await d1Query(`DELETE FROM content_skills WHERE id = ?`, [existing.id]);
   return { id: existing.id };
+}
+
+function mapProjectFrequencyRow(
+  row: ContentProjectFrequencyDbRow,
+): ProjectPostingFrequency {
+  return {
+    projectSlug: row.project_slug,
+    targetCount: Number(row.target_count),
+    period: row.period === "week" ? "week" : "day",
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+export async function listProjectPostingFrequencies(
+  projectSlug?: string,
+): Promise<ProjectPostingFrequency[]> {
+  const normalizedSlug =
+    projectSlug && projectSlug.trim() && projectSlug.trim() !== "all"
+      ? projectSlug.trim()
+      : undefined;
+
+  if (!contentStorageConfigured()) {
+    const defaults = DEFAULT_PROJECT_POSTING_FREQUENCIES.map((freq) => ({
+      ...freq,
+    }));
+    return normalizedSlug
+      ? defaults.filter((freq) => freq.projectSlug === normalizedSlug)
+      : defaults;
+  }
+
+  await ensureContentSchema();
+
+  const { results } = normalizedSlug
+    ? await d1Query<ContentProjectFrequencyDbRow>(
+        `SELECT project_slug, target_count, period, updated_at
+         FROM content_project_frequencies
+         WHERE project_slug = ?
+         ORDER BY project_slug ASC`,
+        [normalizedSlug],
+      )
+    : await d1Query<ContentProjectFrequencyDbRow>(
+        `SELECT project_slug, target_count, period, updated_at
+         FROM content_project_frequencies
+         ORDER BY project_slug ASC`,
+      );
+
+  return results.map(mapProjectFrequencyRow);
+}
+
+export async function upsertProjectPostingFrequency(
+  input: {
+    projectSlug: string;
+    targetCount: number;
+    period: PostingFrequencyPeriod;
+  },
+  userId?: string | null,
+): Promise<ProjectPostingFrequency | null> {
+  await ensureContentSchema();
+
+  const projectSlug = input.projectSlug.trim();
+  if (input.targetCount === 0) {
+    await d1Query(
+      `DELETE FROM content_project_frequencies WHERE project_slug = ?`,
+      [projectSlug],
+    );
+    return null;
+  }
+
+  const now = Date.now();
+  await d1Query(
+    `INSERT INTO content_project_frequencies (
+      project_slug, target_count, period, updated_by, updated_at
+    ) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(project_slug) DO UPDATE SET
+      target_count = excluded.target_count,
+      period = excluded.period,
+      updated_by = excluded.updated_by,
+      updated_at = excluded.updated_at`,
+    [projectSlug, input.targetCount, input.period, userId ?? null, now],
+  );
+
+  return {
+    projectSlug,
+    targetCount: input.targetCount,
+    period: input.period,
+    updatedAt: now,
+  };
 }
