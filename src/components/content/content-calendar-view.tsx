@@ -1,9 +1,16 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,6 +40,10 @@ import {
   type ContentItemWithStats,
 } from "@/lib/content/types";
 import type { ContentProjectOption } from "@/lib/content/repo";
+import type {
+  UrgencyLevel,
+  UrgentCreationCandidate,
+} from "@/lib/content/urgent";
 import {
   AlertTriangle,
   CalendarCheck2,
@@ -41,10 +52,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Flame,
+  Loader2,
   Plus,
+  Send,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { toast } from "sonner";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -80,12 +95,27 @@ function formatIsoDateHeading(isoDate: string): string {
   );
 }
 
+const URGENCY_BADGE_CLASSES: Record<UrgencyLevel, string> = {
+  critical:
+    "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold",
+  high: "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium",
+  normal:
+    "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+};
+
+function formatUrgencyBadgeLabel(daysUntilDue: number): string {
+  if (daysUntilDue <= 0) return "Today";
+  if (daysUntilDue === 1) return "Tomorrow";
+  return `In ${daysUntilDue}d`;
+}
+
 interface ContentCalendarViewProps {
   items: ContentItemWithStats[];
   projects: ContentProjectOption[];
   storageConfigured: boolean;
   dailyTarget: number;
   nowMs: number;
+  projectFilter?: string;
   projectFrequencies?: ProjectPostingFrequency[];
   allProjectFrequencies?: ProjectPostingFrequency[];
   onDailyTargetChange: (nextTarget: number) => void;
@@ -97,6 +127,7 @@ interface ContentCalendarViewProps {
     targetCount: number;
     period: PostingFrequencyPeriod;
   }) => Promise<void>;
+  onUrgentIdeaQueued?: () => void | Promise<void>;
 }
 
 export function ContentCalendarView({
@@ -105,6 +136,7 @@ export function ContentCalendarView({
   storageConfigured,
   dailyTarget,
   nowMs,
+  projectFilter,
   projectFrequencies = [],
   allProjectFrequencies,
   onDailyTargetChange,
@@ -112,6 +144,7 @@ export function ContentCalendarView({
   onScheduleItem,
   onCreateForDate,
   onSaveProjectFrequency,
+  onUrgentIdeaQueued,
 }: ContentCalendarViewProps) {
   const initialDate = useMemo(() => new Date(nowMs), [nowMs]);
   const [viewYear, setViewYear] = useState(() => initialDate.getFullYear());
@@ -124,6 +157,15 @@ export function ContentCalendarView({
   const [frequencyDrafts, setFrequencyDrafts] = useState<
     Record<string, { targetCount: string; period: PostingFrequencyPeriod }>
   >({});
+  const [urgentOpen, setUrgentOpen] = useState(false);
+  const [urgentLoading, setUrgentLoading] = useState(false);
+  const [urgentError, setUrgentError] = useState<string | null>(null);
+  const [urgentCandidates, setUrgentCandidates] = useState<
+    UrgentCreationCandidate[]
+  >([]);
+  const [urgentNotes, setUrgentNotes] = useState("");
+  const [pushingSlug, setPushingSlug] = useState<string | null>(null);
+  const urgentRequestIdRef = useRef(0);
 
   const todayIso = useMemo(() => {
     const d = new Date(nowMs);
@@ -314,6 +356,90 @@ export function ContentCalendarView({
     }
   };
 
+  const fetchUrgentCandidates = useCallback(async () => {
+    const requestId = ++urgentRequestIdRef.current;
+    setUrgentLoading(true);
+    setUrgentError(null);
+    try {
+      const params = new URLSearchParams({ today: todayIso });
+      if (projectFilter && projectFilter !== "all") {
+        params.set("projectSlug", projectFilter);
+      }
+      const res = await fetch(`/api/content/urgent?${params.toString()}`, {
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (requestId !== urgentRequestIdRef.current) return;
+      if (!res.ok) {
+        throw new Error(
+          typeof data?.error === "string"
+            ? data.error
+            : "Failed to load urgent creations",
+        );
+      }
+      setUrgentCandidates(
+        Array.isArray(data?.candidates)
+          ? (data.candidates as UrgentCreationCandidate[])
+          : [],
+      );
+    } catch (err) {
+      if (requestId !== urgentRequestIdRef.current) return;
+      const msg =
+        err instanceof Error ? err.message : "Failed to load urgent creations";
+      setUrgentError(msg);
+    } finally {
+      if (requestId === urgentRequestIdRef.current) {
+        setUrgentLoading(false);
+      }
+    }
+  }, [todayIso, projectFilter]);
+
+  const handleUrgentOpenChange = (open: boolean) => {
+    setUrgentOpen(open);
+    if (open) {
+      void fetchUrgentCandidates();
+    } else {
+      urgentRequestIdRef.current += 1;
+    }
+  };
+
+  const handlePushUrgentIdea = async (candidate: UrgentCreationCandidate) => {
+    if (!storageConfigured) return;
+    setPushingSlug(candidate.projectSlug);
+    try {
+      const trimmedNotes = urgentNotes.trim();
+      const res = await fetch("/api/content/urgent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectSlug: candidate.projectSlug,
+          dueDate: candidate.nextDueDate,
+          ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof data?.error === "string"
+            ? data.error
+            : "Failed to queue video idea",
+        );
+      }
+      toast.success(
+        `Queued video idea for ${candidate.projectName} (${candidate.nextDueDate})`,
+      );
+      setUrgentNotes("");
+      await fetchUrgentCandidates();
+      await onUrgentIdeaQueued?.();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to queue video idea",
+      );
+    } finally {
+      setPushingSlug(null);
+    }
+  };
+
   return (
     <div className="space-y-4" data-testid="content-calendar-view">
       {/* Top Controls & Summary Strip */}
@@ -421,6 +547,18 @@ export function ContentCalendarView({
               </SelectContent>
             </Select>
           </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 px-2.5 text-xs border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+            onClick={() => handleUrgentOpenChange(true)}
+            data-testid="calendar-urgent-button"
+          >
+            <Flame className="h-3.5 w-3.5" />
+            Urgent to Create
+          </Button>
         </div>
       </div>
 
@@ -934,6 +1072,111 @@ export function ContentCalendarView({
           )}
         </div>
       </div>
+
+      <Dialog open={urgentOpen} onOpenChange={handleUrgentOpenChange}>
+        <DialogContent
+          className="sm:max-w-xl"
+          data-testid="calendar-urgent-dialog"
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Flame className="h-4 w-4 text-rose-500" />
+              Urgent to Create
+            </DialogTitle>
+            <DialogDescription>
+              Most urgent uncovered publish dates per project
+              {projectFilter && projectFilter !== "all"
+                ? ` for ${projectNameBySlug.get(projectFilter) ?? projectFilter}`
+                : ""}
+              . Push an idea directly to the studio queue.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <Input
+              value={urgentNotes}
+              onChange={(e) => setUrgentNotes(e.target.value)}
+              placeholder="Optional idea angle or topic..."
+              maxLength={2000}
+              disabled={!storageConfigured || pushingSlug !== null}
+              className="h-9 text-xs"
+              data-testid="calendar-urgent-notes"
+            />
+
+            {urgentLoading && urgentCandidates.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border/80 py-8 text-xs text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Checking upcoming publish gaps...
+              </div>
+            ) : urgentError ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+                <span>{urgentError}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs shrink-0"
+                  onClick={() => void fetchUrgentCandidates()}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : urgentCandidates.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border/80 px-4 py-8 text-center text-xs text-muted-foreground">
+                All tracked projects are covered for the next 14 days.
+              </div>
+            ) : (
+              <div className="max-h-[60vh] space-y-2 overflow-y-auto pr-0.5">
+                {urgentCandidates.map((c) => {
+                  const isPushing = pushingSlug === c.projectSlug;
+                  return (
+                    <div
+                      key={c.projectSlug}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 p-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-foreground">
+                            {c.projectName}
+                          </span>
+                          <Badge
+                            variant="outline"
+                            className={`h-5 px-1.5 text-[10px] ${URGENCY_BADGE_CLASSES[c.urgencyLevel]}`}
+                          >
+                            {formatUrgencyBadgeLabel(c.daysUntilDue)}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {c.reason}
+                          {c.inFlightCount > 0
+                            ? ` · ${c.inFlightCount} in flight`
+                            : ""}
+                        </p>
+                      </div>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={!storageConfigured || pushingSlug !== null}
+                        onClick={() => void handlePushUrgentIdea(c)}
+                        className="h-8 gap-1.5 px-3 text-xs shrink-0"
+                        data-testid={`calendar-urgent-push-${c.projectSlug}`}
+                      >
+                        {isPushing ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Send className="h-3.5 w-3.5" />
+                        )}
+                        {isPushing ? "Pushing..." : "Push idea to queue"}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

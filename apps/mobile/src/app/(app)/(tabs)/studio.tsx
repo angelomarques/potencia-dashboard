@@ -3,11 +3,15 @@ import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { Card, ErrorBanner, Screen } from "../../../components/ui";
@@ -16,16 +20,19 @@ import {
   fetchStudioCalendar,
   fetchStudioFeed,
   fetchStudioReadyItems,
+  fetchStudioUrgentCreations,
   formatCalendarMonthTitle,
   formatLocalIsoDate,
   formatStudioStatus,
   getCalendarMondayLeadPadding,
   getCalendarMonthRange,
+  pushUrgentIdeaToQueue,
   scheduleStudioContentItem,
   toCalendarDateMiddayUtcMs,
   type StudioCalendarDay,
   type StudioCalendarResult,
   type StudioContentItemDetail,
+  type UrgentCreationCandidate,
 } from "../../../lib/studio-api";
 import { colors, radius, space } from "../../../lib/theme";
 
@@ -47,6 +54,18 @@ function statusDotColor(status: string): string {
     default:
       return colors.muted;
   }
+}
+
+function formatUrgentDueLabel(candidate: UrgentCreationCandidate): string {
+  if (candidate.daysUntilDue <= 0) return "Due today";
+  if (candidate.daysUntilDue === 1) return "Due tomorrow";
+  return `Due ${candidate.nextDueDate}`;
+}
+
+function formatUrgentPillLabel(daysUntilDue: number): string {
+  if (daysUntilDue <= 0) return "Today";
+  if (daysUntilDue === 1) return "Tomorrow";
+  return `In ${daysUntilDue}d`;
 }
 
 function formatReadableDay(isoDate: string): string {
@@ -74,18 +93,27 @@ export default function StudioCalendarScreen() {
 
   const [calendar, setCalendar] = useState<StudioCalendarResult | null>(null);
   const [storageConfigured, setStorageConfigured] = useState(true);
+  const [urgentStorageConfigured, setUrgentStorageConfigured] = useState(true);
   const [projects, setProjects] = useState<{ slug: string; name: string }[]>(
     [],
   );
   const [readyItems, setReadyItems] = useState<StudioContentItemDetail[]>([]);
   const [pendingCount, setPendingCount] = useState<number | null>(null);
+  const [urgentCandidates, setUrgentCandidates] = useState<
+    UrgentCreationCandidate[]
+  >([]);
+  const [urgentLoaded, setUrgentLoaded] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [urgentError, setUrgentError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [schedulingId, setSchedulingId] = useState<string | null>(null);
   const [assignPickerOpen, setAssignPickerOpen] = useState(false);
+  const [urgentModalOpen, setUrgentModalOpen] = useState(false);
+  const [urgentNotes, setUrgentNotes] = useState("");
+  const [pushingSlug, setPushingSlug] = useState<string | null>(null);
 
   const fetchSeqRef = useRef(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,24 +156,31 @@ export default function StudioCalendarScreen() {
         setLoading(true);
       }
       setError(null);
+      setUrgentError(null);
 
-      const [calResult, readyResult, feedResult] = await Promise.all([
-        fetchStudioCalendar(cookieHeader, {
-          startDate,
-          endDate,
-          dailyTarget,
-          projectSlug: projectFilter,
-        }),
-        fetchStudioReadyItems(cookieHeader, projectFilter),
-        fetchStudioFeed(cookieHeader, "review"),
-      ]);
+      const [calResult, readyResult, feedResult, urgentResult] =
+        await Promise.all([
+          fetchStudioCalendar(cookieHeader, {
+            startDate,
+            endDate,
+            dailyTarget,
+            projectSlug: projectFilter,
+          }),
+          fetchStudioReadyItems(cookieHeader, projectFilter),
+          fetchStudioFeed(cookieHeader, "review"),
+          fetchStudioUrgentCreations(cookieHeader, {
+            projectSlug: projectFilter,
+            today: todayIso,
+          }),
+        ]);
 
       if (seq !== fetchSeqRef.current) return;
 
       if (
         (!calResult.ok && calResult.status === 401) ||
         (!readyResult.ok && readyResult.status === 401) ||
-        (!feedResult.ok && feedResult.status === 401)
+        (!feedResult.ok && feedResult.status === 401) ||
+        (!urgentResult.ok && urgentResult.status === 401)
       ) {
         setLoading(false);
         setRefreshing(false);
@@ -176,10 +211,26 @@ export default function StudioCalendarScreen() {
         }
       }
 
+      if (urgentResult.ok) {
+        setUrgentCandidates(urgentResult.data.candidates);
+        setUrgentStorageConfigured(urgentResult.data.storageConfigured);
+        setUrgentLoaded(true);
+      } else {
+        setUrgentError(urgentResult.error);
+      }
+
       setLoading(false);
       setRefreshing(false);
     },
-    [cookieHeader, dailyTarget, endDate, projectFilter, signOut, startDate],
+    [
+      cookieHeader,
+      dailyTarget,
+      endDate,
+      projectFilter,
+      signOut,
+      startDate,
+      todayIso,
+    ],
   );
 
   useFocusEffect(
@@ -301,6 +352,48 @@ export default function StudioCalendarScreen() {
     [cookieHeader, loadData, schedulingId, showToast, signOut],
   );
 
+  const handlePushUrgentIdea = useCallback(
+    async (candidate: UrgentCreationCandidate) => {
+      if (pushingSlug || !urgentStorageConfigured) return;
+      setPushingSlug(candidate.projectSlug);
+      setUrgentError(null);
+
+      const trimmedNotes = urgentNotes.trim();
+      const result = await pushUrgentIdeaToQueue(cookieHeader, {
+        projectSlug: candidate.projectSlug,
+        dueDate: candidate.nextDueDate,
+        ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+      });
+      setPushingSlug(null);
+
+      if (!result.ok) {
+        if (result.status === 401) {
+          setUrgentModalOpen(false);
+          signOut();
+          return;
+        }
+        setUrgentError(result.error);
+        return;
+      }
+
+      setUrgentNotes("");
+      showToast(`Idea queued for ${candidate.projectName}`);
+      void loadData("refresh");
+    },
+    [
+      cookieHeader,
+      loadData,
+      pushingSlug,
+      showToast,
+      signOut,
+      urgentNotes,
+      urgentStorageConfigured,
+    ],
+  );
+
+  const topUrgent = urgentCandidates[0] ?? null;
+  const topUrgentIsCritical = topUrgent?.urgencyLevel === "critical";
+
   return (
     <Screen style={styles.screen}>
       <ScrollView
@@ -350,6 +443,91 @@ export default function StudioCalendarScreen() {
             </View>
             <Text style={styles.pendingSubtitle}>
               Review, like, edit, or inspect video info
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
+        </Pressable>
+
+        {/* Urgent to Create Card */}
+        <Pressable
+          testID="studio-urgent-button"
+          accessibilityRole="button"
+          accessibilityLabel="Open urgent videos to create"
+          onPress={() => {
+            setUrgentError(null);
+            setUrgentModalOpen(true);
+          }}
+          style={({ pressed }) => [
+            styles.urgentBanner,
+            topUrgent
+              ? topUrgentIsCritical
+                ? styles.urgentBannerCritical
+                : styles.urgentBannerHigh
+              : styles.urgentBannerClear,
+            pressed && styles.pressed,
+          ]}
+        >
+          <View
+            style={[
+              styles.urgentIconWrap,
+              topUrgent
+                ? topUrgentIsCritical
+                  ? styles.urgentIconCritical
+                  : styles.urgentIconHigh
+                : styles.urgentIconClear,
+            ]}
+          >
+            <Ionicons
+              name={topUrgent ? "flame" : "checkmark-circle"}
+              size={22}
+              color={
+                topUrgent
+                  ? topUrgentIsCritical
+                    ? "#be123c"
+                    : "#b45309"
+                  : "#047857"
+              }
+            />
+          </View>
+          <View style={styles.pendingCopy}>
+            <View style={styles.pendingTitleRow}>
+              <Text style={styles.pendingTitle}>Urgent to Create</Text>
+              {urgentLoaded ? (
+                <View
+                  style={[
+                    styles.pendingCountPill,
+                    topUrgent
+                      ? topUrgentIsCritical
+                        ? styles.statMissing
+                        : styles.statPartial
+                      : styles.statCovered,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.pendingCountText,
+                      topUrgent
+                        ? topUrgentIsCritical
+                          ? styles.statMissingText
+                          : styles.statPartialText
+                        : styles.statCoveredText,
+                    ]}
+                  >
+                    {urgentCandidates.length > 0
+                      ? `${urgentCandidates.length} ${
+                          urgentCandidates.length === 1 ? "project" : "projects"
+                        }`
+                      : "Caught up"}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Text numberOfLines={1} style={styles.pendingSubtitle}>
+              {topUrgent
+                ? `#1: ${topUrgent.projectName} · ${formatUrgentDueLabel(topUrgent)}`
+                : urgentLoaded
+                  ? "All posting targets covered for 14 days"
+                  : "Checking upcoming posting targets..."}
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={20} color={colors.muted} />
@@ -968,6 +1146,191 @@ export default function StudioCalendarScreen() {
           )}
         </Card>
       </ScrollView>
+
+      {/* Urgent to Create Modal */}
+      <Modal
+        visible={urgentModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setUrgentModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss urgent creations modal"
+            style={[StyleSheet.absoluteFill, styles.modalBackdrop]}
+            onPress={() => setUrgentModalOpen(false)}
+          />
+          <View testID="studio-urgent-modal" style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalHeaderCopy}>
+                <Text style={styles.modalTitle}>Urgent to Create</Text>
+                <Text style={styles.modalSubtitle}>
+                  Closest uncovered publish slots per project
+                </Text>
+              </View>
+              <Pressable
+                testID="studio-urgent-close"
+                accessibilityRole="button"
+                accessibilityLabel="Close urgent to create"
+                onPress={() => setUrgentModalOpen(false)}
+                style={styles.modalCloseBtn}
+              >
+                <Ionicons name="close" size={20} color={colors.foreground} />
+              </Pressable>
+            </View>
+
+            {toast ? (
+              <View style={styles.toast}>
+                <Ionicons
+                  name="checkmark-circle"
+                  size={16}
+                  color={colors.primary}
+                />
+                <Text style={styles.toastText}>{toast}</Text>
+              </View>
+            ) : null}
+
+            <ErrorBanner message={urgentError} />
+
+            {!urgentStorageConfigured ? (
+              <View style={styles.modalNotice}>
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={16}
+                  color="#b45309"
+                />
+                <Text style={styles.modalNoticeText}>
+                  Database storage is not configured. Pushing ideas is disabled.
+                </Text>
+              </View>
+            ) : null}
+
+            <TextInput
+              testID="studio-urgent-notes"
+              value={urgentNotes}
+              onChangeText={setUrgentNotes}
+              placeholder="Optional idea angle or topic..."
+              placeholderTextColor={colors.muted}
+              editable={!pushingSlug}
+              returnKeyType="done"
+              style={styles.urgentNotesInput}
+            />
+
+            <ScrollView
+              contentContainerStyle={styles.urgentList}
+              keyboardShouldPersistTaps="handled"
+            >
+              {urgentCandidates.length === 0 ? (
+                <View style={styles.urgentEmptyBox}>
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={28}
+                    color="#047857"
+                  />
+                  <Text style={styles.urgentEmptyTitle}>All caught up</Text>
+                  <Text style={styles.emptyDayText}>
+                    All posting targets covered for 14 days.
+                  </Text>
+                </View>
+              ) : (
+                urgentCandidates.map((candidate) => {
+                  const isPushing = pushingSlug === candidate.projectSlug;
+                  const isDisabled =
+                    Boolean(pushingSlug) || !urgentStorageConfigured;
+                  const isCritical = candidate.urgencyLevel === "critical";
+                  const isHigh = candidate.urgencyLevel === "high";
+                  return (
+                    <View
+                      key={candidate.projectSlug}
+                      testID={`studio-urgent-item-${candidate.projectSlug}`}
+                      style={styles.urgentCard}
+                    >
+                      <View style={styles.urgentCardTop}>
+                        <Text
+                          numberOfLines={1}
+                          style={styles.urgentProjectName}
+                        >
+                          {candidate.projectName}
+                        </Text>
+                        <View
+                          style={[
+                            styles.statPill,
+                            isCritical
+                              ? styles.statMissing
+                              : isHigh
+                                ? styles.statPartial
+                                : styles.statNeutral,
+                          ]}
+                        >
+                          <Text
+                            style={
+                              isCritical
+                                ? styles.statMissingText
+                                : isHigh
+                                  ? styles.statPartialText
+                                  : styles.statNeutralText
+                            }
+                          >
+                            {formatUrgentPillLabel(candidate.daysUntilDue)}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <Text style={styles.urgentReason}>
+                        {candidate.reason}
+                      </Text>
+
+                      {candidate.inFlightCount > 0 ? (
+                        <View style={styles.urgentMetaRow}>
+                          <View style={styles.inFlightPill}>
+                            <Text style={styles.inFlightText}>
+                              {candidate.inFlightCount} in flight
+                            </Text>
+                          </View>
+                        </View>
+                      ) : null}
+
+                      <Pressable
+                        testID={`studio-urgent-push-${candidate.projectSlug}`}
+                        accessibilityRole="button"
+                        disabled={isDisabled}
+                        onPress={() => void handlePushUrgentIdea(candidate)}
+                        style={({ pressed }) => [
+                          styles.urgentPushBtn,
+                          isDisabled && styles.disabled,
+                          pressed && !isDisabled && styles.pressed,
+                        ]}
+                      >
+                        {isPushing ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={colors.primaryForeground}
+                          />
+                        ) : (
+                          <>
+                            <Ionicons
+                              name="add-circle-outline"
+                              size={16}
+                              color={colors.primaryForeground}
+                            />
+                            <Text style={styles.urgentPushBtnText}>
+                              Push idea to queue
+                            </Text>
+                          </>
+                        )}
+                      </Pressable>
+                    </View>
+                  );
+                })
+              )}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </Screen>
   );
 }
@@ -1043,6 +1406,192 @@ const styles = StyleSheet.create({
   },
   pendingCountTextActive: {
     color: colors.primary,
+  },
+  urgentBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
+    backgroundColor: colors.card,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: space.md,
+  },
+  urgentBannerCritical: {
+    borderColor: "#fecdd3",
+  },
+  urgentBannerHigh: {
+    borderColor: "#fde68a",
+  },
+  urgentBannerClear: {
+    borderColor: colors.border,
+  },
+  urgentIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  urgentIconCritical: {
+    backgroundColor: "#fff1f2",
+  },
+  urgentIconHigh: {
+    backgroundColor: "#fffbeb",
+  },
+  urgentIconClear: {
+    backgroundColor: "#ecfdf5",
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  modalBackdrop: {
+    backgroundColor: "rgba(20, 20, 20, 0.45)",
+  },
+  modalSheet: {
+    backgroundColor: colors.card,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: space.md,
+    paddingBottom: space.lg,
+    gap: space.sm,
+    maxHeight: "85%",
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.sm,
+  },
+  modalHeaderCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: colors.foreground,
+  },
+  modalSubtitle: {
+    fontSize: 12,
+    color: colors.muted,
+  },
+  modalCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  modalNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#fffbeb",
+    borderWidth: 1,
+    borderColor: "#fde68a",
+    borderRadius: radius.md,
+    paddingHorizontal: space.sm,
+    paddingVertical: 8,
+  },
+  modalNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    color: "#b45309",
+    fontWeight: "600",
+  },
+  urgentNotesInput: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.background,
+    paddingHorizontal: space.sm,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: colors.foreground,
+  },
+  urgentList: {
+    gap: space.sm,
+    paddingBottom: space.xs,
+  },
+  urgentEmptyBox: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: "#a7f3d0",
+    backgroundColor: "#ecfdf5",
+    padding: space.lg,
+    alignItems: "center",
+    gap: 6,
+  },
+  urgentEmptyTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#047857",
+  },
+  urgentCard: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    padding: 12,
+    gap: 8,
+  },
+  urgentCardTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  urgentProjectName: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: "700",
+    color: colors.foreground,
+  },
+  urgentReason: {
+    fontSize: 13,
+    color: colors.muted,
+    lineHeight: 18,
+  },
+  urgentMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  inFlightPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  inFlightText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: colors.muted,
+  },
+  urgentPushBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderRadius: radius.sm,
+    backgroundColor: colors.primary,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    minHeight: 40,
+  },
+  urgentPushBtnText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: colors.primaryForeground,
   },
   toast: {
     flexDirection: "row",
