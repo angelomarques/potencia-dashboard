@@ -299,38 +299,49 @@ export function ContentStudioDashboard({
   );
 
   // Handlers
-  const handleRefresh = async () => {
-    if (!initialStorageConfigured) return;
-    setRefreshing(true);
-    try {
-      const [contentRes, insightsRes, frequenciesRes] = await Promise.all([
-        fetch("/api/content", { cache: "no-store" }),
-        fetch("/api/content/insights", { cache: "no-store" }),
-        fetch("/api/content/frequencies", { cache: "no-store" }),
-      ]);
-      const contentData = await contentRes.json().catch(() => ({}));
-      if (!contentRes.ok) {
-        throw new Error(contentData?.error || "Failed to refresh content");
+  const syncContentStudio = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      if (!initialStorageConfigured) return;
+      if (!silent) setRefreshing(true);
+      try {
+        const [contentRes, insightsRes, frequenciesRes] = await Promise.all([
+          fetch("/api/content", { cache: "no-store" }),
+          fetch("/api/content/insights", { cache: "no-store" }),
+          fetch("/api/content/frequencies", { cache: "no-store" }),
+        ]);
+        const contentData = await contentRes.json().catch(() => ({}));
+        if (!contentRes.ok) {
+          throw new Error(contentData?.error || "Failed to refresh content");
+        }
+        const insightsData = await insightsRes.json().catch(() => ({}));
+        const frequenciesData = await frequenciesRes.json().catch(() => ({}));
+        if (Array.isArray(contentData.items)) setItems(contentData.items);
+        if (Array.isArray(contentData.projects))
+          setProjects(contentData.projects);
+        if (insightsRes.ok && Array.isArray(insightsData.insights)) {
+          setInsights(insightsData.insights);
+        }
+        if (frequenciesRes.ok && Array.isArray(frequenciesData.frequencies)) {
+          setProjectFrequencies(
+            frequenciesData.frequencies as ProjectPostingFrequency[],
+          );
+        }
+        if (!silent) toast.success("Content Studio synced");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to refresh");
+      } finally {
+        if (!silent) setRefreshing(false);
       }
-      const insightsData = await insightsRes.json().catch(() => ({}));
-      const frequenciesData = await frequenciesRes.json().catch(() => ({}));
-      if (Array.isArray(contentData.items)) setItems(contentData.items);
-      if (Array.isArray(contentData.projects)) setProjects(contentData.projects);
-      if (insightsRes.ok && Array.isArray(insightsData.insights)) {
-        setInsights(insightsData.insights);
-      }
-      if (frequenciesRes.ok && Array.isArray(frequenciesData.frequencies)) {
-        setProjectFrequencies(
-          frequenciesData.frequencies as ProjectPostingFrequency[],
-        );
-      }
-      toast.success("Content Studio synced");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to refresh");
-    } finally {
-      setRefreshing(false);
-    }
-  };
+    },
+    [initialStorageConfigured],
+  );
+
+  const handleRefresh = () => syncContentStudio();
+
+  const handleUrgentIdeaQueued = useCallback(
+    () => syncContentStudio({ silent: true }),
+    [syncContentStudio],
+  );
 
   const handleCreateItem = async (input: CreateContentItemInput) => {
     const res = await fetch("/api/content", {
@@ -1010,6 +1021,7 @@ export function ContentStudioDashboard({
             storageConfigured={initialStorageConfigured}
             dailyTarget={dailyTarget}
             nowMs={nowMs}
+            projectFilter={projectFilter}
             projectFrequencies={projectScopedFrequencies}
             allProjectFrequencies={projectFrequencies}
             onDailyTargetChange={setDailyTarget}
@@ -1022,6 +1034,7 @@ export function ContentStudioDashboard({
               })
             }
             onSaveProjectFrequency={handleSaveProjectFrequency}
+            onUrgentIdeaQueued={handleUrgentIdeaQueued}
           />
         ) : (
           <ContentInsightsView
