@@ -1,6 +1,8 @@
 import "server-only";
 import { d1Batch, d1Query } from "@/lib/db/d1-http";
 import { listDashboardProjects } from "@/lib/projects/registry";
+import { deleteR2Object } from "@/lib/r2/client";
+import { r2Configured } from "@/lib/r2/config";
 import {
   DEFAULT_PROJECT_POSTING_FREQUENCIES,
   type PostingFrequencyPeriod,
@@ -991,6 +993,53 @@ export async function getContentItemById(
   return results[0] ? mapContentItemRow(results[0]) : null;
 }
 
+function extractContentMediaR2Key(mediaUrl: string | null): string | null {
+  if (!mediaUrl) return null;
+  const trimmed = mediaUrl.trim();
+  if (!trimmed.startsWith("/api/content/media")) return null;
+  try {
+    const parsed = new URL(trimmed, "http://localhost");
+    if (parsed.pathname !== "/api/content/media") return null;
+    const key = parsed.searchParams.get("key")?.trim();
+    return key || null;
+  } catch {
+    return null;
+  }
+}
+
+async function cleanupR2MediaForNativeSchedule(opts: {
+  nextR2Key: string | null;
+  nextMediaUrl: string | null;
+  existingR2Key?: string | null;
+  existingMediaUrl?: string | null;
+}): Promise<{ r2Key: string | null; mediaUrl: string | null }> {
+  const keysToDelete = new Set<string>();
+  for (const candidate of [
+    opts.nextR2Key,
+    opts.existingR2Key,
+    extractContentMediaR2Key(opts.nextMediaUrl),
+    extractContentMediaR2Key(opts.existingMediaUrl ?? null),
+  ]) {
+    if (candidate && candidate.trim()) {
+      keysToDelete.add(candidate.trim());
+    }
+  }
+
+  if (keysToDelete.size > 0 && r2Configured()) {
+    for (const key of keysToDelete) {
+      await deleteR2Object(key);
+    }
+  }
+
+  const mediaUrlPointsToR2 =
+    extractContentMediaR2Key(opts.nextMediaUrl) !== null;
+
+  return {
+    r2Key: null,
+    mediaUrl: mediaUrlPointsToR2 ? null : opts.nextMediaUrl,
+  };
+}
+
 export async function createContentItem(
   input: CreateContentItemInput,
   createdBy?: string | null,
@@ -1043,6 +1092,17 @@ export async function createContentItem(
   const id = `ci_${crypto.randomUUID()}`;
   const now = Date.now();
 
+  let mediaUrl = cleanOptionalText(input.mediaUrl);
+  let r2Key = cleanOptionalText(input.r2Key);
+  if (status === "scheduled_native") {
+    const cleaned = await cleanupR2MediaForNativeSchedule({
+      nextR2Key: r2Key,
+      nextMediaUrl: mediaUrl,
+    });
+    r2Key = cleaned.r2Key;
+    mediaUrl = cleaned.mediaUrl;
+  }
+
   await d1Query(
     `INSERT INTO content_items (
       id, project_slug, title, description, media_type, status, generator_tool,
@@ -1059,8 +1119,8 @@ export async function createContentItem(
       mediaType,
       status,
       generatorTool,
-      cleanOptionalText(input.mediaUrl),
-      cleanOptionalText(input.r2Key),
+      mediaUrl,
+      r2Key,
       cleanOptionalText(input.thumbnailUrl),
       durationSeconds,
       JSON.stringify(targetPlatforms),
@@ -1140,12 +1200,23 @@ export async function updateContentItem(
     input.description !== undefined
       ? cleanOptionalText(input.description)
       : existing.description;
-  const nextMediaUrl =
+  let nextMediaUrl =
     input.mediaUrl !== undefined
       ? cleanOptionalText(input.mediaUrl)
       : existing.mediaUrl;
-  const nextR2Key =
+  let nextR2Key =
     input.r2Key !== undefined ? cleanOptionalText(input.r2Key) : existing.r2Key;
+
+  if (nextStatus === "scheduled_native") {
+    const cleaned = await cleanupR2MediaForNativeSchedule({
+      nextR2Key,
+      nextMediaUrl,
+      existingR2Key: existing.r2Key,
+      existingMediaUrl: existing.mediaUrl,
+    });
+    nextR2Key = cleaned.r2Key;
+    nextMediaUrl = cleaned.mediaUrl;
+  }
   const nextThumbnailUrl =
     input.thumbnailUrl !== undefined
       ? cleanOptionalText(input.thumbnailUrl)

@@ -80,6 +80,7 @@ const StudioFeedSlide = memo(function StudioFeedSlide({
   const isLiked =
     item.status === "ready" ||
     item.status === "scheduled" ||
+    item.status === "scheduled_native" ||
     item.status === "posted";
   const videoUri = resolveStudioMediaUrl(item.mediaUrl);
   const posterUri = resolveStudioMediaUrl(item.thumbnailUrl);

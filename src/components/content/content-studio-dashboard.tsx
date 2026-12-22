@@ -26,6 +26,7 @@ import {
 import {
   GENERATOR_TOOLS,
   GENERATOR_TOOL_META,
+  isScheduledStatus,
   SOCIAL_PLATFORMS,
   SOCIAL_PLATFORM_META,
   type ContentInsight,
@@ -266,7 +267,7 @@ export function ContentStudioDashboard({
       if (item.status === "ready" && item.scheduledFor == null) {
         readyUnscheduledCount++;
       }
-      if (item.status === "scheduled") {
+      if (isScheduledStatus(item.status)) {
         scheduledCount++;
       }
       if (item.status === "posted") {
@@ -418,7 +419,14 @@ export function ContentStudioDashboard({
           item.id === id ? mergeItemWithStats(item, data.item) : item,
         ),
       );
-      toast.success("Status updated");
+      const hadR2Media = Boolean(
+        existing?.r2Key || existing?.mediaUrl?.startsWith("/api/content/media"),
+      );
+      toast.success(
+        nextStatus === "scheduled_native" && hadR2Media
+          ? "Scheduled (Native) — R2 media deleted"
+          : "Status updated",
+      );
     } catch (err) {
       setItems(prevItems);
       toast.error(

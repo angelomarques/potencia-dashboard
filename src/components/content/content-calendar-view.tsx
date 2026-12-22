@@ -667,6 +667,7 @@ export function ContentCalendarView({
                         <button
                           key={item.id}
                           type="button"
+                          title={`${item.title} · ${statusMeta.label}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             onSelectItem(item.id);

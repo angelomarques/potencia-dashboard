@@ -584,7 +584,12 @@ export function createContentMcpServer(actor: KanbanMcpActor): McpServer {
           .describe("Content title (required when creating a new item)."),
         description: z.string().max(10000).nullable().optional(),
         mediaType: z.enum(MEDIA_TYPES).optional(),
-        status: z.enum(CONTENT_STATUSES).optional(),
+        status: z
+          .enum(CONTENT_STATUSES)
+          .optional()
+          .describe(
+            "Pipeline status. Use 'scheduled' for Scheduled (Dashboard) or 'scheduled_native' for Scheduled (Native), which automatically deletes the item's R2 media file.",
+          ),
         generatorTool: z.enum(GENERATOR_TOOLS).optional(),
         mediaUrl: z
           .string()

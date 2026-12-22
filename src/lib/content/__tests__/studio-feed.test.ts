@@ -364,6 +364,12 @@ describe("Content Studio feed & queue REST API routes", () => {
     expect(formatScheduledLabel(scheduledVideo.scheduledFor, "scheduled")).toBe(
       "Scheduled for 5/9",
     );
+    expect(
+      formatScheduledLabel(scheduledVideo.scheduledFor, "scheduled_native"),
+    ).toBe("Scheduled (Native) · 5/9");
+    expect(formatScheduledLabel(null, "scheduled_native")).toBe(
+      "Scheduled (Native)",
+    );
     expect(formatScheduledLabel(null, "in_review")).toBe("In Review");
     expect(
       resolveContentMediaUrl({ mediaUrl: " https://a.com/v.mp4 ", r2Key: "k" }),

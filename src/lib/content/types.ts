@@ -5,11 +5,16 @@ export const CONTENT_STATUSES = [
   "changes_requested",
   "ready",
   "scheduled",
+  "scheduled_native",
   "posted",
   "archived",
 ] as const;
 
 export type ContentStatus = (typeof CONTENT_STATUSES)[number];
+
+export function isScheduledStatus(status: ContentStatus): boolean {
+  return status === "scheduled" || status === "scheduled_native";
+}
 
 export const CONTENT_BOARD_COLUMNS = [
   "idea",
@@ -18,6 +23,7 @@ export const CONTENT_BOARD_COLUMNS = [
   "changes_requested",
   "ready",
   "scheduled",
+  "scheduled_native",
   "posted",
 ] as const satisfies readonly ContentStatus[];
 
@@ -89,18 +95,28 @@ export const CONTENT_STATUS_META: Record<
     dotColor: "#10b981",
   },
   scheduled: {
-    label: "Scheduled",
-    description: "Assigned to a target publish slot on the calendar",
+    label: "Scheduled (Dashboard)",
+    description: "Scheduled in Potência Dashboard for automated publishing",
     columnOrder: 5,
     badgeTone: "accent",
     badgeClass:
       "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
     dotColor: "#8b5cf6",
   },
+  scheduled_native: {
+    label: "Scheduled (Native)",
+    description:
+      "Scheduled directly on the social platform (R2 media deleted)",
+    columnOrder: 6,
+    badgeTone: "info",
+    badgeClass:
+      "border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300",
+    dotColor: "#06b6d4",
+  },
   posted: {
     label: "Posted",
     description: "Published live and tracking social insights",
-    columnOrder: 6,
+    columnOrder: 7,
     badgeTone: "success",
     badgeClass:
       "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
@@ -109,7 +125,7 @@ export const CONTENT_STATUS_META: Record<
   archived: {
     label: "Archived",
     description: "Retired or superseded asset kept for reference",
-    columnOrder: 7,
+    columnOrder: 8,
     badgeTone: "muted",
     badgeClass:
       "border-zinc-500/30 bg-zinc-500/10 text-zinc-700 dark:text-zinc-300",

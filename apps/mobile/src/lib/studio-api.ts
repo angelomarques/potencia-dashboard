@@ -261,7 +261,8 @@ const STATUS_LABELS: Record<string, string> = {
   in_review: "In Review",
   changes_requested: "Changes Requested",
   ready: "Ready",
-  scheduled: "Scheduled",
+  scheduled: "Scheduled (Dashboard)",
+  scheduled_native: "Scheduled (Native)",
   posted: "Posted",
   archived: "Archived",
 };
@@ -303,7 +304,11 @@ export function formatScheduledLabel(
   if (typeof scheduledFor === "number" && Number.isFinite(scheduledFor)) {
     const date = new Date(scheduledFor);
     if (Number.isFinite(date.getTime())) {
-      return `Scheduled for ${date.getUTCMonth() + 1}/${date.getUTCDate()}`;
+      const dateStr = `${date.getUTCMonth() + 1}/${date.getUTCDate()}`;
+      if (status === "scheduled_native") {
+        return `Scheduled (Native) · ${dateStr}`;
+      }
+      return `Scheduled for ${dateStr}`;
     }
   }
   return formatStudioStatus(status);

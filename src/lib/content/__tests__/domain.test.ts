@@ -164,8 +164,14 @@ describe("AI Content Studio - Clip Timecodes & Type Guards", () => {
     for (const status of CONTENT_STATUSES) {
       expect(CONTENT_STATUS_META[status].label.length).toBeGreaterThan(0);
     }
+    expect(CONTENT_STATUS_META.scheduled.label).toBe("Scheduled (Dashboard)");
+    expect(CONTENT_STATUS_META.scheduled_native.label).toBe(
+      "Scheduled (Native)",
+    );
+    expect(CONTENT_BOARD_COLUMNS).toContain("scheduled");
+    expect(CONTENT_BOARD_COLUMNS).toContain("scheduled_native");
     expect(CONTENT_BOARD_COLUMNS).not.toContain("archived");
-    expect(CONTENT_BOARD_COLUMNS).toHaveLength(7);
+    expect(CONTENT_BOARD_COLUMNS).toHaveLength(8);
   });
 });
 
@@ -205,7 +211,7 @@ describe("AI Content Studio - Schedule Calendar", () => {
       }),
       makeItem({
         id: "sched_day2_b",
-        status: "scheduled",
+        status: "scheduled_native",
         scheduledFor: day2b,
       }),
       makeItem({

@@ -34,6 +34,7 @@ import {
 import {
   formatClipRange,
   formatSecondsClock,
+  isScheduledStatus,
   type FormatOrientation,
 } from "./types";
 import { ContentValidationError, parseRequiredString } from "./validation";
@@ -266,7 +267,7 @@ export async function approveStudioVideo(args: {
   let updatedItem = result.item;
   if (
     updatedItem.status !== "ready" &&
-    updatedItem.status !== "scheduled" &&
+    !isScheduledStatus(updatedItem.status) &&
     updatedItem.status !== "posted"
   ) {
     updatedItem = await updateContentItem(args.contentItemId, {
