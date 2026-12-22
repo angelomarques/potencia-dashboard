@@ -33,15 +33,33 @@ type SqliteDbInstance = {
   batch: (statements: { sql: string; params?: unknown[] }[]) => Promise<void>;
 };
 
-const { getTestDb, setTestDb } = vi.hoisted(() => {
+const { getTestDb, setTestDb, deleteR2Mock, getR2Flag, setR2Flag } = vi.hoisted(() => {
   let dbInstance: SqliteDbInstance | null = null;
+  let r2Ready = false;
   return {
     getTestDb: () => dbInstance,
     setTestDb: (inst: SqliteDbInstance | null) => {
       dbInstance = inst;
     },
+    deleteR2Mock: vi.fn(async (key: string) => ({
+      bucket: "test-bucket",
+      key,
+      existed: true,
+    })),
+    getR2Flag: () => r2Ready,
+    setR2Flag: (val: boolean) => {
+      r2Ready = val;
+    },
   };
 });
+
+vi.mock("@/lib/r2/config", () => ({
+  r2Configured: () => getR2Flag(),
+}));
+
+vi.mock("@/lib/r2/client", () => ({
+  deleteR2Object: deleteR2Mock,
+}));
 
 vi.mock("@/lib/db/d1-http", () => ({
   d1Query: async <T = Record<string, unknown>>(
@@ -431,5 +449,35 @@ describe("AI Content Studio - Repository (SQLite)", () => {
       .run(itemB.id);
     expect(await getContentAttachmentById(itemBAtt.id)).toBeNull();
     expect(await listContentAttachments(itemB.id)).toHaveLength(0);
+  });
+
+  it("deletes R2 media on scheduled_native transition while preserving external mediaUrl", async () => {
+    deleteR2Mock.mockClear();
+    setR2Flag(true);
+
+    const r2Key = "potencia-dashboard/content/lawa/ext-url-video.mp4";
+    const externalUrl = "https://cdn.example.com/mirror.mp4";
+    const item = await createContentItem(
+      {
+        projectSlug: "lawa",
+        title: "External Mirror Video",
+        status: "ready",
+        r2Key,
+        mediaUrl: externalUrl,
+      },
+      "user_angelo",
+    );
+
+    const updated = await updateContentItem(item.id, {
+      status: "scheduled_native",
+    });
+
+    expect(updated.status).toBe("scheduled_native");
+    expect(updated.r2Key).toBeNull();
+    expect(updated.mediaUrl).toBe(externalUrl);
+    expect(deleteR2Mock).toHaveBeenCalledTimes(1);
+    expect(deleteR2Mock).toHaveBeenCalledWith(r2Key);
+
+    setR2Flag(false);
   });
 });

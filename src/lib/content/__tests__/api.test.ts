@@ -50,6 +50,7 @@ const {
   setR2Flag,
   putR2Mock,
   presignR2Mock,
+  deleteR2Mock,
 } = vi.hoisted(() => {
   let dbInstance: SqliteDbInstance | null = null;
   let sessionValue: {
@@ -82,6 +83,11 @@ const {
       bucket: "test-bucket",
       key: opts.key,
     })),
+    deleteR2Mock: vi.fn(async (key: string) => ({
+      bucket: "test-bucket",
+      key,
+      existed: true,
+    })),
   };
 });
 
@@ -96,6 +102,7 @@ vi.mock("@/lib/r2/config", () => ({
 vi.mock("@/lib/r2/client", () => ({
   putR2Object: putR2Mock,
   presignR2GetUrl: presignR2Mock,
+  deleteR2Object: deleteR2Mock,
 }));
 
 vi.mock("@/lib/db/d1-http", () => ({
@@ -890,5 +897,66 @@ describe("AI Content Studio REST API routes", () => {
     expect(mp3Json.fileUrl).toBe(mp3Json.mediaUrl);
     expect(mp3Json.fileName).toBe("narration.mp3");
     expect(mp3Json.contentType).toBe("audio/mpeg");
+  });
+
+  it("deletes R2 media when status becomes scheduled_native, but keeps it for scheduled (dashboard)", async () => {
+    deleteR2Mock.mockClear();
+    setR2Flag(true);
+
+    const r2Key = "potencia-dashboard/content/lawa/native-cleanup-video.mp4";
+    const mediaUrl = `/api/content/media?key=${encodeURIComponent(r2Key)}`;
+    const thumbnailUrl = "https://cdn.example.com/thumb.jpg";
+
+    const createRes = await createContent(
+      nextReq("http://localhost:3000/api/content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectSlug: "lawa",
+          title: "Native Schedule Cleanup Test",
+          mediaType: "video",
+          status: "ready",
+          r2Key,
+          mediaUrl,
+          thumbnailUrl,
+        }),
+      }),
+    );
+    expect(createRes.status).toBe(201);
+    const { item: created } = await createRes.json();
+
+    // Moving to "scheduled" (Dashboard) keeps R2 media intact
+    const dashRes = await patchContent(
+      nextReq(`http://localhost:3000/api/content/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "scheduled" }),
+      }),
+      { params: Promise.resolve({ id: created.id }) },
+    );
+    expect(dashRes.status).toBe(200);
+    const { item: dashItem } = await dashRes.json();
+    expect(dashItem.status).toBe("scheduled");
+    expect(dashItem.r2Key).toBe(r2Key);
+    expect(dashItem.mediaUrl).toBe(mediaUrl);
+    expect(deleteR2Mock).not.toHaveBeenCalled();
+
+    // Moving to "scheduled_native" deletes R2 object and clears r2Key + R2 mediaUrl
+    const nativeRes = await patchContent(
+      nextReq(`http://localhost:3000/api/content/${created.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "scheduled_native" }),
+      }),
+      { params: Promise.resolve({ id: created.id }) },
+    );
+    expect(nativeRes.status).toBe(200);
+    const { item: nativeItem } = await nativeRes.json();
+    expect(nativeItem.status).toBe("scheduled_native");
+    expect(nativeItem.r2Key).toBeNull();
+    expect(nativeItem.mediaUrl).toBeNull();
+    expect(nativeItem.thumbnailUrl).toBe(thumbnailUrl);
+    expect(deleteR2Mock).toHaveBeenCalledTimes(1);
+    expect(deleteR2Mock).toHaveBeenCalledWith(r2Key);
   });
 });

@@ -1,4 +1,4 @@
-import type { ContentItem } from "./types";
+import { isScheduledStatus, type ContentItem } from "./types";
 
 export type ScheduleDayState = "covered" | "partial" | "missing";
 
@@ -131,7 +131,7 @@ function resolveCalendarTimestamp(item: ContentItem): number | null {
   if (item.status === "posted") {
     return item.publishedAt ?? item.scheduledFor ?? null;
   }
-  if (item.status === "scheduled") {
+  if (isScheduledStatus(item.status)) {
     return item.scheduledFor ?? item.publishedAt ?? null;
   }
   return null;
@@ -216,7 +216,7 @@ export function buildScheduleCalendar(
       for (const item of dayItems) {
         if (item.status === "posted") {
           postedCount++;
-        } else if (item.status === "scheduled") {
+        } else if (isScheduledStatus(item.status)) {
           scheduledCount++;
         }
       }

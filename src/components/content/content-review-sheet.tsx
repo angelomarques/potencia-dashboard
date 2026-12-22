@@ -27,6 +27,7 @@ import {
   CONTENT_STATUS_META,
   formatClipRange,
   GENERATOR_TOOL_META,
+  isScheduledStatus,
   MEDIA_TYPE_META,
   parseTimestampSeconds,
   REVIEW_MESSAGE_KIND_META,
@@ -1073,6 +1074,7 @@ export function ContentReviewSheet({
     const scheduledFor = fromLocalDateTimeInputValue(quickScheduleStr);
     const shouldMoveToScheduled =
       scheduledFor != null &&
+      !isScheduledStatus(activeItem.status) &&
       activeItem.status !== "posted" &&
       activeItem.status !== "archived";
 
@@ -1527,7 +1529,7 @@ export function ContentReviewSheet({
               disabled={updatingStatus}
             >
               <SelectTrigger
-                className="h-8 w-[170px] text-xs"
+                className="h-8 w-[195px] text-xs"
                 data-testid="sheet-status-select"
               >
                 <SelectValue />
@@ -1550,7 +1552,7 @@ export function ContentReviewSheet({
             </Select>
 
             {activeItem.status !== "ready" &&
-              activeItem.status !== "scheduled" &&
+              !isScheduledStatus(activeItem.status) &&
               activeItem.status !== "posted" && (
                 <Button
                   type="button"

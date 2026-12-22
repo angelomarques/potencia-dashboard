@@ -164,7 +164,11 @@ export function formatScheduledLabel(
   if (typeof scheduledFor === "number" && Number.isFinite(scheduledFor)) {
     const date = new Date(scheduledFor);
     if (Number.isFinite(date.getTime())) {
-      return `Scheduled for ${date.getUTCMonth() + 1}/${date.getUTCDate()}`;
+      const dateStr = `${date.getUTCMonth() + 1}/${date.getUTCDate()}`;
+      if (status === "scheduled_native") {
+        return `Scheduled (Native) · ${dateStr}`;
+      }
+      return `Scheduled for ${dateStr}`;
     }
   }
   return CONTENT_STATUS_META[status].label;

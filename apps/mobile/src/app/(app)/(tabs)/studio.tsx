@@ -45,6 +45,8 @@ function statusDotColor(status: string): string {
       return "#10b981";
     case "scheduled":
       return "#8b5cf6";
+    case "scheduled_native":
+      return "#06b6d4";
     case "ready":
       return "#0ea5e9";
     case "in_review":

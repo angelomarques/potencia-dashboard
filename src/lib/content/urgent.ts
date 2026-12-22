@@ -1,6 +1,6 @@
 import type { QueueJob } from "@/lib/queue/types";
 import type { PostingFrequencyPeriod, ProjectPostingFrequency } from "./calendar";
-import type { ContentItem, ContentStatus } from "./types";
+import { isScheduledStatus, type ContentItem, type ContentStatus } from "./types";
 
 export type UrgencyLevel = "critical" | "high" | "normal";
 
@@ -128,7 +128,7 @@ function resolveCoverageTimestamp(item: ContentItem): number | null {
   if (item.status === "posted") {
     return item.publishedAt ?? item.scheduledFor ?? null;
   }
-  if (item.status === "scheduled") {
+  if (isScheduledStatus(item.status)) {
     return item.scheduledFor ?? item.publishedAt ?? null;
   }
   if (IN_FLIGHT_STATUSES.has(item.status) && item.scheduledFor != null) {
