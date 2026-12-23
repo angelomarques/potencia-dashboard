@@ -22,7 +22,7 @@ function readMigration(rel: string): string[] {
   return splitSql(readFileSync(full, "utf8"));
 }
 
-function createSqliteTestDb() {
+function createSqliteTestDb(options: { applyVideoEditor?: boolean } = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
 
@@ -30,7 +30,9 @@ function createSqliteTestDb() {
     ...readMigration("migrations/0001_init.sql"),
     ...readMigration("migrations/0002_add_todo_column.sql"),
     ...readMigration("migrations/0002_youtube.sql"),
-    ...readMigration("migrations/0007_video_editor.sql"),
+    ...(options.applyVideoEditor === false
+      ? []
+      : readMigration("migrations/0007_video_editor.sql")),
   ];
   for (const stmt of migrations) {
     db.exec(stmt);
@@ -94,6 +96,23 @@ describe("dashboard project registry", () => {
 
   afterEach(() => {
     testDb.db.close();
+  });
+
+  it("lists projects when apps.kind has not been migrated yet", async () => {
+    testDb.db.close();
+    testDb = createSqliteTestDb({ applyVideoEditor: false });
+    deps = {
+      query: testDb.query,
+      batch: testDb.batch,
+      now: () => ++clock,
+    };
+
+    const projects = await listDashboardProjects(deps);
+    expect(projects.some((p) => p.slug === "lawa")).toBe(true);
+    expect(projects.every((p) => p.kind === "kanban")).toBe(true);
+
+    const lawa = await getDashboardProjectBySlug("lawa", deps);
+    expect(lawa?.kind).toBe("kanban");
   });
 
   it("lists Lawa and the YouTube production project", async () => {
