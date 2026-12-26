@@ -1,10 +1,17 @@
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -23,6 +30,7 @@ import {
   computeEngagementRatePercent,
   dedupeLatestInsights,
 } from "@/lib/content/insights";
+import { isItemInFeedFilter } from "@/lib/content/studio-feed";
 import {
   GENERATOR_TOOLS,
   GENERATOR_TOOL_META,
@@ -40,6 +48,10 @@ import {
   type SocialPlatform,
   type UpdateContentItemInput,
 } from "@/lib/content/types";
+import type {
+  UrgencyLevel,
+  UrgentCreationCandidate,
+} from "@/lib/content/urgent";
 import type { ContentProjectOption } from "@/lib/content/repo";
 import { ContentBoardView } from "./content-board-view";
 import { ContentCalendarView } from "./content-calendar-view";
@@ -55,18 +67,43 @@ import {
   CalendarCheck2,
   CalendarClock,
   CheckCircle2,
+  ChevronRight,
   Clapperboard,
   FileText,
+  Flame,
   FolderGit2,
   Kanban,
   Layers,
+  Loader2,
+  PlayCircle,
   PlaySquare,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
+
+const URGENCY_BADGE_CLASSES: Record<UrgencyLevel, string> = {
+  critical:
+    "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold",
+  high: "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium",
+  normal:
+    "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+};
+
+function formatUrgentDueLabel(candidate: UrgentCreationCandidate): string {
+  if (candidate.daysUntilDue <= 0) return "Due today";
+  if (candidate.daysUntilDue === 1) return "Due tomorrow";
+  return `Due ${candidate.nextDueDate}`;
+}
+
+function formatUrgentPillLabel(daysUntilDue: number): string {
+  if (daysUntilDue <= 0) return "Today";
+  if (daysUntilDue === 1) return "Tomorrow";
+  return `In ${daysUntilDue}d`;
+}
 
 function mergeItemWithStats(
   prev: ContentItemWithStats | undefined,
@@ -137,7 +174,7 @@ export function ContentStudioDashboard({
   initialInsights,
   initialProjectFrequencies = [],
   initialProjectFilter = "all",
-  initialTab = "board",
+  initialTab = "calendar",
 }: ContentStudioDashboardProps) {
   const [items, setItems] = useState<ContentItemWithStats[]>(initialItems);
   const [insights, setInsights] = useState<ContentInsight[]>(initialInsights);
@@ -176,6 +213,23 @@ export function ContentStudioDashboard({
   );
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
+  // Urgent to Create state (mirrors mobile Studio top banner & modal)
+  const [urgentOpen, setUrgentOpen] = useState(false);
+  const [urgentRefreshKey, setUrgentRefreshKey] = useState(0);
+  const [urgentLoadedKey, setUrgentLoadedKey] = useState<string | null>(null);
+  const [urgentError, setUrgentError] = useState<string | null>(null);
+  const [urgentCandidates, setUrgentCandidates] = useState<
+    UrgentCreationCandidate[]
+  >([]);
+  const [urgentNotes, setUrgentNotes] = useState("");
+  const [pushingSlug, setPushingSlug] = useState<string | null>(null);
+
+  const todayIso = useMemo(() => {
+    const d = new Date(nowMs);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }, [nowMs]);
+
   const projectNameBySlug = useMemo(
     () => new Map(projects.map((p) => [p.slug, p.name])),
     [projects],
@@ -203,6 +257,73 @@ export function ContentStudioDashboard({
         : projectFrequencies.filter((f) => f.projectSlug === projectFilter),
     [projectFrequencies, projectFilter],
   );
+
+  const pendingVideosCount = useMemo(
+    () =>
+      projectScopedItems.filter((item) => isItemInFeedFilter(item, "review"))
+        .length,
+    [projectScopedItems],
+  );
+
+  const urgentRequestKey = `${todayIso}|${projectFilter}|${urgentRefreshKey}`;
+  const urgentLoaded =
+    !initialStorageConfigured || urgentLoadedKey === urgentRequestKey;
+  const urgentLoading = initialStorageConfigured && !urgentLoaded;
+
+  const refreshUrgentCandidates = useCallback(() => {
+    setUrgentRefreshKey((k) => k + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!initialStorageConfigured) return;
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const params = new URLSearchParams({ today: todayIso });
+        if (projectFilter && projectFilter !== "all") {
+          params.set("projectSlug", projectFilter);
+        }
+        const res = await fetch(`/api/content/urgent?${params.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) {
+          throw new Error(
+            typeof data?.error === "string"
+              ? data.error
+              : "Failed to load urgent creations",
+          );
+        }
+        setUrgentCandidates(
+          Array.isArray(data?.candidates)
+            ? (data.candidates as UrgentCreationCandidate[])
+            : [],
+        );
+        setUrgentError(null);
+        setUrgentLoadedKey(urgentRequestKey);
+      } catch (err) {
+        if (cancelled || controller.signal.aborted) return;
+        setUrgentError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load urgent creations",
+        );
+        setUrgentLoadedKey(urgentRequestKey);
+      }
+    };
+
+    void load();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [initialStorageConfigured, projectFilter, todayIso, urgentRequestKey]);
 
   // Fully filtered items (search + platform + tool)
   const filteredItems = useMemo(() => {
@@ -327,6 +448,7 @@ export function ContentStudioDashboard({
             frequenciesData.frequencies as ProjectPostingFrequency[],
           );
         }
+        refreshUrgentCandidates();
         if (!silent) toast.success("Content Studio synced");
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Failed to refresh");
@@ -334,15 +456,54 @@ export function ContentStudioDashboard({
         if (!silent) setRefreshing(false);
       }
     },
-    [initialStorageConfigured],
+    [initialStorageConfigured, refreshUrgentCandidates],
   );
 
   const handleRefresh = () => syncContentStudio();
 
-  const handleUrgentIdeaQueued = useCallback(
-    () => syncContentStudio({ silent: true }),
-    [syncContentStudio],
-  );
+  const handleUrgentOpenChange = (open: boolean) => {
+    setUrgentOpen(open);
+    if (open) {
+      refreshUrgentCandidates();
+    }
+  };
+
+  const handlePushUrgentIdea = async (candidate: UrgentCreationCandidate) => {
+    if (!initialStorageConfigured || pushingSlug) return;
+    setPushingSlug(candidate.projectSlug);
+    try {
+      const trimmedNotes = urgentNotes.trim();
+      const res = await fetch("/api/content/urgent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projectSlug: candidate.projectSlug,
+          dueDate: candidate.nextDueDate,
+          ...(trimmedNotes ? { notes: trimmedNotes } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof data?.error === "string"
+            ? data.error
+            : "Failed to queue video idea",
+        );
+      }
+      toast.success(
+        `Queued video idea for ${candidate.projectName} (${candidate.nextDueDate})`,
+      );
+      setUrgentNotes("");
+      refreshUrgentCandidates();
+      await syncContentStudio({ silent: true });
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to queue video idea",
+      );
+    } finally {
+      setPushingSlug(null);
+    }
+  };
 
   const handleCreateItem = async (input: CreateContentItemInput) => {
     const res = await fetch("/api/content", {
@@ -468,6 +629,7 @@ export function ContentStudioDashboard({
         ? `Removed posting target for ${label}`
         : `Updated ${label} to ${input.targetCount} / ${input.period}`,
     );
+    refreshUrgentCandidates();
   };
 
   const handleDeleteItem = async (id: string) => {
@@ -616,6 +778,9 @@ export function ContentStudioDashboard({
     setItemDialogOpen(true);
   };
 
+  const topUrgent = urgentCandidates[0] ?? null;
+  const topUrgentIsCritical = topUrgent?.urgencyLevel === "critical";
+
   return (
     <div
       className="flex-1 overflow-y-auto"
@@ -630,8 +795,8 @@ export function ContentStudioDashboard({
               Content Studio
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Review AI &amp; 3D renders with timestamped clip chat, close
-              schedule calendar gaps, and track cross-platform insights.
+              Review pending videos, close schedule calendar gaps, and queue
+              urgent creations.
             </p>
           </div>
 
@@ -718,6 +883,109 @@ export function ContentStudioDashboard({
             </div>
           </div>
         )}
+
+        {/* Mobile-Parity Quick Action Banners: Pending Videos + Urgent to Create */}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab("feed")}
+            data-testid="studio-open-pending-videos"
+            className={`group flex items-center gap-3.5 rounded-xl border bg-card p-4 text-left transition-all hover:border-primary/50 hover:shadow-sm cursor-pointer ${
+              activeTab === "feed"
+                ? "border-primary ring-1 ring-primary/30"
+                : "border-border/70"
+            }`}
+          >
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <PlayCircle className="h-6 w-6" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-foreground">
+                  Pending Videos
+                </span>
+                <Badge
+                  variant="outline"
+                  className={`h-5 px-2 text-[11px] font-semibold ${
+                    pendingVideosCount > 0
+                      ? "border-primary/40 bg-primary/10 text-primary"
+                      : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {pendingVideosCount > 0
+                    ? `${pendingVideosCount} to review`
+                    : "All caught up"}
+                </Badge>
+              </div>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                Review, like, edit, or inspect video info
+              </p>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleUrgentOpenChange(true)}
+            data-testid="studio-urgent-button"
+            className={`group flex items-center gap-3.5 rounded-xl border bg-card p-4 text-left transition-all hover:shadow-sm cursor-pointer ${
+              topUrgent
+                ? topUrgentIsCritical
+                  ? "border-rose-500/40 bg-rose-500/[0.04] hover:border-rose-500/60"
+                  : "border-amber-500/40 bg-amber-500/[0.04] hover:border-amber-500/60"
+                : "border-emerald-500/35 bg-emerald-500/[0.03] hover:border-emerald-500/55"
+            }`}
+          >
+            <div
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                topUrgent
+                  ? topUrgentIsCritical
+                    ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                    : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+              }`}
+            >
+              {topUrgent ? (
+                <Flame className="h-5 w-5" />
+              ) : (
+                <CheckCircle2 className="h-5 w-5" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-foreground">
+                  Urgent to Create
+                </span>
+                {urgentLoaded && (
+                  <Badge
+                    variant="outline"
+                    className={`h-5 px-2 text-[11px] font-semibold ${
+                      topUrgent
+                        ? topUrgentIsCritical
+                          ? "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                          : "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        : "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                    }`}
+                  >
+                    {urgentCandidates.length > 0
+                      ? `${urgentCandidates.length} ${
+                          urgentCandidates.length === 1 ? "project" : "projects"
+                        }`
+                      : "Caught up"}
+                  </Badge>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {topUrgent
+                  ? `#1: ${topUrgent.projectName} · ${formatUrgentDueLabel(topUrgent)}`
+                  : urgentLoaded
+                    ? "All posting targets covered for 14 days"
+                    : "Checking upcoming posting targets..."}
+              </p>
+            </div>
+            <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+          </button>
+        </div>
 
         {/* 6 KPI Cards */}
         <div
@@ -960,14 +1228,14 @@ export function ContentStudioDashboard({
           <div className="flex items-center gap-1 rounded-md border border-border/70 bg-muted/40 p-0.5">
             <Button
               type="button"
-              variant={activeTab === "board" ? "default" : "ghost"}
+              variant={activeTab === "calendar" ? "default" : "ghost"}
               size="sm"
               className="h-7 px-2.5 text-xs gap-1.5"
-              onClick={() => setActiveTab("board")}
-              data-testid="content-tab-board"
+              onClick={() => setActiveTab("calendar")}
+              data-testid="content-tab-calendar"
             >
-              <Kanban className="h-3.5 w-3.5" />
-              Board ({filteredItems.length})
+              <Calendar className="h-3.5 w-3.5" />
+              Schedule Calendar
             </Button>
             <Button
               type="button"
@@ -978,18 +1246,29 @@ export function ContentStudioDashboard({
               data-testid="content-tab-feed"
             >
               <PlaySquare className="h-3.5 w-3.5" />
-              Feed
+              Pending Videos
+              {pendingVideosCount > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums ${
+                    activeTab === "feed"
+                      ? "bg-primary-foreground/20 text-primary-foreground"
+                      : "bg-primary/15 text-primary"
+                  }`}
+                >
+                  {pendingVideosCount}
+                </span>
+              )}
             </Button>
             <Button
               type="button"
-              variant={activeTab === "calendar" ? "default" : "ghost"}
+              variant={activeTab === "board" ? "default" : "ghost"}
               size="sm"
               className="h-7 px-2.5 text-xs gap-1.5"
-              onClick={() => setActiveTab("calendar")}
-              data-testid="content-tab-calendar"
+              onClick={() => setActiveTab("board")}
+              data-testid="content-tab-board"
             >
-              <Calendar className="h-3.5 w-3.5" />
-              Schedule Calendar
+              <Kanban className="h-3.5 w-3.5" />
+              Board ({filteredItems.length})
             </Button>
             <Button
               type="button"
@@ -1019,6 +1298,7 @@ export function ContentStudioDashboard({
           <ContentFeedView
             storageConfigured={initialStorageConfigured}
             projectFilter={projectFilter}
+            onBackToCalendar={() => setActiveTab("calendar")}
             onOpenFullReview={(id) => setSelectedItemId(id)}
             onItemUpdated={handleItemUpdatedFromFeed}
           />
@@ -1030,6 +1310,7 @@ export function ContentStudioDashboard({
             dailyTarget={dailyTarget}
             nowMs={nowMs}
             projectFilter={projectFilter}
+            onProjectFilterChange={setProjectFilter}
             projectFrequencies={projectScopedFrequencies}
             allProjectFrequencies={projectFrequencies}
             onDailyTargetChange={setDailyTarget}
@@ -1042,7 +1323,7 @@ export function ContentStudioDashboard({
               })
             }
             onSaveProjectFrequency={handleSaveProjectFrequency}
-            onUrgentIdeaQueued={handleUrgentIdeaQueued}
+            onOpenUrgent={() => handleUrgentOpenChange(true)}
           />
         ) : (
           <ContentInsightsView
@@ -1055,6 +1336,112 @@ export function ContentStudioDashboard({
           />
         )}
       </div>
+
+      {/* Urgent to Create Dialog (shared by top banner and calendar button) */}
+      <Dialog open={urgentOpen} onOpenChange={handleUrgentOpenChange}>
+        <DialogContent
+          className="sm:max-w-xl"
+          data-testid="calendar-urgent-dialog"
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Flame className="h-4 w-4 text-rose-500" />
+              Urgent to Create
+            </DialogTitle>
+            <DialogDescription>
+              Most urgent uncovered publish dates per project
+              {projectFilter && projectFilter !== "all"
+                ? ` for ${projectNameBySlug.get(projectFilter) ?? projectFilter}`
+                : ""}
+              . Push an idea directly to the studio queue.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            <Input
+              value={urgentNotes}
+              onChange={(e) => setUrgentNotes(e.target.value)}
+              placeholder="Optional idea angle or topic..."
+              maxLength={2000}
+              disabled={!initialStorageConfigured || pushingSlug !== null}
+              className="h-9 text-xs"
+              data-testid="calendar-urgent-notes"
+            />
+
+            {urgentLoading && urgentCandidates.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border/80 py-8 text-xs text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Checking upcoming publish gaps...
+              </div>
+            ) : urgentError ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+                <span>{urgentError}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 shrink-0 px-2.5 text-xs"
+                  onClick={refreshUrgentCandidates}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : urgentCandidates.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border/80 px-4 py-8 text-center text-xs text-muted-foreground">
+                All tracked projects are covered for the next 14 days.
+              </div>
+            ) : (
+              <div className="max-h-[60vh] space-y-2 overflow-y-auto pr-0.5">
+                {urgentCandidates.map((c) => {
+                  const isPushing = pushingSlug === c.projectSlug;
+                  return (
+                    <div
+                      key={c.projectSlug}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 p-3"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-foreground">
+                            {c.projectName}
+                          </span>
+                          <Badge
+                            variant="outline"
+                            className={`h-5 px-1.5 text-[10px] ${URGENCY_BADGE_CLASSES[c.urgencyLevel]}`}
+                          >
+                            {formatUrgentPillLabel(c.daysUntilDue)}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {c.reason}
+                          {c.inFlightCount > 0
+                            ? ` · ${c.inFlightCount} in flight`
+                            : ""}
+                        </p>
+                      </div>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={!initialStorageConfigured || pushingSlug !== null}
+                        onClick={() => void handlePushUrgentIdea(c)}
+                        className="h-8 shrink-0 gap-1.5 px-3 text-xs"
+                        data-testid={`calendar-urgent-push-${c.projectSlug}`}
+                      >
+                        {isPushing ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Send className="h-3.5 w-3.5" />
+                        )}
+                        {isPushing ? "Pushing..." : "Push idea to queue"}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Create / Edit Content Item Dialog */}
       <ContentItemDialog
