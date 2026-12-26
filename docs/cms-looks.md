@@ -63,7 +63,7 @@ Affiliate anchors must use `rel="sponsored noopener"` and `target="_blank"`.
 
 ## Change a look after launch
 
-Editors change character, status, photo URLs, and affiliate URLs in **Website CMS** at `/cms`. Switch to **Looks**.
+Editors change character, status, photo URLs, and affiliate URLs in **Website CMS** at `/cms/fashion-kingdom` (open the **Fashion Kingdom** project from `/cms` and switch to **Looks**).
 
 Agents use `upsert_look` and `publish_look` on `https://dashboard.potenciaapps.com.br/api/cms/mcp` with a `kbn_` bearer token.
 
