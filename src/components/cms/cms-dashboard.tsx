@@ -725,7 +725,7 @@ export function CmsDashboard({
               </Link>
             </Button>
 
-            <CmsMcpDialog />
+            <CmsMcpDialog projectSlug={project.slug} />
 
             {workbench === "articles" ? (
               <Button

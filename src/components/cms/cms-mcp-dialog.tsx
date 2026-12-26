@@ -117,7 +117,11 @@ function formatDate(ts: number | null): string {
   });
 }
 
-export function CmsMcpDialog() {
+interface CmsMcpDialogProps {
+  projectSlug?: string;
+}
+
+export function CmsMcpDialog({ projectSlug }: CmsMcpDialogProps = {}) {
   const [open, setOpen] = useState(false);
   const [tokens, setTokens] = useState<KanbanMcpTokenRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -134,7 +138,9 @@ export function CmsMcpDialog() {
       ? window.location.origin
       : "https://dashboard.potenciaapps.com.br";
   const endpointUrl = `${origin}/api/cms/mcp`;
-  const publicFeedUrl = `${origin}/api/cms/public`;
+  const publicFeedUrl = projectSlug
+    ? `${origin}/api/cms/public?projectSlug=${encodeURIComponent(projectSlug)}`
+    : `${origin}/api/cms/public`;
 
   const loadTokens = useCallback(async () => {
     setLoading(true);
@@ -334,7 +340,10 @@ export function CmsMcpDialog() {
             <p className="text-[11px] text-muted-foreground">
               Returns only <code>status = &apos;published&apos;</code> articles.
               Single entries are available at{" "}
-              <code>/api/cms/public/[slug]?projectSlug=...</code>.
+              <code>
+                /api/cms/public/[slug]?projectSlug={projectSlug ?? "..."}
+              </code>
+              .
             </p>
           </div>
         </div>

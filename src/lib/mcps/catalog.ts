@@ -493,21 +493,21 @@ export const MCP_CATALOG: readonly McpServerDoc[] = [
     tagline:
       "Website articles, Fashion Kingdom looks, public feeds, and Content Studio links",
     description:
-      "Author, review, schedule, and publish Markdown articles and typed Fashion Kingdom looks for Potencia websites. Serves published entries from the cached public read feeds and links or spawns promotional media deliverables directly in Content Studio.",
+      "Author, review, schedule, and publish Markdown articles and typed looks organized by project (/cms → /cms/[projectSlug]). Serves published entries per project from the cached public read feeds and links or spawns promotional media deliverables directly in Content Studio.",
     category: "Content",
     endpointPath: "/api/cms/mcp",
     transport: "Streamable HTTP (stateless JSON)",
     authKind: "personal-token",
     authLabel: "Personal Bearer Token (kbn_)",
     authDetails:
-      "Uses the same shared personal kbn_ bearer token as all other Potencia MCPs. Mint or revoke tokens anytime from /cms → AI MCP Setup or /projects → MCP Access.",
+      "Uses the same shared personal kbn_ bearer token as all other Potencia MCPs. Mint or revoke tokens anytime from /cms → AI MCP Setup, /cms/[projectSlug] → AI MCP Setup, or /projects → MCP Access.",
     tokenPlaceholder: "<YOUR_POTENCIA_MCP_TOKEN>",
     dashboardPath: "/cms",
     dashboardLabel: "Open Website CMS",
     publicFeedPath: "/api/cms/public",
     highlights: [
-      "Idempotent upsert_article by id or (projectSlug, slug) with auto reading time",
-      "Unauthenticated public feeds at /api/cms/public and /api/cms/public/looks",
+      "Project-scoped CMS workspaces (/cms/[projectSlug]) with idempotent upsert_article by (projectSlug, slug)",
+      "Unauthenticated public feeds at /api/cms/public?projectSlug=<slug> and /api/cms/public/looks?projectSlug=<slug>",
       "Direct Content Studio integration to link assets or spawn promo items",
     ],
     tools: [
