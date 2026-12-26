@@ -2,8 +2,10 @@
 
 import React, { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  ArrowLeft,
   CalendarClock,
   CheckCircle2,
   Clapperboard,
@@ -82,27 +84,34 @@ function formatShortDate(ms: number | null | undefined): string {
 }
 
 interface CmsDashboardProps {
+  project: CmsProjectOption;
   initialStorageConfigured: boolean;
   initialProjects: CmsProjectOption[];
   initialArticles: CmsArticleSummary[];
   initialLooks: CmsLook[];
   initialContentItems: ContentItemWithStats[];
-  initialProjectFilter?: string;
   initialStatusFilter?: CmsArticleStatus | "all";
   initialArticleId?: string | null;
+  initialWorkbench?: CmsWorkbench;
 }
 
 export function CmsDashboard({
+  project,
   initialStorageConfigured,
   initialProjects,
   initialArticles,
   initialLooks,
   initialContentItems,
-  initialProjectFilter = "all",
   initialStatusFilter = "all",
   initialArticleId = null,
+  initialWorkbench = "articles",
 }: CmsDashboardProps) {
-  const [workbench, setWorkbench] = useState<CmsWorkbench>("articles");
+  const router = useRouter();
+  const showLooksTab =
+    project.slug === "fashion-kingdom" || initialLooks.length > 0;
+  const [workbench, setWorkbench] = useState<CmsWorkbench>(
+    initialWorkbench === "looks" && showLooksTab ? "looks" : "articles",
+  );
   const [articles, setArticles] =
     useState<CmsArticleSummary[]>(initialArticles);
   const [looks, setLooks] = useState<CmsLook[]>(initialLooks);
@@ -110,9 +119,6 @@ export function CmsDashboard({
   const [contentItems, setContentItems] =
     useState<ContentItemWithStats[]>(initialContentItems);
 
-  const [projectFilter, setProjectFilter] = useState<string>(
-    initialProjectFilter || "all",
-  );
   const [statusFilter, setStatusFilter] = useState<CmsArticleStatus | "all">(
     initialStatusFilter || "all",
   );
@@ -139,17 +145,9 @@ export function CmsDashboard({
   );
   const [deletingLookId, setDeletingLookId] = useState<string | null>(null);
 
-  const projectNameBySlug = useMemo(
-    () => new Map(projects.map((p) => [p.slug, p.name])),
-    [projects],
-  );
-
   const projectScopedArticles = useMemo(
-    () =>
-      articles.filter(
-        (a) => projectFilter === "all" || a.projectSlug === projectFilter,
-      ),
-    [articles, projectFilter],
+    () => articles.filter((a) => a.projectSlug === project.slug),
+    [articles, project.slug],
   );
 
   const filteredArticles = useMemo(() => {
@@ -180,11 +178,8 @@ export function CmsDashboard({
   }, [projectScopedArticles, statusFilter, searchQuery]);
 
   const projectScopedLooks = useMemo(
-    () =>
-      looks.filter(
-        (look) => projectFilter === "all" || look.projectSlug === projectFilter,
-      ),
-    [looks, projectFilter],
+    () => looks.filter((look) => look.projectSlug === project.slug),
+    [looks, project.slug],
   );
 
   const filteredLooks = useMemo(() => {
@@ -268,10 +263,11 @@ export function CmsDashboard({
     if (!initialStorageConfigured) return;
     setRefreshing(true);
     try {
+      const qs = `projectSlug=${encodeURIComponent(project.slug)}`;
       const [cmsRes, looksRes, contentRes] = await Promise.all([
-        fetch("/api/cms/articles", { cache: "no-store" }),
-        fetch("/api/cms/looks", { cache: "no-store" }),
-        fetch("/api/content", { cache: "no-store" }),
+        fetch(`/api/cms/articles?${qs}`, { cache: "no-store" }),
+        fetch(`/api/cms/looks?${qs}`, { cache: "no-store" }),
+        fetch(`/api/content?${qs}`, { cache: "no-store" }),
       ]);
       const cmsData = await cmsRes.json().catch(() => ({}));
       if (!cmsRes.ok) {
@@ -600,58 +596,105 @@ export function CmsDashboard({
     setSheetOpen(true);
   };
 
-  const contentStudioHref =
-    projectFilter !== "all"
-      ? `/content?project=${encodeURIComponent(projectFilter)}`
-      : "/content";
+  const contentStudioHref = `/content?project=${encodeURIComponent(project.slug)}`;
+  const hasLooksSection = showLooksTab || looks.length > 0;
 
   return (
-    <div className="flex-1 overflow-y-auto" data-testid="cms-dashboard">
+    <div
+      className="flex-1 overflow-y-auto"
+      data-testid="cms-dashboard"
+      data-project-slug={project.slug}
+    >
       <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Link
+            href="/cms"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            data-testid="cms-back-to-projects"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            All CMS Projects
+          </Link>
+
+          <div className="flex items-center gap-1.5">
+            <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <Select
+              value={project.slug}
+              onValueChange={(nextSlug) => {
+                if (nextSlug && nextSlug !== project.slug) {
+                  router.push(`/cms/${encodeURIComponent(nextSlug)}`);
+                }
+              }}
+            >
+              <SelectTrigger
+                className="h-8 w-[190px] text-xs"
+                data-testid="cms-project-switcher"
+              >
+                <SelectValue placeholder="Switch project" />
+              </SelectTrigger>
+              <SelectContent>
+                {projects.map((p) => (
+                  <SelectItem key={p.slug} value={p.slug}>
+                    {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="flex items-center gap-2.5 text-2xl font-bold tracking-tight">
-              <FileText className="h-6 w-6 text-sky-500" />
-              Website CMS
-            </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Manage Markdown website articles and Fashion Kingdom looks, then
-              publish them to the public feed.
-            </p>
-            <div
-              className="mt-3 inline-flex rounded-lg border border-border/70 bg-card p-0.5"
-              role="tablist"
-              aria-label="CMS workbench"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workbench === "articles"}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium ${
-                  workbench === "articles"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-                onClick={() => setWorkbench("articles")}
-                data-testid="cms-workbench-articles"
-              >
-                Articles
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workbench === "looks"}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium ${
-                  workbench === "looks"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-                onClick={() => setWorkbench("looks")}
-                data-testid="cms-workbench-looks"
-              >
-                Looks
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="flex items-center gap-2.5 text-2xl font-bold tracking-tight">
+                <FileText className="h-6 w-6 text-sky-500" />
+                {project.name}
+              </h1>
+              <Badge variant="secondary" className="font-mono text-[11px]">
+                {project.slug}
+              </Badge>
             </div>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {project.tagline
+                ? project.tagline
+                : `Manage website articles and public CMS feeds for ${project.name}.`}
+            </p>
+            {hasLooksSection && (
+              <div
+                className="mt-3 inline-flex rounded-lg border border-border/70 bg-card p-0.5"
+                role="tablist"
+                aria-label="CMS workbench"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workbench === "articles"}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+                    workbench === "articles"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  onClick={() => setWorkbench("articles")}
+                  data-testid="cms-workbench-articles"
+                >
+                  Articles ({projectScopedArticles.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workbench === "looks"}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium ${
+                    workbench === "looks"
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  onClick={() => setWorkbench("looks")}
+                  data-testid="cms-workbench-looks"
+                >
+                  Looks ({projectScopedLooks.length})
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -808,7 +851,7 @@ export function CmsDashboard({
                 {kpis.totalArticles}
               </p>
               <p className="mt-1 text-[11px] text-muted-foreground">
-                Across selected project scope
+                In {project.name}
               </p>
             </CardContent>
           </Card>
@@ -908,26 +951,6 @@ export function CmsDashboard({
               />
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <FolderGit2 className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-              <Select value={projectFilter} onValueChange={setProjectFilter}>
-                <SelectTrigger
-                  className="h-8 w-[160px] text-xs"
-                  data-testid="cms-project-filter"
-                >
-                  <SelectValue placeholder="All projects" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All projects</SelectItem>
-                  {projects.map((p) => (
-                    <SelectItem key={p.slug} value={p.slug}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
             <Select
               value={statusFilter}
               onValueChange={(v) =>
@@ -994,8 +1017,6 @@ export function CmsDashboard({
           <div className="space-y-3" data-testid="cms-looks-list">
             {filteredLooks.map((look) => {
               const statusMeta = CMS_STATUS_META[look.status];
-              const projectLabel =
-                projectNameBySlug.get(look.projectSlug) ?? look.projectSlug;
               const isPublished = look.status === "published";
               return (
                 <Card
@@ -1011,12 +1032,6 @@ export function CmsDashboard({
                           className={`text-[11px] ${statusMeta.badgeClass}`}
                         >
                           {statusMeta.label}
-                        </Badge>
-                        <Badge
-                          variant="secondary"
-                          className="text-[11px] font-medium"
-                        >
-                          {projectLabel}
                         </Badge>
                         <code className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground">
                           #{look.lookNumber} /{look.slug}
@@ -1135,9 +1150,6 @@ export function CmsDashboard({
           <div className="space-y-3" data-testid="cms-articles-list">
             {filteredArticles.map((article) => {
               const statusMeta = CMS_STATUS_META[article.status];
-              const projectLabel =
-                projectNameBySlug.get(article.projectSlug) ??
-                article.projectSlug;
               const isPublished = article.status === "published";
 
               return (
@@ -1154,12 +1166,6 @@ export function CmsDashboard({
                           className={`text-[11px] ${statusMeta.badgeClass}`}
                         >
                           {statusMeta.label}
-                        </Badge>
-                        <Badge
-                          variant="secondary"
-                          className="text-[11px] font-medium"
-                        >
-                          {projectLabel}
                         </Badge>
                         <code className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground">
                           /{article.slug}
@@ -1337,7 +1343,7 @@ export function CmsDashboard({
         onOpenChange={setSheetOpen}
         article={editingArticle}
         projects={projects}
-        defaultProjectSlug={projectFilter}
+        defaultProjectSlug={project.slug}
         contentItems={contentItems}
         onCreate={handleCreateArticle}
         onUpdate={handleUpdateArticle}
@@ -1350,7 +1356,7 @@ export function CmsDashboard({
         onOpenChange={setLookSheetOpen}
         look={editingLook}
         projects={projects}
-        defaultProjectSlug={projectFilter}
+        defaultProjectSlug={project.slug}
         onCreate={handleCreateLook}
         onUpdate={handleUpdateLook}
         onDelete={handleDeleteLook}

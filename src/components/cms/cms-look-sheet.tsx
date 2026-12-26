@@ -149,7 +149,6 @@ function CmsLookSheetForm({
 
   useEffect(() => {
     if (!look?.id) {
-      setLoadingDetail(false);
       return;
     }
     let cancelled = false;
