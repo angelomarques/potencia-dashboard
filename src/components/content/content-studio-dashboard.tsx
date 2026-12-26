@@ -661,7 +661,7 @@ export function ContentStudioDashboard({
               <Link
                 href={
                   projectFilter !== "all"
-                    ? `/cms?project=${encodeURIComponent(projectFilter)}`
+                    ? `/cms/${encodeURIComponent(projectFilter)}`
                     : "/cms"
                 }
               >
