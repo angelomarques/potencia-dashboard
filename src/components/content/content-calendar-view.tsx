@@ -1,16 +1,9 @@
 "use client";
 
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,10 +33,6 @@ import {
   type ContentItemWithStats,
 } from "@/lib/content/types";
 import type { ContentProjectOption } from "@/lib/content/repo";
-import type {
-  UrgencyLevel,
-  UrgentCreationCandidate,
-} from "@/lib/content/urgent";
 import {
   AlertTriangle,
   CalendarCheck2,
@@ -53,13 +42,11 @@ import {
   ChevronRight,
   Clock,
   Flame,
-  Loader2,
   Plus,
-  Send,
   SlidersHorizontal,
   Sparkles,
+  X,
 } from "lucide-react";
-import { toast } from "sonner";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -95,20 +82,6 @@ function formatIsoDateHeading(isoDate: string): string {
   );
 }
 
-const URGENCY_BADGE_CLASSES: Record<UrgencyLevel, string> = {
-  critical:
-    "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold",
-  high: "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium",
-  normal:
-    "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-};
-
-function formatUrgencyBadgeLabel(daysUntilDue: number): string {
-  if (daysUntilDue <= 0) return "Today";
-  if (daysUntilDue === 1) return "Tomorrow";
-  return `In ${daysUntilDue}d`;
-}
-
 interface ContentCalendarViewProps {
   items: ContentItemWithStats[];
   projects: ContentProjectOption[];
@@ -116,6 +89,7 @@ interface ContentCalendarViewProps {
   dailyTarget: number;
   nowMs: number;
   projectFilter?: string;
+  onProjectFilterChange?: (nextProjectSlug: string) => void;
   projectFrequencies?: ProjectPostingFrequency[];
   allProjectFrequencies?: ProjectPostingFrequency[];
   onDailyTargetChange: (nextTarget: number) => void;
@@ -127,7 +101,7 @@ interface ContentCalendarViewProps {
     targetCount: number;
     period: PostingFrequencyPeriod;
   }) => Promise<void>;
-  onUrgentIdeaQueued?: () => void | Promise<void>;
+  onOpenUrgent?: () => void;
 }
 
 export function ContentCalendarView({
@@ -136,7 +110,8 @@ export function ContentCalendarView({
   storageConfigured,
   dailyTarget,
   nowMs,
-  projectFilter,
+  projectFilter = "all",
+  onProjectFilterChange,
   projectFrequencies = [],
   allProjectFrequencies,
   onDailyTargetChange,
@@ -144,12 +119,13 @@ export function ContentCalendarView({
   onScheduleItem,
   onCreateForDate,
   onSaveProjectFrequency,
-  onUrgentIdeaQueued,
+  onOpenUrgent,
 }: ContentCalendarViewProps) {
   const initialDate = useMemo(() => new Date(nowMs), [nowMs]);
   const [viewYear, setViewYear] = useState(() => initialDate.getFullYear());
   const [viewMonth, setViewMonth] = useState(() => initialDate.getMonth() + 1);
   const [schedulingId, setSchedulingId] = useState<string | null>(null);
+  const [assignPickerOpen, setAssignPickerOpen] = useState(false);
   const [frequenciesOpen, setFrequenciesOpen] = useState(false);
   const [savingFrequencySlug, setSavingFrequencySlug] = useState<string | null>(
     null,
@@ -157,15 +133,7 @@ export function ContentCalendarView({
   const [frequencyDrafts, setFrequencyDrafts] = useState<
     Record<string, { targetCount: string; period: PostingFrequencyPeriod }>
   >({});
-  const [urgentOpen, setUrgentOpen] = useState(false);
-  const [urgentLoading, setUrgentLoading] = useState(false);
-  const [urgentError, setUrgentError] = useState<string | null>(null);
-  const [urgentCandidates, setUrgentCandidates] = useState<
-    UrgentCreationCandidate[]
-  >([]);
-  const [urgentNotes, setUrgentNotes] = useState("");
-  const [pushingSlug, setPushingSlug] = useState<string | null>(null);
-  const urgentRequestIdRef = useRef(0);
+  const frequenciesPanelRef = useRef<HTMLDivElement | null>(null);
 
   const todayIso = useMemo(() => {
     const d = new Date(nowMs);
@@ -297,6 +265,7 @@ export function ContentCalendarView({
     setSchedulingId(itemId);
     try {
       await onScheduleItem(itemId, toDateMiddayUtcMs(isoDate));
+      setAssignPickerOpen(false);
     } finally {
       setSchedulingId(null);
     }
@@ -356,210 +325,199 @@ export function ContentCalendarView({
     }
   };
 
-  const fetchUrgentCandidates = useCallback(async () => {
-    const requestId = ++urgentRequestIdRef.current;
-    setUrgentLoading(true);
-    setUrgentError(null);
-    try {
-      const params = new URLSearchParams({ today: todayIso });
-      if (projectFilter && projectFilter !== "all") {
-        params.set("projectSlug", projectFilter);
-      }
-      const res = await fetch(`/api/content/urgent?${params.toString()}`, {
-        cache: "no-store",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (requestId !== urgentRequestIdRef.current) return;
-      if (!res.ok) {
-        throw new Error(
-          typeof data?.error === "string"
-            ? data.error
-            : "Failed to load urgent creations",
-        );
-      }
-      setUrgentCandidates(
-        Array.isArray(data?.candidates)
-          ? (data.candidates as UrgentCreationCandidate[])
-          : [],
-      );
-    } catch (err) {
-      if (requestId !== urgentRequestIdRef.current) return;
-      const msg =
-        err instanceof Error ? err.message : "Failed to load urgent creations";
-      setUrgentError(msg);
-    } finally {
-      if (requestId === urgentRequestIdRef.current) {
-        setUrgentLoading(false);
-      }
-    }
-  }, [todayIso, projectFilter]);
-
-  const handleUrgentOpenChange = (open: boolean) => {
-    setUrgentOpen(open);
-    if (open) {
-      void fetchUrgentCandidates();
-    } else {
-      urgentRequestIdRef.current += 1;
-    }
-  };
-
-  const handlePushUrgentIdea = async (candidate: UrgentCreationCandidate) => {
-    if (!storageConfigured) return;
-    setPushingSlug(candidate.projectSlug);
-    try {
-      const trimmedNotes = urgentNotes.trim();
-      const res = await fetch("/api/content/urgent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectSlug: candidate.projectSlug,
-          dueDate: candidate.nextDueDate,
-          ...(trimmedNotes ? { notes: trimmedNotes } : {}),
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          typeof data?.error === "string"
-            ? data.error
-            : "Failed to queue video idea",
-        );
-      }
-      toast.success(
-        `Queued video idea for ${candidate.projectName} (${candidate.nextDueDate})`,
-      );
-      setUrgentNotes("");
-      await fetchUrgentCandidates();
-      await onUrgentIdeaQueued?.();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to queue video idea",
-      );
-    } finally {
-      setPushingSlug(null);
-    }
-  };
-
   return (
     <div className="space-y-4" data-testid="content-calendar-view">
       {/* Top Controls & Summary Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-card p-3.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 px-2.5 text-xs"
-              onClick={goPrevMonth}
-              data-testid="calendar-prev-month"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Prev
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 px-2.5 text-xs"
-              onClick={goToday}
-              data-testid="calendar-today"
-            >
-              Today
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 px-2.5 text-xs"
-              onClick={goNextMonth}
-              data-testid="calendar-next-month"
-            >
-              Next
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-
-          <h2
-            className="text-base font-semibold tracking-tight px-2"
-            data-testid="calendar-month-title"
-          >
-            {formatMonthTitle(viewYear, viewMonth)}
-          </h2>
-        </div>
-
-        {/* Summary Counters + Daily Target */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Badge
-            variant="outline"
-            className="h-7 gap-1.5 px-2.5 text-xs border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-          >
-            <CalendarCheck2 className="h-3.5 w-3.5" />
-            Covered: {calendar.coveredDays}
-          </Badge>
-          <Badge
-            variant="outline"
-            className="h-7 gap-1.5 px-2.5 text-xs border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-          >
-            <Clock className="h-3.5 w-3.5" />
-            Partial: {calendar.partialDays}
-          </Badge>
-          <Badge
-            variant="outline"
-            className={`h-7 gap-1.5 px-2.5 text-xs ${
-              calendar.missingDays > 0
-                ? "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold"
-                : "border-border text-muted-foreground"
-            }`}
-            data-testid="calendar-missing-days-badge"
-          >
-            <AlertTriangle className="h-3.5 w-3.5" />
-            Missing days: {calendar.missingDays}
-          </Badge>
-
-          <div
-            className={`flex items-center gap-1.5 pl-1 ${
-              hasActiveFrequencyRules ? "opacity-60" : ""
-            }`}
-            title={
-              hasActiveFrequencyRules
-                ? "Fallback target used only when no project posting frequency rules are active"
-                : undefined
-            }
-          >
-            <span className="text-xs text-muted-foreground">
-              {hasActiveFrequencyRules ? "Fallback target:" : "Daily target:"}
-            </span>
-            <Select
-              value={String(dailyTarget)}
-              onValueChange={(val) => onDailyTargetChange(Number(val) || 1)}
-            >
-              <SelectTrigger
-                className="h-8 w-[90px] text-xs"
-                data-testid="calendar-daily-target"
+      <div className="space-y-3 rounded-lg border border-border/70 bg-card p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2.5 text-xs"
+                onClick={goPrevMonth}
+                data-testid="calendar-prev-month"
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="1">1 / day</SelectItem>
-                <SelectItem value="2">2 / day</SelectItem>
-                <SelectItem value="3">3 / day</SelectItem>
-              </SelectContent>
-            </Select>
+                <ChevronLeft className="h-4 w-4" />
+                Prev
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2.5 text-xs"
+                onClick={goToday}
+                data-testid="calendar-today"
+              >
+                Today
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 px-2.5 text-xs"
+                onClick={goNextMonth}
+                data-testid="calendar-next-month"
+              >
+                Next
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+
+            <h2
+              className="px-2 text-base font-semibold tracking-tight"
+              data-testid="calendar-month-title"
+            >
+              {formatMonthTitle(viewYear, viewMonth)}
+            </h2>
           </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1.5 px-2.5 text-xs border-rose-500/40 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
-            onClick={() => handleUrgentOpenChange(true)}
-            data-testid="calendar-urgent-button"
-          >
-            <Flame className="h-3.5 w-3.5" />
-            Urgent to Create
-          </Button>
+          {/* Summary Counters + Daily Target */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Badge
+              variant="outline"
+              className="h-7 gap-1.5 border-emerald-500/35 bg-emerald-500/10 px-2.5 text-xs text-emerald-700 dark:text-emerald-300"
+            >
+              <CalendarCheck2 className="h-3.5 w-3.5" />
+              Covered: {calendar.coveredDays}
+            </Badge>
+            <Badge
+              variant="outline"
+              className="h-7 gap-1.5 border-amber-500/35 bg-amber-500/10 px-2.5 text-xs text-amber-700 dark:text-amber-300"
+            >
+              <Clock className="h-3.5 w-3.5" />
+              Partial: {calendar.partialDays}
+            </Badge>
+            <Badge
+              variant="outline"
+              className={`h-7 gap-1.5 px-2.5 text-xs ${
+                calendar.missingDays > 0
+                  ? "border-rose-500/40 bg-rose-500/15 font-semibold text-rose-700 dark:text-rose-300"
+                  : "border-border text-muted-foreground"
+              }`}
+              data-testid="calendar-missing-days-badge"
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              Missing days: {calendar.missingDays}
+            </Badge>
+
+            {!hasActiveFrequencyRules && (
+              <div className="flex items-center gap-1.5 pl-1">
+                <span className="text-xs text-muted-foreground">
+                  Daily target:
+                </span>
+                <Select
+                  value={String(dailyTarget)}
+                  onValueChange={(val) => onDailyTargetChange(Number(val) || 1)}
+                >
+                  <SelectTrigger
+                    className="h-8 w-[90px] text-xs"
+                    data-testid="calendar-daily-target"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">1 / day</SelectItem>
+                    <SelectItem value="2">2 / day</SelectItem>
+                    <SelectItem value="3">3 / day</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {onOpenUrgent && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 border-rose-500/40 bg-rose-500/10 px-2.5 text-xs text-rose-700 hover:bg-rose-500/20 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+                onClick={onOpenUrgent}
+                data-testid="calendar-urgent-button"
+              >
+                <Flame className="h-3.5 w-3.5" />
+                Urgent to Create
+              </Button>
+            )}
+          </div>
         </div>
+
+        {/* Mobile-parity Posting Goals strip */}
+        {hasActiveFrequencyRules && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-xs font-medium text-muted-foreground">
+                Posting goals:
+              </span>
+              {calendar.projectFrequencies.map((freq) => {
+                const label =
+                  projectNameBySlug.get(freq.projectSlug) ?? freq.projectSlug;
+                return (
+                  <Badge
+                    key={freq.projectSlug}
+                    variant="secondary"
+                    className="h-6 px-2 text-[11px] font-medium"
+                  >
+                    {label}: {freq.targetCount}/
+                    {freq.period === "week" ? "wk" : "day"}
+                  </Badge>
+                );
+              })}
+            </div>
+            {onSaveProjectFrequency && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-[11px] text-primary hover:text-primary"
+                onClick={() => {
+                  setFrequenciesOpen(true);
+                  frequenciesPanelRef.current?.scrollIntoView({
+                    behavior: "smooth",
+                    block: "nearest",
+                  });
+                }}
+              >
+                Edit goals
+              </Button>
+            )}
+          </div>
+        )}
+
+        {/* Mobile-parity Quick Project Filter Pills */}
+        {projects.length > 0 && onProjectFilterChange && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-2.5">
+            <button
+              type="button"
+              onClick={() => onProjectFilterChange("all")}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                projectFilter === "all"
+                  ? "bg-primary text-primary-foreground"
+                  : "border border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              All projects
+            </button>
+            {projects.map((project) => {
+              const active = projectFilter === project.slug;
+              return (
+                <button
+                  key={project.slug}
+                  type="button"
+                  onClick={() => onProjectFilterChange(project.slug)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "bg-primary text-primary-foreground"
+                      : "border border-border/70 bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  }`}
+                >
+                  {project.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Main Layout: 7-col Calendar Grid + Ready Queue Side Panel */}
@@ -602,7 +560,10 @@ export function ContentCalendarView({
               return (
                 <div
                   key={day.date}
-                  onClick={() => setSelectedDate(day.date)}
+                  onClick={() => {
+                    setSelectedDate(day.date);
+                    setAssignPickerOpen(false);
+                  }}
                   className={`p-2 flex flex-col gap-1.5 min-w-0 cursor-pointer transition-shadow ${cellClass} ${
                     isSelected
                       ? "ring-2 ring-inset ring-primary"
@@ -850,6 +811,99 @@ export function ContentCalendarView({
                     </p>
                   </div>
                 )}
+
+                {/* Mobile-parity Selected Day Scheduled Items */}
+                <div className="space-y-2 border-t border-border/60 pt-3">
+                  {selectedDay.scheduledItems.length === 0 ? (
+                    <p className="rounded-lg border border-dashed border-border/80 px-3 py-3 text-center text-xs text-muted-foreground">
+                      No videos scheduled or posted for this day.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {selectedDay.scheduledItems.map((item) => {
+                        const statusMeta = CONTENT_STATUS_META[item.status];
+                        const projectLabel =
+                          projectNameBySlug.get(item.projectSlug) ??
+                          item.projectSlug;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => onSelectItem(item.id)}
+                            className="flex w-full items-center gap-2.5 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2 text-left transition-colors hover:border-primary/50 hover:bg-muted/40 cursor-pointer"
+                          >
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: statusMeta.dotColor }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-semibold text-foreground">
+                                {item.title}
+                              </p>
+                              <p className="truncate text-[11px] text-muted-foreground">
+                                {projectLabel} · {statusMeta.label}
+                              </p>
+                            </div>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {storageConfigured && readyUnscheduledItems.length > 0 && (
+                    <div className="space-y-2 pt-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 w-full gap-1.5 text-xs"
+                        onClick={() => setAssignPickerOpen((open) => !open)}
+                      >
+                        {assignPickerOpen ? (
+                          <X className="h-3.5 w-3.5" />
+                        ) : (
+                          <CalendarPlus className="h-3.5 w-3.5 text-primary" />
+                        )}
+                        {assignPickerOpen
+                          ? "Hide ready videos"
+                          : `Schedule ready video for ${selectedDay.date}`}
+                      </Button>
+
+                      {assignPickerOpen && (
+                        <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/15 p-2">
+                          {readyUnscheduledItems.slice(0, 6).map((ready) => (
+                            <button
+                              key={ready.id}
+                              type="button"
+                              disabled={schedulingId === ready.id}
+                              onClick={() =>
+                                void handleAssignItemToDate(
+                                  ready.id,
+                                  selectedDay.date,
+                                )
+                              }
+                              className="flex w-full items-center justify-between gap-2 rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-left transition-colors hover:border-primary/50 disabled:opacity-50 cursor-pointer"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-medium text-foreground">
+                                  {ready.title}
+                                </p>
+                                <p className="truncate text-[10px] text-muted-foreground">
+                                  {projectNameBySlug.get(ready.projectSlug) ??
+                                    ready.projectSlug}
+                                </p>
+                              </div>
+                              <span className="shrink-0 text-[11px] font-semibold text-primary">
+                                {schedulingId === ready.id ? "..." : "Assign"}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </CardContent>
             </Card>
           )}
@@ -951,10 +1005,11 @@ export function ContentCalendarView({
 
           {/* Compact Collapsible Posting Frequencies Editor */}
           {onSaveProjectFrequency && frequencyProjectSlugs.length > 0 && (
-            <Card
-              className="border-border/70"
-              data-testid="calendar-frequencies-panel"
-            >
+            <div ref={frequenciesPanelRef}>
+              <Card
+                className="border-border/70"
+                data-testid="calendar-frequencies-panel"
+              >
               <CardContent className="p-3">
                 <button
                   type="button"
@@ -1070,114 +1125,10 @@ export function ContentCalendarView({
                 )}
               </CardContent>
             </Card>
+            </div>
           )}
         </div>
       </div>
-
-      <Dialog open={urgentOpen} onOpenChange={handleUrgentOpenChange}>
-        <DialogContent
-          className="sm:max-w-xl"
-          data-testid="calendar-urgent-dialog"
-        >
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Flame className="h-4 w-4 text-rose-500" />
-              Urgent to Create
-            </DialogTitle>
-            <DialogDescription>
-              Most urgent uncovered publish dates per project
-              {projectFilter && projectFilter !== "all"
-                ? ` for ${projectNameBySlug.get(projectFilter) ?? projectFilter}`
-                : ""}
-              . Push an idea directly to the studio queue.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3">
-            <Input
-              value={urgentNotes}
-              onChange={(e) => setUrgentNotes(e.target.value)}
-              placeholder="Optional idea angle or topic..."
-              maxLength={2000}
-              disabled={!storageConfigured || pushingSlug !== null}
-              className="h-9 text-xs"
-              data-testid="calendar-urgent-notes"
-            />
-
-            {urgentLoading && urgentCandidates.length === 0 ? (
-              <div className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border/80 py-8 text-xs text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Checking upcoming publish gaps...
-              </div>
-            ) : urgentError ? (
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
-                <span>{urgentError}</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2.5 text-xs shrink-0"
-                  onClick={() => void fetchUrgentCandidates()}
-                >
-                  Retry
-                </Button>
-              </div>
-            ) : urgentCandidates.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border/80 px-4 py-8 text-center text-xs text-muted-foreground">
-                All tracked projects are covered for the next 14 days.
-              </div>
-            ) : (
-              <div className="max-h-[60vh] space-y-2 overflow-y-auto pr-0.5">
-                {urgentCandidates.map((c) => {
-                  const isPushing = pushingSlug === c.projectSlug;
-                  return (
-                    <div
-                      key={c.projectSlug}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 p-3"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-sm font-semibold text-foreground">
-                            {c.projectName}
-                          </span>
-                          <Badge
-                            variant="outline"
-                            className={`h-5 px-1.5 text-[10px] ${URGENCY_BADGE_CLASSES[c.urgencyLevel]}`}
-                          >
-                            {formatUrgencyBadgeLabel(c.daysUntilDue)}
-                          </Badge>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {c.reason}
-                          {c.inFlightCount > 0
-                            ? ` · ${c.inFlightCount} in flight`
-                            : ""}
-                        </p>
-                      </div>
-
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={!storageConfigured || pushingSlug !== null}
-                        onClick={() => void handlePushUrgentIdea(c)}
-                        className="h-8 gap-1.5 px-3 text-xs shrink-0"
-                        data-testid={`calendar-urgent-push-${c.projectSlug}`}
-                      >
-                        {isPushing ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Send className="h-3.5 w-3.5" />
-                        )}
-                        {isPushing ? "Pushing..." : "Push idea to queue"}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

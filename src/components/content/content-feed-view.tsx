@@ -25,6 +25,7 @@ import { ContentFeedEditView } from "./content-feed-edit-view";
 import { ContentFeedInfoSheet } from "./content-feed-info-sheet";
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
@@ -44,6 +45,7 @@ import { toast } from "sonner";
 interface ContentFeedViewProps {
   storageConfigured: boolean;
   projectFilter: string;
+  onBackToCalendar?: () => void;
   onOpenFullReview: (itemId: string) => void;
   onItemUpdated: (item: ContentItem, message?: ContentReviewMessage) => void;
 }
@@ -184,6 +186,12 @@ const ContentFeedSlide = React.memo(function ContentFeedSlide({
   onOpenEdit,
   onApprove,
 }: ContentFeedSlideProps) {
+  const isLiked =
+    item.status === "ready" ||
+    item.status === "scheduled" ||
+    item.status === "scheduled_native" ||
+    item.status === "posted";
+
   return (
     <div
       data-item-id={item.id}
@@ -336,12 +344,16 @@ const ContentFeedSlide = React.memo(function ContentFeedSlide({
           data-testid="feed-like-button"
           disabled={isApproving}
           onClick={() => onApprove(item)}
-          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white shadow-lg backdrop-blur-md transition-all hover:scale-105 hover:border-rose-400/50 hover:bg-rose-500/25 hover:text-rose-200 active:scale-95 disabled:pointer-events-none disabled:opacity-50"
+          className={`flex h-12 w-12 items-center justify-center rounded-full border shadow-lg backdrop-blur-md transition-all hover:scale-105 active:scale-95 disabled:pointer-events-none disabled:opacity-50 ${
+            isLiked
+              ? "border-rose-400/60 bg-rose-500/35 text-rose-200 hover:bg-rose-500/45"
+              : "border-white/20 bg-white/10 text-white hover:border-rose-400/50 hover:bg-rose-500/25 hover:text-rose-200"
+          }`}
         >
           {isApproving ? (
             <Loader2 className="h-5 w-5 animate-spin" />
           ) : (
-            <Heart className="h-5 w-5" />
+            <Heart className={`h-5 w-5 ${isLiked ? "fill-current" : ""}`} />
           )}
         </button>
       </div>
@@ -352,6 +364,7 @@ const ContentFeedSlide = React.memo(function ContentFeedSlide({
 export function ContentFeedView({
   storageConfigured,
   projectFilter,
+  onBackToCalendar,
   onOpenFullReview,
   onItemUpdated,
 }: ContentFeedViewProps) {
@@ -700,6 +713,19 @@ export function ContentFeedView({
       activeIndexRef.current = removal.activeIndex;
       setItems((curr) => removeStudioFeedItem(curr, item.id, activeIndexRef.current).items);
       setActiveIndex(removal.activeIndex);
+      if (
+        removal.items.length > 0 &&
+        removal.activeIndex !== prevIndex &&
+        scrollContainerRef.current &&
+        scrollContainerRef.current.clientHeight > 0
+      ) {
+        programmaticScrollUntilRef.current =
+          Date.now() + PROGRAMMATIC_SCROLL_SETTLE_MS;
+        scrollContainerRef.current.scrollTo({
+          top: removal.activeIndex * scrollContainerRef.current.clientHeight,
+          behavior: "auto",
+        });
+      }
 
       try {
         const res = await fetch(
@@ -812,6 +838,24 @@ export function ContentFeedView({
       )}
 
       <div className={mode.kind === "edit" && editItem ? "hidden" : "block"}>
+        {onBackToCalendar && (
+          <div className="mx-auto mb-3 flex w-full max-w-[430px] items-center justify-between">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={onBackToCalendar}
+              data-testid="feed-back-to-calendar"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Calendar
+            </Button>
+            <span className="text-xs font-medium text-muted-foreground">
+              {filter === "review" ? "Pending Videos" : "All Videos"}
+            </span>
+          </div>
+        )}
         <div className="relative mx-auto flex w-full max-w-[520px] items-center justify-center gap-3">
           {/* Phone-Ratio Dark Cinema Stage */}
           <div className="relative w-full max-w-[430px]">

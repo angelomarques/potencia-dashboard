@@ -35,7 +35,7 @@ export default async function ContentPage({ searchParams }: ContentPageProps) {
     tab === "board" ||
     tab === "feed"
       ? tab
-      : "board";
+      : "calendar";
 
   return (
     <ContentStudioDashboard
