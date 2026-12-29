@@ -25,6 +25,7 @@ import {
   Landmark,
   LogOut,
   Send,
+  Target,
 } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { cn } from "@/lib/utils";
@@ -32,6 +33,12 @@ import { toast } from "sonner";
 
 const NAV_ITEMS = [
   { href: "/home", label: "Home", icon: Home, iconClass: "text-primary" },
+  {
+    href: "/goals",
+    label: "Goals",
+    icon: Target,
+    iconClass: "text-orange-500",
+  },
   {
     href: "/projects",
     label: "Projects",

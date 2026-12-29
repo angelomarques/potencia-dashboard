@@ -1,4 +1,5 @@
 import type { SocialPlatform } from "@/lib/analytics/types";
+import type { HomeGoalsSummary } from "@/lib/goals/types";
 import type { PendingDueTask } from "@/lib/kanban/pending-due";
 
 export type HomeSection<T> =
@@ -54,4 +55,5 @@ export interface HomeDashboardData {
   leads: HomeSection<HomeLeadsSummary>;
   analytics: HomeSection<HomeAnalyticsSummary>;
   tasks: HomeSection<HomeTodayTasksSummary>;
+  goals: HomeSection<HomeGoalsSummary>;
 }

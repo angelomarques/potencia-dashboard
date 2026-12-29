@@ -333,6 +333,10 @@ function makeReadyDeps(overrides: Partial<HomeLoadDeps> = {}): Partial<HomeLoadD
     listAllOutreachLogs: vi.fn().mockResolvedValue(makeLogs()),
     loadAnalyticsScreen: vi.fn().mockResolvedValue(makeAnalyticsScreen(true)),
     listPendingDueTasks: vi.fn().mockResolvedValue(makeTasks()),
+    loadHomeGoals: vi.fn().mockResolvedValue({
+      storageConfigured: true,
+      summary: { daily: [], monthly: [] },
+    }),
     ...overrides,
   };
 }
@@ -426,6 +430,11 @@ describe("loadHomeDashboard", () => {
         tasks: makeTasks(),
       },
     });
+
+    expect(data.goals).toEqual({
+      status: "ready",
+      data: { daily: [], monthly: [] },
+    });
   });
 
   it("isolates failures so one failing domain does not break the others", async () => {
@@ -459,6 +468,10 @@ describe("loadHomeDashboard", () => {
         leadsStorageConfigured: vi.fn().mockReturnValue(false),
         loadAnalyticsScreen: vi.fn().mockResolvedValue(makeAnalyticsScreen(false)),
         listPendingDueTasks: vi.fn().mockResolvedValue([]),
+        loadHomeGoals: vi.fn().mockResolvedValue({
+          storageConfigured: false,
+          summary: { daily: [], monthly: [] },
+        }),
       }),
     );
 
@@ -466,5 +479,6 @@ describe("loadHomeDashboard", () => {
     expect(data.leads).toEqual({ status: "unconfigured" });
     expect(data.analytics).toEqual({ status: "unconfigured" });
     expect(data.tasks).toEqual({ status: "ready", data: { tasks: [] } });
+    expect(data.goals).toEqual({ status: "unconfigured" });
   });
 });

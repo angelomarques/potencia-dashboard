@@ -109,6 +109,77 @@ function makeReadyData(
         ],
       },
     },
+    goals: {
+      status: "ready",
+      data: {
+        daily: [
+          {
+            goal: {
+              id: "goal_day",
+              userId: "user_1",
+              title: "Write the launch post",
+              period: { kind: "day", date: "2026-12-13" },
+              tracking: { kind: "check" },
+              parentId: null,
+              sortOrder: 0,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+            progress: {
+              loggedMinor: 1,
+              targetMinor: 1,
+              ratio: 1,
+              complete: true,
+              ownMinor: 1,
+              fromChildrenMinor: 0,
+            },
+            ancestors: [],
+          },
+        ],
+        monthly: [
+          {
+            goal: {
+              id: "goal_month",
+              userId: "user_1",
+              title: "January $1",
+              period: { kind: "month", yearMonth: "2026-12" },
+              tracking: {
+                kind: "progress",
+                measure: { kind: "money", currency: "USD" },
+                targetMinor: 100,
+              },
+              parentId: "goal_year",
+              sortOrder: 0,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+            progress: {
+              loggedMinor: 100,
+              targetMinor: 100,
+              ratio: 1,
+              complete: true,
+              ownMinor: 100,
+              fromChildrenMinor: 0,
+            },
+            ancestors: [
+              {
+                id: "goal_year",
+                title: "2027 $100k",
+                period: { kind: "year", year: 2027 },
+                progress: {
+                  loggedMinor: 100,
+                  targetMinor: 10_000_000,
+                  ratio: 0.00001,
+                  complete: false,
+                  ownMinor: 0,
+                  fromChildrenMinor: 100,
+                },
+              },
+            ],
+          },
+        ],
+      },
+    },
     ...overrides,
   };
 }
@@ -167,6 +238,14 @@ describe("HomeDashboard rendering", () => {
     expect(html).toContain("High");
     expect(html).toContain("To do");
     expect(html).toContain('href="/projects/potencia"');
+
+    expect(html).toContain('data-testid="home-card-goals"');
+    expect(html).toContain('data-testid="home-goals-today"');
+    expect(html).toContain('data-testid="home-goals-month"');
+    expect(html).toContain("Write the launch post");
+    expect(html).toContain("January $1");
+    expect(html).toContain('checked=""');
+    expect(html).toContain('href="/goals"');
   });
 
   it("renders negative monthly net balance in rose and empty tasks state", () => {

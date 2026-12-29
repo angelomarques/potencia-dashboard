@@ -5,6 +5,7 @@ import { loadAnalyticsScreen } from "@/lib/analytics/repo";
 import { todayInSaoPaulo } from "@/lib/finance/money";
 import { parseFinanceQuery } from "@/lib/finance/parse";
 import { loadFinanceScreen } from "@/lib/finance/repo";
+import { loadHomeGoals } from "@/lib/goals/repo";
 import { listPendingDueTasks } from "@/lib/kanban/service";
 import { computeLeadsReport } from "@/lib/leads/report";
 import {
@@ -12,6 +13,7 @@ import {
   listAllOutreachLogs,
   listLeads,
 } from "@/lib/leads/repo";
+import type { HomeGoalsSummary } from "@/lib/goals/types";
 import type {
   HomeAnalyticsSummary,
   HomeDashboardData,
@@ -30,6 +32,7 @@ export interface HomeLoadDeps {
   listAllOutreachLogs: typeof listAllOutreachLogs;
   loadAnalyticsScreen: typeof loadAnalyticsScreen;
   listPendingDueTasks: typeof listPendingDueTasks;
+  loadHomeGoals: typeof loadHomeGoals;
 }
 
 const DEFAULT_HOME_DEPS: HomeLoadDeps = {
@@ -39,6 +42,7 @@ const DEFAULT_HOME_DEPS: HomeLoadDeps = {
   listAllOutreachLogs,
   loadAnalyticsScreen,
   listPendingDueTasks,
+  loadHomeGoals,
 };
 
 export function saoPauloDayBounds(nowMs: number): {
@@ -173,6 +177,18 @@ async function loadTasksSection(
   };
 }
 
+async function loadGoalsSection(
+  userId: string,
+  asOfDate: string,
+  deps: HomeLoadDeps,
+): Promise<HomeSection<HomeGoalsSummary>> {
+  const loaded = await deps.loadHomeGoals(userId, asOfDate);
+  if (!loaded.storageConfigured) {
+    return { status: "unconfigured" };
+  }
+  return { status: "ready", data: loaded.summary };
+}
+
 export async function loadHomeDashboard(
   userId: string,
   nowMs: number = Date.now(),
@@ -183,7 +199,7 @@ export async function loadHomeDashboard(
   const monthLabel = formatMonthLabel(asOfDate);
   const tasksWindow = saoPauloDayBounds(nowMs);
 
-  const [finance, leads, analytics, tasks] = await Promise.all([
+  const [finance, leads, analytics, tasks, goals] = await Promise.all([
     loadSection(
       () => loadFinanceSection(userId, asOfDate, resolved),
       "Failed to load finance summary",
@@ -200,6 +216,10 @@ export async function loadHomeDashboard(
       () => loadTasksSection(tasksWindow, resolved),
       "Failed to load today's tasks",
     ),
+    loadSection(
+      () => loadGoalsSection(userId, asOfDate, resolved),
+      "Failed to load goals",
+    ),
   ]);
 
   return {
@@ -210,5 +230,6 @@ export async function loadHomeDashboard(
     leads,
     analytics,
     tasks,
+    goals,
   };
 }

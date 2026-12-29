@@ -7,6 +7,8 @@ import {
   real,
   index,
   unique,
+  uniqueIndex,
+  foreignKey,
 } from "drizzle-orm/sqlite-core";
 
 export const apps = sqliteTable("apps", {
@@ -833,4 +835,71 @@ export const queueJobs = sqliteTable(
 );
 
 export type QueueJobRow = typeof queueJobs.$inferSelect;
+
+export const goals = sqliteTable(
+  "goals",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    trackingKind: text("tracking_kind").notNull(),
+    periodKind: text("period_kind").notNull(),
+    periodDay: text("period_day"),
+    periodMonth: text("period_month"),
+    periodYear: integer("period_year", { mode: "number" }),
+    unitKind: text("unit_kind"),
+    currency: text("currency"),
+    unitNoun: text("unit_noun"),
+    targetMinor: integer("target_minor", { mode: "number" }),
+    parentId: text("parent_id"),
+    sortOrder: integer("sort_order", { mode: "number" }).notNull().default(0),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    unique("goals_id_user_unique").on(t.id, t.userId),
+    foreignKey({
+      columns: [t.parentId, t.userId],
+      foreignColumns: [t.id, t.userId],
+    }).onDelete("restrict"),
+    index("idx_goals_user_period").on(
+      t.userId,
+      t.periodKind,
+      t.periodDay,
+      t.periodMonth,
+      t.periodYear,
+    ),
+    index("idx_goals_parent").on(t.parentId),
+  ],
+);
+
+export const goalLogs = sqliteTable(
+  "goal_logs",
+  {
+    id: text("id").primaryKey(),
+    goalId: text("goal_id")
+      .notNull()
+      .references(() => goals.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    amountMinor: integer("amount_minor", { mode: "number" }).notNull(),
+    note: text("note"),
+    loggedOn: text("logged_on").notNull(),
+    createdAt: integer("created_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("idx_goal_logs_complete_once")
+      .on(t.goalId)
+      .where(sql`${t.kind} = 'complete'`),
+    index("idx_goal_logs_goal").on(t.goalId),
+    index("idx_goal_logs_user_on").on(t.userId, t.loggedOn),
+  ],
+);
+
+export type GoalTableRow = typeof goals.$inferSelect;
+export type GoalLogTableRow = typeof goalLogs.$inferSelect;
 
