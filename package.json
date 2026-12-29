@@ -40,6 +40,7 @@
     "test:content-mcp": "vitest run src/lib/content/__tests__/mcp.test.ts",
     "test:queue": "vitest run src/lib/queue",
     "test:finance": "vitest run src/lib/finance",
+    "test:goals": "vitest run src/lib/goals src/lib/home/__tests__",
     "test:push": "vitest run src/lib/push",
     "test:video-production": "vitest run src/lib/video-production src/lib/video-editor",
     "test:kanban": "vitest run src/lib/kanban",
