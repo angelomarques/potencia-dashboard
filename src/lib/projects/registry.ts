@@ -76,6 +76,51 @@ const SELECT_PROJECT_COLUMNS = `
   ) AS board_id
 `;
 
+const ENSURE_APPS_PROJECT_COLUMNS = [
+  "ALTER TABLE apps ADD COLUMN kind TEXT NOT NULL DEFAULT 'kanban'",
+  "ALTER TABLE apps ADD COLUMN youtube_channel_id TEXT",
+] as const;
+
+function sqliteMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isMissingAppsProjectColumn(error: unknown): boolean {
+  return /no such column: a\.(kind|youtube_channel_id)/i.test(
+    sqliteMessage(error),
+  );
+}
+
+function isDuplicateColumn(error: unknown): boolean {
+  return /duplicate column name/i.test(sqliteMessage(error));
+}
+
+async function ensureAppsProjectColumns(deps: ProjectDbDeps): Promise<void> {
+  for (const sql of ENSURE_APPS_PROJECT_COLUMNS) {
+    try {
+      await deps.query(sql);
+    } catch (error) {
+      if (!isDuplicateColumn(error)) throw error;
+    }
+  }
+}
+
+async function queryProjectRows(
+  deps: ProjectDbDeps,
+  sql: string,
+  params: unknown[] = [],
+): Promise<ProjectRow[]> {
+  try {
+    const res = await deps.query<ProjectRow>(sql, params);
+    return res.results ?? [];
+  } catch (error) {
+    if (!isMissingAppsProjectColumn(error)) throw error;
+    await ensureAppsProjectColumns(deps);
+    const res = await deps.query<ProjectRow>(sql, params);
+    return res.results ?? [];
+  }
+}
+
 function mapRowToProject(row: ProjectRow): DashboardProject {
   const base = {
     slug: row.slug,
@@ -107,12 +152,13 @@ export async function listDashboardProjects(
   overrides: Partial<ProjectDbDeps> = {},
 ): Promise<DashboardProject[]> {
   const deps: ProjectDbDeps = { ...defaultProjectDbDeps, ...overrides };
-  const res = await deps.query<ProjectRow>(
+  const rows = await queryProjectRows(
+    deps,
     `SELECT ${SELECT_PROJECT_COLUMNS}
      FROM apps a
      ORDER BY a.created_at ASC, a.name ASC`,
   );
-  return (res.results ?? []).map(mapRowToProject);
+  return rows.map(mapRowToProject);
 }
 
 export async function getDashboardProjectBySlug(
@@ -123,14 +169,15 @@ export async function getDashboardProjectBySlug(
   if (!cleanSlug) return undefined;
 
   const deps: ProjectDbDeps = { ...defaultProjectDbDeps, ...overrides };
-  const res = await deps.query<ProjectRow>(
+  const rows = await queryProjectRows(
+    deps,
     `SELECT ${SELECT_PROJECT_COLUMNS}
      FROM apps a
      WHERE a.slug = ?
      LIMIT 1`,
     [cleanSlug],
   );
-  const row = res.results?.[0];
+  const row = rows[0];
   return row ? mapRowToProject(row) : undefined;
 }
 
