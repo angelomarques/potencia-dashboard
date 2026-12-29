@@ -16,6 +16,7 @@ import {
 } from "@/lib/goals/format";
 import type { HomeGoalRow, HomeGoalsSummary } from "@/lib/goals/types";
 import type { HomeSection } from "@/lib/home/types";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 interface HomeGoalsCardProps {
@@ -179,21 +180,6 @@ export function HomeGoalsCard({ asOfDate, section }: HomeGoalsCardProps) {
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span>{section.message}</span>
           </div>
-        ) : section.data.daily.length === 0 &&
-          section.data.monthly.length === 0 ? (
-          <EmptyAddForm
-            asOfDate={asOfDate}
-            busy={busyId === "add"}
-            title={addTitle}
-            slot={addSlot}
-            kind={addKind}
-            target={addTarget}
-            onTitle={setAddTitle}
-            onSlot={setAddSlot}
-            onKind={setAddKind}
-            onTarget={setAddTarget}
-            onSubmit={addGoal}
-          />
         ) : (
           <div className="space-y-6">
             {section.data.daily.length > 0 ? (
@@ -224,6 +210,23 @@ export function HomeGoalsCard({ asOfDate, section }: HomeGoalsCardProps) {
                 onLog={logProgress}
               />
             ) : null}
+            <AddHomeGoalForm
+              asOfDate={asOfDate}
+              busy={busyId === "add"}
+              title={addTitle}
+              slot={addSlot}
+              kind={addKind}
+              target={addTarget}
+              empty={
+                section.data.daily.length === 0 &&
+                section.data.monthly.length === 0
+              }
+              onTitle={setAddTitle}
+              onSlot={setAddSlot}
+              onKind={setAddKind}
+              onTarget={setAddTarget}
+              onSubmit={addGoal}
+            />
           </div>
         )}
       </CardContent>
@@ -231,13 +234,14 @@ export function HomeGoalsCard({ asOfDate, section }: HomeGoalsCardProps) {
   );
 }
 
-function EmptyAddForm({
+function AddHomeGoalForm({
   asOfDate,
   busy,
   title,
   slot,
   kind,
   target,
+  empty,
   onTitle,
   onSlot,
   onKind,
@@ -250,6 +254,7 @@ function EmptyAddForm({
   slot: "day" | "month";
   kind: "check" | "progress";
   target: string;
+  empty: boolean;
   onTitle: (value: string) => void;
   onSlot: (value: "day" | "month") => void;
   onKind: (value: "check" | "progress") => void;
@@ -257,9 +262,17 @@ function EmptyAddForm({
   onSubmit: (event: React.FormEvent) => void;
 }) {
   return (
-    <form className="space-y-4" onSubmit={onSubmit}>
+    <form
+      className={cn(
+        "space-y-4",
+        !empty && "border-t border-border/60 pt-4",
+      )}
+      onSubmit={onSubmit}
+    >
       <div className="space-y-1">
-        <p className="text-sm font-medium text-foreground">No goals for today or this month</p>
+        <p className="text-sm font-medium text-foreground">
+          {empty ? "No goals for today or this month" : "Add a goal"}
+        </p>
         <p className="text-xs text-muted-foreground">
           Add a today or this-month goal. Link a parent on Manage goals.
         </p>
