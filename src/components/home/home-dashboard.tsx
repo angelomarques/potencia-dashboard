@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactNumber, PLATFORM_META } from "@/lib/analytics/platforms";
 import { formatBrl } from "@/lib/finance/money";
+import { HomeGoalsCard } from "@/components/goals/home-goals-card";
 import type {
   HomeDashboardData,
   HomeSection,
@@ -271,6 +272,8 @@ export function HomeDashboard({ initial }: HomeDashboardProps) {
           Refresh
         </Button>
       </div>
+
+      <HomeGoalsCard asOfDate={initial.asOfDate} section={initial.goals} />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <HomeKpiCard

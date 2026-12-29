@@ -7,7 +7,7 @@ import type {
   HomeGoalsSummary,
 } from "./types";
 
-function compareGoals(a: Goal, b: Goal): number {
+export function compareGoals(a: Goal, b: Goal): number {
   if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
   if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
   if (a.id < b.id) return -1;

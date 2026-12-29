@@ -147,10 +147,6 @@ export async function ensureGoalsSchema(): Promise<void> {
   schemaBootstrapped = true;
 }
 
-export function goalsBootstrapStatements(): { sql: string }[] {
-  return BOOTSTRAP;
-}
-
 function isUniqueViolation(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
   return /UNIQUE constraint failed|already exists/i.test(message);

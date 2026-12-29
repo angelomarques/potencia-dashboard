@@ -233,11 +233,11 @@ describe("migration 0019_goals.sql", () => {
     const statements = splitSql(raw);
     expect(statements[0]).toMatch(/CREATE TABLE IF NOT EXISTS goals/i);
     expect(statements[0]).toMatch(/sort_order INTEGER NOT NULL DEFAULT 0/);
-    expect(statements.some((s) => /CREATE TABLE IF NOT EXISTS goal_logs/i.test(s))).toBe(
-      true,
-    );
     expect(
-      statements.some((s) => /idx_goal_logs_complete_once/i.test(s)),
+      statements.some((s: string) => /CREATE TABLE IF NOT EXISTS goal_logs/i.test(s)),
+    ).toBe(true);
+    expect(
+      statements.some((s: string) => /idx_goal_logs_complete_once/i.test(s)),
     ).toBe(true);
   });
 });

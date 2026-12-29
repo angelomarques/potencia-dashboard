@@ -85,6 +85,19 @@ export function wouldCreateCycle(
   return false;
 }
 
+export function canLinkParent(
+  child: Pick<Goal, "id" | "period" | "tracking">,
+  parent: Goal,
+  goals: readonly Goal[],
+): boolean {
+  if (parent.id === child.id) return false;
+  if (wouldCreateCycle(child.id, parent.id, goals)) return false;
+  return (
+    periodContains(parent.period, child.period) &&
+    trackingCompatible(parent.tracking, child.tracking)
+  );
+}
+
 export function assertParentLink(input: {
   childId: string;
   childPeriod: GoalPeriod;
